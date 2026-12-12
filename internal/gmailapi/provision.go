@@ -349,14 +349,62 @@ func allowPolicyMember(project, member string, add func(Step) bool) bool {
 			break
 		}
 		if try >= 8 || !strings.Contains(strings.ToLower(errOut), "has not been used") {
+			if f := policyAdminFix(project, org, errOut); f != "" {
+				fix = f
+			}
 			return bad("could not set the member policy", errOut, err)
 		}
 		time.Sleep(provisionWait)
 	}
 	if _, errOut, err = gcloud("org-policies", "reset", "iam.allowedPolicyMemberDomains", "--project", project, "--billing-project", project); err != nil {
+		if f := policyAdminFix(project, org, errOut); f != "" {
+			fix = f
+		}
 		return bad("could not reset the domain policy for this project", errOut, err)
 	}
 	return add(Step{OK: true, Name: name, Detail: "done: the project allows the organization's members and " + fmt.Sprint(len(seen)) + " named member(s); Google applies it in about a minute"})
+}
+
+// orgIAMAdminRoles are the predefined roles that can change the organization's IAM policy, and so can grant
+// the Organization Policy Administrator role. (Found live: a Workspace admin with Organization Administrator,
+// who still could not set an organization policy.)
+var orgIAMAdminRoles = []string{"roles/resourcemanager.organizationAdmin", "roles/iam.securityAdmin"}
+
+// policyAdminFix is the exact fix when an org-policies command failed because the signed-in account lacks the
+// orgpolicy.policies permissions, or "" for any other failure. Only an organization-level grant of
+// roles/orgpolicy.policyAdmin gives them: being Owner of the project, or even Organization Administrator, does not.
+// When the account itself can change the organization's IAM policy, the fix is the one command it can run;
+// otherwise it is the same command for an administrator. Landline never grants an organization role by itself.
+func policyAdminFix(project, org, errOut string) string {
+	low := strings.ToLower(errOut)
+	if !strings.Contains(low, "orgpolicy.policies.") {
+		return ""
+	}
+	acct, _, err := gcloud("auth", "list", "--filter=status:ACTIVE", "--format=value(account)")
+	if f := strings.Fields(acct); err == nil && len(f) > 0 {
+		acct = f[0]
+	} else {
+		acct = "<your-account>"
+	}
+	conf, login := "", GcloudLogin
+	if name := gcloudConfigName(); name != "" && os.Getenv("LANDLINE_GCLOUD") == "" {
+		conf = " --configuration " + name                   // the user's default configuration may have no account (found live)
+		login = "gcloud auth login --configuration " + name // the configuration exists already: creating it again fails
+	}
+	grant := "gcloud organizations add-iam-policy-binding " + org + " --member=user:" + acct + " --role=roles/orgpolicy.policyAdmin" + conf
+	again := "   Then wait a minute and start the setup again; it continues with project " + project + "."
+	other := " Or use a project outside the organization: sign in to Google Cloud with a personal Google account (" + login + ") and set up with a new project."
+	roles, _, err := gcloud("organizations", "get-iam-policy", org, "--flatten=bindings", "--filter=bindings.members:user:"+acct, "--format=value(bindings.role)", "--project", project)
+	if err == nil {
+		for _, r := range strings.Fields(roles) {
+			for _, admin := range orgIAMAdminRoles {
+				if r == admin {
+					return acct + " is an administrator of organization " + org + " but lacks the Organization Policy Administrator role, which only an organization-level grant gives. Give it to yourself: " + grant + again + other
+				}
+			}
+		}
+	}
+	return "The Organization Policy Administrator role is missing for " + acct + " (only an organization-level grant gives it). Ask an organization administrator to run: " + grant + again + other
 }
 
 func firstErr(errs ...error) error {
