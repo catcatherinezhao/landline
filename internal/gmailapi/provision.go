@@ -128,6 +128,15 @@ func Provision(o ProvisionOptions) (cfg Config, steps []Step) {
 
 	// 2. The project.
 	project := strings.TrimSpace(o.Project)
+	if o.OwnProject && !o.CreateProject && project != "" && !o.MailboxOnly {
+		// Landline's own project from an earlier setup. When gcloud is now signed in to another Google account
+		// (found live: a Workspace account made it, then the user signed in with a personal one to get past the
+		// organization's policy), that account cannot open it and every later step fails. Make a new one.
+		if _, errOut, err := gcloud("projects", "describe", project, "--format=value(projectId)"); err != nil && noProjectAccess(errOut) {
+			add(Step{OK: true, Name: "project " + project, Detail: "the signed-in account cannot open it (it was made with another Google account): Landline makes a new project"})
+			project, o.CreateProject = "", true
+		}
+	}
 	if o.CreateProject {
 		var ok bool
 		if project, ok = createProject(project, add, failed); !ok {
@@ -466,6 +475,14 @@ func removeSuperseded(project, mode, sub string, add func(Step) bool) {
 	default:
 		add(Step{OK: true, Name: "old " + mode + " subscription " + sub, Detail: "not removed (" + lastLine(errOut, err) + "). Delete it by hand: gcloud pubsub subscriptions delete " + sub + " --project " + project})
 	}
+}
+
+// noProjectAccess is true when gcloud says the signed-in account cannot open the project, or that it does not
+// exist. gcloud gives one message for both. Any other error (no network, an expired sign-in) is false.
+func noProjectAccess(stderr string) bool {
+	low := strings.ToLower(stderr)
+	return strings.Contains(low, "does not have permission to access projects instance") ||
+		strings.Contains(low, "permission_denied") || strings.Contains(stderr, "NOT_FOUND")
 }
 
 func subNotFound(stderr string) bool {

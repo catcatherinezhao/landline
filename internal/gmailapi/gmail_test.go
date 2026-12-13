@@ -1591,6 +1591,41 @@ func TestProvisionCreatesAProjectAndRetriesATakenID(t *testing.T) {
 	}
 }
 
+func TestProvisionMakesANewProjectWhenTheSavedOneBelongsToAnotherAccount(t *testing.T) {
+	// Found live: a Workspace account made landline-old, the organization's policy blocked Gmail, and the user
+	// signed gcloud in with a personal account. That account cannot open landline-old.
+	logFile := fakeGcloud(t, `  "projects describe landline-old "*) echo "ERROR: (gcloud.projects.describe) [me@gmail.com] does not have permission to access projects instance [landline-old] (or it may not exist): The caller does not have permission." >&2; exit 1;;`)
+	cfg, steps := Provision(ProvisionOptions{Email: "me@gmail.com", Project: "landline-old", OwnProject: true})
+	if !allOK(steps) || cfg.Project == "landline-old" || !strings.HasPrefix(cfg.Project, "landline-") {
+		t.Fatalf("project = %q, steps:\n%s", cfg.Project, stepsText(steps))
+	}
+	calls := gcloudCalls(t, logFile)
+	if !has(calls, "projects create "+cfg.Project+" --name=Landline") || has(calls, "--project landline-old") {
+		t.Fatalf("calls:\n  %s", strings.Join(calls, "\n  "))
+	}
+
+	// The saved project opens: it is used, and nothing is created.
+	logFile = fakeGcloud(t, "")
+	cfg, steps = Provision(ProvisionOptions{Email: "me@gmail.com", Project: "landline-old", OwnProject: true})
+	if !allOK(steps) || cfg.Project != "landline-old" || has(gcloudCalls(t, logFile), "projects create") {
+		t.Fatalf("project = %q, steps:\n%s", cfg.Project, stepsText(steps))
+	}
+
+	// Another error (no network) is not taken for "another account": no project is made.
+	logFile = fakeGcloud(t, `  "projects describe landline-old "*) echo "ERROR: (gcloud.projects.describe) There was a problem connecting: Network is unreachable" >&2; exit 1;;`)
+	_, _ = Provision(ProvisionOptions{Email: "me@gmail.com", Project: "landline-old", OwnProject: true})
+	if has(gcloudCalls(t, logFile), "projects create") {
+		t.Fatal("a network error made a new project")
+	}
+
+	// A project the user named is never replaced.
+	logFile = fakeGcloud(t, `  "projects describe theirs "*) echo "ERROR: (gcloud.projects.describe) [me@gmail.com] does not have permission to access projects instance [theirs] (or it may not exist)" >&2; exit 1;;`)
+	cfg, _ = Provision(ProvisionOptions{Email: "me@gmail.com", Project: "theirs"})
+	if cfg.Project != "theirs" || has(gcloudCalls(t, logFile), "projects create") {
+		t.Fatalf("project = %q", cfg.Project)
+	}
+}
+
 func TestProvisionSaysWhenGcloudIsNotSignedIn(t *testing.T) {
 	logFile := fakeGcloud(t, `  "auth list"*) exit 0;;`)
 	cfg, steps := Provision(ProvisionOptions{Email: "me@example.com", Project: "p1"})
