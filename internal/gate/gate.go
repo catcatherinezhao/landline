@@ -82,29 +82,6 @@ func sanitizeUntrusted(s string) string {
 	return reUntrustedTag.ReplaceAllString(s, "[untrusted_events]")
 }
 
-func hasSubstantiveAttachment(events []store.Event) bool {
-	for _, e := range events {
-		if e.Source != "email" || e.Kind == "sent" || e.Bucket == "echo" {
-			continue
-		}
-		if list := parseAttachmentsMeta(e); len(list) > 0 {
-			for _, a := range list {
-				mt := strings.ToLower(strings.TrimSpace(a.MimeType))
-				switch mt {
-				case "image/png", "image/jpeg", "image/gif", "image/webp", "text/calendar":
-					continue
-				}
-				return true
-			}
-			continue
-		}
-		if e.Meta["attachments"] != "" && e.Meta["attachments"] != "0" && e.Meta["calendar"] != "1" {
-			return true
-		}
-	}
-	return false
-}
-
 func renderLines(sb *strings.Builder, events []store.Event, clip int) {
 	for _, e := range events {
 		t := e.Text
@@ -275,10 +252,7 @@ func RunWith(agentID string, cfg Config, events, previous []store.Event) Result 
 	auditInput := input
 	var r Result
 	decision := "error"
-	if cfg.Provider != "command" && hasSubstantiveAttachment(events) {
-		r = Result{Wake: true, Archive: false, Reason: "email attachment requires agent review"}
-		decision = "wake"
-	} else if until, notice := capReached(cfg); until != "" {
+	if until, notice := capReached(cfg); until != "" {
 		r = Result{Wake: true, Capped: true, Reason: "classifier spend cap reached; waking every batch until " + until}
 		if notice {
 			r.CapNotice = r.Reason

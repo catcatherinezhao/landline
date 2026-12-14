@@ -26,7 +26,7 @@ type Verdict struct {
 
 // Archivable reports whether the pipeline may ever archive an event, whatever the switch and the decision
 // model say. Never: anything that is not received mail of a mailbox with a message id, urgent mail, a security
-// incident, mail with attachments, and mail in a conversation in which the user wrote.
+// incident, and mail in a conversation in which the user wrote.
 func (p *Pipeline) Archivable(e store.Event) bool {
 	switch {
 	case e.Source != "email" || e.Kind == "sent" || e.Bucket == "echo":
@@ -34,8 +34,6 @@ func (p *Pipeline) Archivable(e store.Event) bool {
 	case e.Meta["account"] == "" || e.Meta["gmail_id"] == "":
 		return false
 	case e.Meta["urgent"] == "1" || IsIncident(&e):
-		return false
-	case e.Meta["attachments"] != "" && e.Meta["attachments"] != "0":
 		return false
 	}
 	if p.ThreadHasSent != nil && e.Meta["thread_id"] != "" {

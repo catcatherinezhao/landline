@@ -95,7 +95,7 @@ These replace the matching parts of later sections where they differ. What is bu
 - Every message that an agent may read goes into a wake batch. There are no categories with an action, and no presets. The user's own activity and a chat that the user turned off are saved only.
 - The decision model reads a batch and answers SEND or SKIP. Three default prompts, with no personal names or addresses in them: `messages`, `email-personal`, `email-work`. The user edits them on the Rules page.
 - Auto-archive is one switch for each mail prompt: skipped mail leaves the inbox. Mail that wakes the agent is never archived.
-- **No email is ever deleted or put in the trash.** Archive removes the Inbox label only, keeps Unread as it is, checks the result, and writes a record. It skips mail in a thread the user answered and mail with attachments. It works in Gmail API mode.
+- **No email is ever deleted or put in the trash.** Archive removes the Inbox label only, keeps Unread as it is, checks the result, and writes a record. It skips mail in a thread the user answered, urgent mail, and security incidents (mail with attachments is evaluated normally). It works in Gmail API mode.
 - Landline has no keyword rules. Only a flag that a publisher set (`incident` or `urgent`) and a self-test skip the decision model.
 
 ### Permissions: toggles, in setup and in the dashboard

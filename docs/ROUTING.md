@@ -28,7 +28,7 @@ For email, each rule in `GATE-EMAIL-PERSONAL.md` and `GATE-EMAIL-WORK.md` has th
 | **Skip** | No | Kept in inbox |
 | **Archive** (*Skip + Archive*) | No | Removes the `INBOX` label only (Gmail API mailboxes with auto-archive enabled) |
 
-**No email is ever deleted or put in the trash.** Archive removes the `INBOX` label only and keeps `UNREAD` intact. It works for Gmail API mailboxes only (not IMAP). Safety guards always keep mail in the inbox when it has real attachments (ignoring inline signature images and `.ics` invites), belongs to a thread where the user replied, or is marked `incident` or `urgent`. If archiving fails, Landline fails open and wakes the agent. Each message is archived at most once.
+**No email is ever deleted or put in the trash.** Archive removes the `INBOX` label only and keeps `UNREAD` intact. It works for Gmail API mailboxes only (not IMAP). Safety guards always keep mail in the inbox when it belongs to a thread where the user replied, or is marked `incident` or `urgent`. Mail with attachments is evaluated and archived normally by the gate rules. If archiving fails, Landline fails open and wakes the agent. Each message is archived at most once.
 
 ## Group chats (3 modes)
 

@@ -40,9 +40,6 @@ func EstimateEvent(cfg Config, events, previous []store.Event, drafts map[string
 			return 0, 0
 		}
 	}
-	if hasSubstantiveAttachment(events) {
-		return 0, 0
-	}
 	system, _, _ := promptWithDraft(cfg, events, drafts)
 	if p, ok := DecisionProviders[cfg.Provider]; ok {
 		b, _ := json.Marshal(decisionState(events, previous))
@@ -68,9 +65,6 @@ func SimulateEvent(ctx context.Context, cfg Config, events, previous []store.Eve
 		if events[i].Source == "landline" || core.IsIncident(&events[i]) {
 			return Result{Wake: true, Preset: preset, Reason: "security incident or self-test bypass"}
 		}
-	}
-	if cfg.Provider != "command" && hasSubstantiveAttachment(events) {
-		return Result{Wake: true, Preset: preset, Reason: "email attachment requires agent review"}
 	}
 	input := render(events, previous)
 	if cfg.Provider == "command" {

@@ -228,7 +228,7 @@ func TestArchiveRules(t *testing.T) {
 		{"woken mail stays, whatever the verdict says", wakeArchive, nil, 1, false},
 
 		// The guards.
-		{"mail with an attachment", skipArchive, func(_ *Pipeline, e *store.Event) { e.Meta["attachments"] = "2" }, 1, false},
+		{"mail with an attachment archives normally", skipArchive, func(_ *Pipeline, e *store.Event) { e.Meta["attachments"] = "2" }, 1, true},
 		{"mail with attachments 0", skipArchive, func(_ *Pipeline, e *store.Event) { e.Meta["attachments"] = "0" }, 1, true},
 		{"urgent mail", skipArchive, func(_ *Pipeline, e *store.Event) { e.Meta["urgent"] = "1" }, 1, false},
 		{"an incident", skipArchive, func(_ *Pipeline, e *store.Event) { e.Meta["incident"] = "1" }, 1, false},
@@ -294,6 +294,9 @@ func TestASkippedBatchArchivesEachMailThatMayGo(t *testing.T) {
 	for _, id := range []string{"m1", "m2", "m3"} {
 		e := mail(id, "", "Weekly offer", "A plain text.")
 		if id == "m2" {
+			e.Meta["urgent"] = "1"
+		}
+		if id == "m3" {
 			e.Meta["attachments"] = "1"
 		}
 		if _, err := p.Publish(e); err != nil {
