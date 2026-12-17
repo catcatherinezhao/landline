@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"syscall"
 	"time"
@@ -290,6 +291,68 @@ func BackupDB(dir, toDir string) (*BackupResult, error) {
 		Integrity:    chk,
 		BackedUpAt:   stamped,
 	}, nil
+}
+
+// IsBackupDestMounted returns false if dest sits under an unmounted /Volumes/<name> mountpoint.
+func IsBackupDestMounted(dest string) bool {
+	dest = ExpandDir(dest)
+	if !strings.HasPrefix(dest, "/Volumes/") {
+		return true
+	}
+	rest := strings.TrimPrefix(dest, "/Volumes/")
+	vol := strings.SplitN(rest, "/", 2)[0]
+	if vol == "" {
+		return false
+	}
+	st, err := os.Stat(filepath.Join("/Volumes", vol))
+	return err == nil && st.IsDir()
+}
+
+// PruneBackups retains the newest keepDaily snapshots plus one snapshot per ISO week
+// up to keepWeekly weeks, deleting older life-*.db snapshots in backupDir.
+func PruneBackups(backupDir string, keepDaily, keepWeekly int) int {
+	if keepDaily <= 0 {
+		keepDaily = 14
+	}
+	if keepWeekly <= 0 {
+		keepWeekly = 8
+	}
+	matches, err := filepath.Glob(filepath.Join(ExpandDir(backupDir), "life-*.db"))
+	if err != nil || len(matches) <= keepDaily {
+		return 0
+	}
+	// Filename format life-YYYYMMDD-HHMMSS.db sorts chronologically.
+	sort.Sort(sort.Reverse(sort.StringSlice(matches)))
+	keep := map[string]bool{}
+	for i := 0; i < len(matches) && i < keepDaily; i++ {
+		keep[matches[i]] = true
+	}
+	keptWeeks := map[string]bool{}
+	for _, p := range matches {
+		if keep[p] {
+			continue
+		}
+		base := filepath.Base(p)
+		if len(base) >= 13 && strings.HasPrefix(base, "life-") {
+			if t, perr := time.Parse("20060102", base[5:13]); perr == nil {
+				yr, wk := t.ISOWeek()
+				wkKey := fmt.Sprintf("%04d-W%02d", yr, wk)
+				if !keptWeeks[wkKey] && len(keptWeeks) < keepWeekly {
+					keptWeeks[wkKey] = true
+					keep[p] = true
+				}
+			}
+		}
+	}
+	removed := 0
+	for _, p := range matches {
+		if !keep[p] {
+			if os.Remove(p) == nil {
+				removed++
+			}
+		}
+	}
+	return removed
 }
 
 func verifySQLiteFile(path string) (string, error) {

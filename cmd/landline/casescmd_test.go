@@ -61,7 +61,11 @@ func TestCasesCLIEndToEndAndReplayFixtures(t *testing.T) {
 	}
 	run("", "cases", "list", "--dir", lifeDir, "--json")
 	run("", "cases", "show", "--dir", lifeDir, "--json", opened.Case.ID)
-	run("", "cases", "action", "--dir", lifeDir, "--note", "deferring for statement", "--json", opened.Case.ID, "defer")
+	run("", "cases", "dispatch", "--dir", lifeDir, "--harness", "codex", "--thread-id", "th-cli-1", "--json", opened.Case.ID)
+	run("", "cases", "exit", "--dir", lifeDir, "--status", "completed", "--harness", "codex", "--proof", "receipt:123", "--json", opened.Case.ID)
+	run("", "cases", "verify", "--dir", lifeDir, "--harness", "claude-code", "--proof", "receipt:123", "--json", opened.Case.ID)
+	run("", "cases", "tick", "--dir", lifeDir, "--json")
+	run("", "cases", "jobs", "--dir", lifeDir, "--json")
 	run("", "cases", "event", "--dir", lifeDir, "--steps", "Step A;Step B", "--json", "Quarterly renewal")
 
 	// 3. ingest + recall

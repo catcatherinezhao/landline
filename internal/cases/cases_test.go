@@ -349,3 +349,155 @@ func TestAllEightReplayFixtures(t *testing.T) {
 		})
 	}
 }
+
+func TestConfigDrivenShepherdHooksCollectorsAndBackup(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "life")
+	backupDir := filepath.Join(t.TempDir(), "offdisk-backups")
+	if _, err := InitDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	markerNudge := filepath.Join(dir, "nudge.marker")
+	markerVerify := filepath.Join(dir, "verify.marker")
+	markerNotify := filepath.Join(dir, "notify.marker")
+
+	cfgText := "instance:\n" +
+		"  backup_dir: \"" + backupDir + "\"\n" +
+		"  backup_keep_daily: 2\n" +
+		"caps:\n" +
+		"  max_actors: 2\n" +
+		"  lease_minutes: 10\n" +
+		"hooks:\n" +
+		"  dispatch_cmd: 'printf \"{\\\"harness\\\":\\\"codex\\\",\\\"thread_id\\\":\\\"th-auto-$LANDLINE_CASE_ID\\\"}\"'\n" +
+		"  nudge_cmd: 'echo \"$LANDLINE_CASE_ID\" >> \"" + markerNudge + "\"'\n" +
+		"  verify_cmd: 'echo \"$LANDLINE_CASE_ID:$LANDLINE_PROOF_REF\" >> \"" + markerVerify + "\"'\n" +
+		"  notify_cmd: 'echo \"$LANDLINE_NOTIFY_SHORT_ID\" >> \"" + markerNotify + "\"'\n" +
+		"collectors:\n" +
+		"  sample_feed:\n" +
+		"    cmd: 'printf \"{\\\"type\\\":\\\"fact\\\",\\\"topic\\\":\\\"ops\\\",\\\"kind\\\":\\\"fact\\\",\\\"fact_text\\\":\\\"Collector ran cleanly\\\",\\\"source\\\":\\\"sample_feed\\\"}\\n\"'\n" +
+		"    interval_sec: 300\n"
+	if err := os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(cfgText), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := LoadConfig(dir)
+	if cfg.MaxActors != 2 || cfg.LeaseMinutes != 10 || len(cfg.Collectors) != 1 || cfg.BackupDir != backupDir {
+		t.Fatalf("unexpected parsed config: %+v", cfg)
+	}
+
+	st, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	clock := time.Date(2026, 12, 16, 14, 0, 0, 0, time.Local).UTC()
+	st.SetClock(func() time.Time { return clock })
+
+	// Open 3 queued cases -> max_actors=2 should dispatch exactly 2!
+	c1, _, _ := st.OpenCase(Case{Title: "Case 1", Mandate: MandateProtect, Priority: PriorityP0Now})
+	c2, _, _ := st.OpenCase(Case{Title: "Case 2", Mandate: MandateCreate, Priority: PriorityP1High})
+	_, _, _ = st.OpenCase(Case{Title: "Case 3", Mandate: MandateCompound, Priority: PriorityP2Normal})
+
+	// Record an urgent notification pending delivery.
+	_, _, _ = st.RecordNotification(Notification{ShortID: "#L-1", CaseID: c1.ID, Severity: PriorityP0Now, Title: "Urgent notice"})
+
+	sh := NewShepherd(st)
+	sh.SyncCollectors = true
+	rep, err := sh.Tick(context.Background())
+	if err != nil {
+		t.Fatalf("Tick 1 failed: %v", err)
+	}
+	if rep.Dispatched != 2 || rep.CollectorsStarted != 1 || !rep.BackupRan || rep.NotificationsSent != 1 {
+		t.Fatalf("unexpected Tick 1 report: %+v", rep)
+	}
+
+	// Verify collector fact was ingested and jobs table populated.
+	facts, _ := st.RecallFacts("Collector ran cleanly", "", "", 5)
+	if len(facts) != 1 {
+		t.Fatalf("expected collector fact ingested, got %+v", facts)
+	}
+	jobs, _ := st.ListJobs()
+	jobNames := map[string]string{}
+	for _, j := range jobs {
+		jobNames[j.JobName] = j.LastStatus
+	}
+	if jobNames["collector:sample_feed"] != "ok" || jobNames["backup"] != "ok" || jobNames["shepherd"] != "ok" {
+		t.Fatalf("unexpected jobs table: %+v", jobNames)
+	}
+	if b, err := os.ReadFile(markerNotify); err != nil || !strings.Contains(string(b), "#L-1") {
+		t.Fatalf("notify_cmd did not run: err=%v body=%q", err, string(b))
+	}
+
+	// Complete c1 -> Tick triggers verify_cmd!
+	if _, err := st.HandleActorExit(ActorExitInput{CaseID: c1.ID, Harness: "codex", ExitStatus: ExitCompleted, ProofRef: "proof:ok"}); err != nil {
+		t.Fatal(err)
+	}
+	// Advance 11m -> c2 lease expires -> nudge_cmd runs!
+	clock = clock.Add(11 * time.Minute)
+	rep2, err := sh.Tick(context.Background())
+	if err != nil {
+		t.Fatalf("Tick 2 failed: %v", err)
+	}
+	if rep2.VerifiersTriggered != 1 || rep2.LeasesNudged != 1 {
+		t.Fatalf("expected VerifiersTriggered=1 and LeasesNudged=1, got %+v", rep2)
+	}
+	if b, err := os.ReadFile(markerVerify); err != nil || !strings.Contains(string(b), c1.ID+":proof:ok") {
+		t.Fatalf("verify_cmd marker missing: err=%v body=%q", err, string(b))
+	}
+	if b, err := os.ReadFile(markerNudge); err != nil || !strings.Contains(string(b), c2.ID) {
+		t.Fatalf("nudge_cmd marker missing: err=%v body=%q", err, string(b))
+	}
+}
+
+func TestNullableQuotaAndResourcesTelemetry(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "life")
+	st, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	// Write telemetry with missing remaining_pct, turns instead of runs, and string calendar_busy_today.
+	_ = os.MkdirAll(filepath.Join(dir, "telemetry"), 0o700)
+	_ = os.WriteFile(filepath.Join(dir, "telemetry", "quota.json"), []byte(`{
+		"daily_cap_usd": 2.0,
+		"pacing_band": "normal",
+		"harnesses": [
+			{"harness": "antigravity", "remaining_pct": 85, "est_sub_usd": 3.0},
+			{"harness": "codex", "est_sub_usd": 4.5}
+		],
+		"top_burners": [
+			{"label": "inbox-triage", "harness": "codex", "est_sub_usd": 2.1, "turns": 14}
+		]
+	}`), 0o600)
+	_ = os.WriteFile(filepath.Join(dir, "telemetry", "resources.json"), []byte(`{
+		"ram_status": "ok",
+		"ram_used_pct": 22.5,
+		"disk_free_gb": 250,
+		"calendar_busy_today": "check_via_gcal",
+		"cash_summary": "healthy"
+	}`), 0o600)
+
+	q := st.QuotaSummary()
+	if len(q.Harnesses) != 2 {
+		t.Fatalf("expected 2 harnesses, got %+v", q.Harnesses)
+	}
+	// Sorted alphabetically: antigravity, codex
+	if q.Harnesses[0].RemainingPct == nil || *q.Harnesses[0].RemainingPct != 85 {
+		t.Fatalf("expected antigravity remaining_pct=85, got %+v", q.Harnesses[0])
+	}
+	if q.Harnesses[1].RemainingPct != nil {
+		t.Fatalf("expected codex remaining_pct=nil, got %v", *q.Harnesses[1].RemainingPct)
+	}
+	if len(q.TopBurners) != 1 || q.TopBurners[0].Runs != 14 {
+		t.Fatalf("expected turns->runs mapping 14, got %+v", q.TopBurners)
+	}
+
+	r := st.ResourcesSummary()
+	if r.CalendarBusyToday != nil {
+		t.Fatalf("expected non-numeric calendar_busy_today to decode as nil, got %v", *r.CalendarBusyToday)
+	}
+	if r.RAMStatus != "ok" || r.DiskFreeGB != 250 {
+		t.Fatalf("unexpected resources: %+v", r)
+	}
+}

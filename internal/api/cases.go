@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"syscall"
@@ -148,13 +149,30 @@ func (s *Server) buildCasesStatus() map[string]any {
 	out["scorecard"] = st.Scorecard(7)
 	out["quota"] = st.QuotaSummary()
 	out["resources"] = st.ResourcesSummary()
+	if jobs, jerr := st.ListJobs(); jerr == nil {
+		out["jobs"] = jobs
+	} else {
+		out["jobs"] = []cases.Job{}
+	}
 
+	completedAt := firstNonEmpty(st.GetKV("backfill.completed_at"), st.GetKV("cursor.backfill_completed_at"))
+	reportPath := st.GetKV("backfill.report_path")
+	if reportPath == "" {
+		if matches, _ := filepath.Glob(filepath.Join(st.Dir, "reports", "baseline-*.md")); len(matches) > 0 {
+			sort.Strings(matches)
+			reportPath = matches[len(matches)-1]
+		}
+	}
+	bfStatus := "idle"
+	if completedAt != "" {
+		bfStatus = "completed"
+	}
 	bf := map[string]any{
-		"status":       "idle",
+		"status":       bfStatus,
 		"started_at":   st.GetKV("backfill.started_at"),
-		"completed_at": st.GetKV("backfill.completed_at"),
+		"completed_at": completedAt,
 		"last_error":   "",
-		"report_path":  st.GetKV("backfill.report_path"),
+		"report_path":  reportPath,
 	}
 	if j := st.GetJob("backfill"); j != nil {
 		status := j.LastStatus
@@ -464,24 +482,31 @@ func (s *Server) casesBackfillStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	cfg := cases.LoadConfig(st.Dir)
 	scriptPath := filepath.Join(st.Dir, "scripts", "backfill_history.py")
-	if _, err := os.Stat(scriptPath); err != nil {
+	var cmd *exec.Cmd
+	if strings.TrimSpace(cfg.BackfillCmd) != "" {
+		fullCmd := fmt.Sprintf("%s --months %d --max-usd %.2f --ingest", strings.TrimSpace(cfg.BackfillCmd), req.Months, req.MaxUSD)
+		cmd = exec.Command("/bin/sh", "-c", fullCmd)
+	} else if _, err := os.Stat(scriptPath); err == nil {
+		cmd = exec.Command("python3", scriptPath, "--months", fmt.Sprint(req.Months), "--max-usd", fmt.Sprintf("%.2f", req.MaxUSD), "--ingest")
+	} else {
 		writeJSON(w, 200, map[string]any{
 			"ok":      true,
 			"started": false,
 			"status":  "unconfigured",
 			"job":     "backfill",
-			"note":    "place a backfill collector script at " + scriptPath,
+			"note":    "configure backfill_cmd in config.yaml or place a collector at " + scriptPath,
 		})
 		return
 	}
 
+	_ = os.MkdirAll(filepath.Join(st.Dir, "reports"), 0o700)
 	logFile, err := os.OpenFile(filepath.Join(st.Dir, "reports", "backfill.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		fail(w, 500, "cannot open backfill log: "+err.Error(), "")
 		return
 	}
-	cmd := exec.Command("python3", scriptPath, "--months", fmt.Sprint(req.Months), "--max-usd", fmt.Sprintf("%.2f", req.MaxUSD))
 	cmd.Dir = st.Dir
 	cmd.Env = append(os.Environ(), "LANDLINE_LIFE_DIR="+st.Dir)
 	cmd.Stdout = logFile

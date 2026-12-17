@@ -483,14 +483,15 @@
     const sc = state.goalsScorecard || st.scorecard || {};
     const bm = sc.by_mandate || {};
     const bf = st.backfill || {};
-    const bfStatus = String(bf.status || "idle").toLowerCase();
-    const bfRunning = bfStatus === "running" || state.backfillBusy;
-    const bfLamp = bfStatus === "completed" || bfStatus === "done" ? "ok" : bfRunning ? "busy" : bfStatus === "failed" || bfStatus === "error" ? "bad" : "";
+    const rawBfStatus = String(bf.status || "idle").toLowerCase();
+    const bfDone = rawBfStatus === "completed" || rawBfStatus === "done" || (!!bf.completed_at && (rawBfStatus === "idle" || rawBfStatus === ""));
+    const bfRunning = rawBfStatus === "running" || state.backfillBusy;
+    const bfLamp = bfRunning ? "busy" : bfDone ? "ok" : (rawBfStatus === "failed" || rawBfStatus === "error" ? "bad" : "");
     let bfText = "Not run";
     if (bfRunning) bfText = "Running";
-    else if (bfStatus === "completed" || bfStatus === "done") bfText = bf.completed_at ? "Completed " + fmtDT(bf.completed_at) : "Completed";
-    else if (bfStatus === "failed" || bfStatus === "error") bfText = bf.last_error || "Failed";
-    else if (bfStatus && bfStatus !== "idle" && bfStatus !== "never") bfText = bfStatus;
+    else if (bfDone) bfText = bf.completed_at ? "Completed " + fmtDT(bf.completed_at) : "Completed";
+    else if (rawBfStatus === "failed" || rawBfStatus === "error") bfText = bf.last_error || "Failed";
+    else if (rawBfStatus && rawBfStatus !== "idle" && rawBfStatus !== "never") bfText = rawBfStatus;
 
     const zeroOk = sc.zero_defect !== false && Number(sc.missed_critical_due || 0) === 0 && Number(sc.duplicate_effects || 0) === 0;
     const mandateSub = (bm.create || bm.protect || bm.compound) ? `C ${bm.create || 0} · P ${bm.protect || 0} · K ${bm.compound || 0}` : "";
@@ -562,22 +563,48 @@
     const diskLamp = diskPct >= 90 ? "bad" : (diskPct >= 80 ? "busy" : (Number.isFinite(diskFree) && diskFree > 0 ? "ok" : ""));
     const diskVal = Number.isFinite(diskFree) && diskFree > 0 ? `${Math.round(diskFree)} GB free` : (Number.isFinite(diskPct) && diskPct > 0 ? `${Math.round(diskPct)}% used` : "N/A");
 
-    const calNum = Number(res.calendar_busy_today);
-    const calHas = !!res.updated_at || (Number.isFinite(calNum) && calNum > 0);
-    const calVal = calHas && Number.isFinite(calNum) ? `${calNum} ${calNum === 1 ? "event" : "events"}` : "N/A";
-    const cashVal = res.cash_summary ? String(res.cash_summary) : "N/A";
+    const rawCal = res.calendar_busy_today;
+    let calVal = "N/A";
+    let calOk = false;
+    if (rawCal !== null && rawCal !== undefined && rawCal !== "") {
+      if (typeof rawCal === "number" && Number.isFinite(rawCal) && rawCal >= 0) {
+        calVal = `${rawCal} ${rawCal === 1 ? "event" : "events"}`;
+        calOk = true;
+      } else if (typeof rawCal === "string") {
+        const low = rawCal.trim().toLowerCase();
+        if (low && low !== "unknown" && low !== "check_via_gcal" && low !== "n/a") {
+          const parsed = Number(low);
+          if (Number.isFinite(parsed) && parsed >= 0) {
+            calVal = `${parsed} ${parsed === 1 ? "event" : "events"}`;
+          } else {
+            calVal = rawCal.trim();
+          }
+          calOk = true;
+        }
+      }
+    }
+    const cashVal = res.cash_summary && String(res.cash_summary).toLowerCase() !== "unknown" ? String(res.cash_summary) : "N/A";
 
     const harnesses = Array.isArray(q.harnesses) && q.harnesses.length ? q.harnesses : (Array.isArray(sum.by_harness) ? sum.by_harness : []);
     const quotaBars = harnesses.map((h) => {
       const name = h.name || h.harness || "Unknown";
-      const rem = h.remaining_pct !== undefined ? Number(h.remaining_pct)
-        : (h.pct_remaining !== undefined ? Number(h.pct_remaining)
-        : (h.used_pct !== undefined ? Math.max(0, 100 - Number(h.used_pct))
-        : (h.pct !== undefined ? Number(h.pct) : null)));
-      const hasPct = rem !== null && Number.isFinite(rem);
-      const pct = hasPct ? Math.max(0, Math.min(100, Math.round(rem))) : 0;
+      const rawRem = h.remaining_pct !== undefined ? h.remaining_pct
+        : (h.pct_remaining !== undefined ? h.pct_remaining
+        : (h.used_pct !== undefined && h.used_pct !== null ? Math.max(0, 100 - Number(h.used_pct))
+        : (h.pct !== undefined ? h.pct : null)));
+      const hasPct = rawRem !== null && rawRem !== undefined && rawRem !== "" && Number.isFinite(Number(rawRem)) && Number(rawRem) >= 0;
+      const pct = hasPct ? Math.max(0, Math.min(100, Math.round(Number(rawRem)))) : 0;
       const cls = pct < 15 ? "bad" : (pct < 40 ? "warn" : "");
-      const rightTxt = hasPct ? `${pct}% left` : (h.est_sub_usd !== undefined ? fmtUSD(h.est_sub_usd) : `${fmtNum(h.runs || 0)} runs`);
+      const subVal = Number(h.est_sub_usd);
+      const runCnt = Number(h.runs || h.turns || 0);
+      let rightTxt = "Tracked";
+      if (hasPct) {
+        rightTxt = `${pct}% left` + (Number.isFinite(subVal) && subVal > 0 ? ` · ${fmtUSD(subVal)}` : "");
+      } else if (Number.isFinite(subVal) && subVal > 0) {
+        rightTxt = `${fmtUSD(subVal)} / wk`;
+      } else if (runCnt > 0) {
+        rightTxt = `${fmtNum(runCnt)} runs`;
+      }
       return `<div class="cs-quota-row">
         <div class="cs-quota-top">
           <span><b>${esc(name)}</b>${h.window ? ` <span class="dim">${esc(h.window)}</span>` : ""}</span>
@@ -588,13 +615,17 @@
     }).join("");
 
     const burners = (Array.isArray(q.top_burners) && q.top_burners.length) ? q.top_burners : (Array.isArray(sum.top_burners) ? sum.top_burners : []);
-    const burnerRows = burners.map((b) => `<tr>
-      <td>${esc(b.label || b.name || b.role || b.thread_id || b.case_id || "unknown")}</td>
-      <td>${esc(b.harness || "")}</td>
-      <td class="num">${fmtNum(b.runs || 0)}</td>
-      <td class="num">${esc(fmtUSD(b.api_usd || 0))}</td>
-      <td class="num">${esc(fmtUSD(b.est_sub_usd || 0))}</td>
-    </tr>`).join("");
+    const burnerRows = burners.map((b) => {
+      const rawLbl = String(b.label || b.name || b.role || b.thread_id || b.case_id || "unknown").replace(/\s+/g, " ").trim();
+      const cnt = Number(b.runs || b.turns || 0);
+      return `<tr>
+        <td><div class="cs-trunc" title="${esc(rawLbl)}">${esc(rawLbl)}</div></td>
+        <td>${esc(b.harness || "")}</td>
+        <td class="num">${fmtNum(cnt)}</td>
+        <td class="num">${esc(fmtUSD(b.api_usd || 0))}</td>
+        <td class="num">${esc(fmtUSD(b.est_sub_usd || 0))}</td>
+      </tr>`;
+    }).join("");
 
     const runRows = state.runs.map((r) => `<tr>
       <td>${esc(fmtDT(r.created_at || r.started_at))}</td>
@@ -617,7 +648,7 @@
       <div class="cs-res-strip">
         <div class="cs-res-cell"><span class="cs-res-left"><span class="lamp ${ramLamp}"></span><span class="cs-res-name">RAM</span></span><span class="cs-res-val">${esc(ramVal)}</span></div>
         <div class="cs-res-cell"><span class="cs-res-left"><span class="lamp ${diskLamp}"></span><span class="cs-res-name">Disk</span></span><span class="cs-res-val">${esc(diskVal)}</span></div>
-        <div class="cs-res-cell"><span class="cs-res-left"><span class="lamp ${calVal !== "N/A" ? "ok" : ""}"></span><span class="cs-res-name">Calendar</span></span><span class="cs-res-val">${esc(calVal)}</span></div>
+        <div class="cs-res-cell"><span class="cs-res-left"><span class="lamp ${calOk ? "ok" : ""}"></span><span class="cs-res-name">Calendar</span></span><span class="cs-res-val">${esc(calVal)}</span></div>
         <div class="cs-res-cell"><span class="cs-res-left"><span class="lamp ${cashVal !== "N/A" ? "ok" : ""}"></span><span class="cs-res-name">Cash</span></span><span class="cs-res-val">${esc(cashVal)}</span></div>
       </div>
 
@@ -696,14 +727,39 @@
       return state.impScope === "infra" ? (sc === "landline_infra" || sc === "infra") : (sc !== "landline_infra" && sc !== "infra");
     });
 
-    const impRows = filteredImp.map((it) => `<tr>
-      <td>${esc(it.title || it.id)}</td>
-      <td>${scopeBadge(it.target_scope)}</td>
-      <td><span class="cs-badge s-dim">${esc(it.kind || "")}</span></td>
-      <td>${statusBadge(it.status || "proposed")}</td>
-      <td>${esc(it.baseline_val !== undefined && it.baseline_val !== "" ? String(it.baseline_val) : (it.metric_query || ""))}</td>
-      <td>${it.git_commit ? `<code>${esc(String(it.git_commit).slice(0, 7))}</code>` : ""}</td>
-    </tr>`).join("");
+    const impRows = filteredImp.map((it) => {
+      const revCmd = it.revert_cmd || (it.id ? `landline cases rollback improvement ${it.id}` : "");
+      return `<tr>
+        <td>${esc(it.title || it.id)}</td>
+        <td>${scopeBadge(it.target_scope)}</td>
+        <td><span class="cs-badge s-dim">${esc(it.kind || "")}</span></td>
+        <td>${statusBadge(it.status || "proposed")}</td>
+        <td>${esc(it.baseline_val !== undefined && it.baseline_val !== "" ? String(it.baseline_val) : (it.metric_query || ""))}</td>
+        <td>${it.git_commit ? `<code>${esc(String(it.git_commit).slice(0, 7))}</code>` : ""}</td>
+        <td class="num">${revCmd ? `<button type="button" class="kill" data-cs-copy="${esc(revCmd)}" title="${esc(revCmd)}">Copy</button>` : ""}</td>
+      </tr>`;
+    }).join("");
+
+    const rollbackCmds = [
+      { label: "Config", cmd: "landline cases rollback config <commit>" },
+      { label: "Database", cmd: "landline cases rollback db <snapshot>" },
+      { label: "Gate", cmd: "landline cases rollback gate <version>" },
+      { label: "Improvement", cmd: "landline cases rollback improvement <id>" }
+    ];
+
+    const jobs = Array.isArray(st.jobs) ? st.jobs : [];
+    const jobsCardHTML = jobs.length ? `<div class="card">
+        <h2>Scheduled Jobs</h2>
+        <table class="cs-table">
+          <thead><tr><th>Job</th><th class="num">Interval</th><th>Status</th><th>Next Run</th></tr></thead>
+          <tbody>${jobs.map((j) => `<tr>
+            <td><b>${esc(j.job_name || "")}</b></td>
+            <td class="num">${j.interval_sec ? `${fmtNum(j.interval_sec)}s` : ""}</td>
+            <td>${statusBadge(j.last_status || "idle")}</td>
+            <td>${esc(j.next_run_at ? fmtDT(j.next_run_at) : "")}</td>
+          </tr>`).join("")}</tbody>
+        </table>
+      </div>` : "";
 
     const modRows = MODULES.map((m) => {
       const on = !!mods[m.key];
@@ -737,10 +793,23 @@
           </div>
         </div>
         ${filteredImp.length ? `<table class="cs-table">
-          <thead><tr><th>Title</th><th>Scope</th><th>Kind</th><th>Status</th><th>Metric</th><th>Commit</th></tr></thead>
+          <thead><tr><th>Title</th><th>Scope</th><th>Kind</th><th>Status</th><th>Metric</th><th>Commit</th><th class="num">Revert</th></tr></thead>
           <tbody>${impRows}</tbody>
         </table>` : `<div class="empty">No improvements recorded</div>`}
       </div>
+
+      <div class="card">
+        <h2>Rollback CLI</h2>
+        <div class="cs-rb-list">
+          ${rollbackCmds.map((rb) => `<div class="cs-rb-row">
+            <span class="cs-rb-lbl">${esc(rb.label)}</span>
+            <code class="cs-rb-cmd">${esc(rb.cmd)}</code>
+            <button type="button" class="kill" data-cs-copy="${esc(rb.cmd)}">Copy</button>
+          </div>`).join("")}
+        </div>
+      </div>
+
+      ${jobsCardHTML}
 
       <div class="card">
         <div class="card-head">
@@ -1052,6 +1121,29 @@
       btn.onclick = () => {
         state.impScope = btn.dataset.impScope;
         render();
+      };
+    });
+
+    el.querySelectorAll("[data-cs-copy]").forEach((btn) => {
+      btn.onclick = async () => {
+        const text = btn.dataset.csCopy || "";
+        let ok = false;
+        try {
+          await navigator.clipboard.writeText(text);
+          ok = true;
+        } catch (e) {
+          const ta = document.createElement("textarea");
+          ta.value = text;
+          ta.style.cssText = "position:fixed;opacity:0";
+          document.body.appendChild(ta);
+          ta.select();
+          try { ok = document.execCommand("copy"); } catch (_) {}
+          ta.remove();
+        }
+        const orig = btn.textContent;
+        btn.textContent = ok ? "Copied" : "Failed";
+        if (ok) toast("Copied");
+        setTimeout(() => { if (btn.isConnected) btn.textContent = orig; }, 1400);
       };
     });
 

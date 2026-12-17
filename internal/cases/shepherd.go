@@ -2,14 +2,18 @@ package cases
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -225,37 +229,99 @@ func (s *Store) DispatchCase(caseID, harness, threadID, chromeProfile string, ma
 	return c, nil
 }
 
+// CanDispatch checks whether caseID is eligible to dispatch without mutating DB state.
+// Call this before spawning an Actor thread so ineligible cases never waste resources.
+func (s *Store) CanDispatch(caseID string, maxActors int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if maxActors <= 0 {
+		maxActors = DefaultMaxRunningActors
+	}
+	s.expireLocksLocked()
+	c, err := s.getCaseLocked(caseID)
+	if err != nil {
+		return err
+	}
+	if c.Status != StatusQueued {
+		return fmt.Errorf("%w: case %s is in status %s", ErrCaseBlocked, c.ID, c.Status)
+	}
+	nowStr := s.nowStamp()
+	if c.DeferUntil != "" && c.DeferUntil > nowStr {
+		return fmt.Errorf("%w: case %s is deferred until %s", ErrCaseBlocked, c.ID, c.DeferUntil)
+	}
+	if c.NextCheckAt != "" && c.NextCheckAt > nowStr {
+		return fmt.Errorf("%w: case %s next_check_at %s not due", ErrCaseBlocked, c.ID, c.NextCheckAt)
+	}
+	if c.BlockedBy != "" {
+		dep, derr := s.getCaseLocked(c.BlockedBy)
+		if derr == nil && dep.Status != StatusDone {
+			return fmt.Errorf("%w: case %s is blocked by %s (%s)", ErrCaseBlocked, c.ID, dep.ID, dep.Status)
+		}
+	}
+	var pendingEff int
+	_ = s.DB.QueryRow(`SELECT COUNT(*) FROM effects WHERE case_id=? AND state IN ('unknown','dispatching')`, c.ID).Scan(&pendingEff)
+	if pendingEff > 0 {
+		return fmt.Errorf("%w: case %s has %d unconfirmed effect(s); reconcile first", ErrCaseBlocked, c.ID, pendingEff)
+	}
+	if c.OptionGroupID != "" {
+		var sib int
+		_ = s.DB.QueryRow(`SELECT COUNT(*) FROM cases WHERE option_group_id=? AND id!=? AND status='running'`,
+			c.OptionGroupID, c.ID).Scan(&sib)
+		if sib > 0 {
+			return fmt.Errorf("%w: sibling in option_group %s is already running", ErrOptionGroupConflict, c.OptionGroupID)
+		}
+	}
+	var running int
+	_ = s.DB.QueryRow(`SELECT COUNT(*) FROM cases WHERE status='running'`).Scan(&running)
+	if running >= maxActors {
+		return fmt.Errorf("%w: %d/%d actors running", ErrCapacityReached, running, maxActors)
+	}
+	return nil
+}
+
 // TickReport summarizes one Shepherd tick pass.
 type TickReport struct {
-	ExpiredLocks       int             `json:"expired_locks"`
-	Reconciled         ReconcileReport `json:"reconciled"`
-	LeasesNudged       int             `json:"leases_nudged"`
-	LeasesFailedOver   int             `json:"leases_failed_over"`
-	LeasesDiagnosed    int             `json:"leases_diagnosed"`
-	DeferredWoken      int             `json:"deferred_woken"`
-	ExpectationsFired  int             `json:"expectations_fired"`
-	WaitingChased      int             `json:"waiting_chased"`
-	Dispatched         int             `json:"dispatched"`
+	ExpiredLocks      int             `json:"expired_locks"`
+	Reconciled        ReconcileReport `json:"reconciled"`
+	LeasesNudged      int             `json:"leases_nudged"`
+	LeasesFailedOver  int             `json:"leases_failed_over"`
+	LeasesDiagnosed   int             `json:"leases_diagnosed"`
+	DeferredWoken     int             `json:"deferred_woken"`
+	ExpectationsFired int             `json:"expectations_fired"`
+	WaitingChased     int             `json:"waiting_chased"`
+	VerifiersTriggered int            `json:"verifiers_triggered"`
+	NotificationsSent int             `json:"notifications_sent"`
+	Dispatched        int             `json:"dispatched"`
+	CollectorsStarted int             `json:"collectors_started"`
+	BackupRan         bool            `json:"backup_ran"`
 }
 
 // Shepherd runs periodic lease checks, effect reconciliation, deferred wakes,
-// expectation checks, and waiting chases.
+// expectation checks, waiting chases, config-driven hooks, scheduled collectors, and backups.
 type Shepherd struct {
-	Store       *Store
-	Probe       ReconcileProbe
-	MaxActors   int
-	LeaseTTL    time.Duration
-	NudgeFunc   func(ctx context.Context, c Case) error
-	DispatchFn  func(ctx context.Context, c Case) (harness, threadID, chromeProfile string, err error)
+	Store          *Store
+	Probe          ReconcileProbe
+	MaxActors      int
+	LeaseTTL       time.Duration
+	IgnoreConfig   bool // set true in deterministic replay fixtures
+	SyncCollectors bool // set true in tests to run due collectors synchronously
+	NudgeFunc      func(ctx context.Context, c Case) error
+	VerifyFunc     func(ctx context.Context, c Case, proofRef string) error
+	NotifyFunc     func(ctx context.Context, n Notification) (channel string, err error)
+	DispatchFn     func(ctx context.Context, c Case) (harness, threadID, chromeProfile string, err error)
+
+	collectorMu  sync.Mutex
+	collectorSem chan struct{}
 }
 
 // NewShepherd constructs a Shepherd with sensible defaults.
 func NewShepherd(st *Store) *Shepherd {
 	return &Shepherd{
-		Store:     st,
-		Probe:     DefaultReconcileProbe{},
-		MaxActors: DefaultMaxRunningActors,
-		LeaseTTL:  DefaultLeaseTTL,
+		Store:        st,
+		Probe:        DefaultReconcileProbe{},
+		MaxActors:    DefaultMaxRunningActors,
+		LeaseTTL:     DefaultLeaseTTL,
+		collectorSem: make(chan struct{}, 2),
 	}
 }
 
@@ -263,6 +329,16 @@ func NewShepherd(st *Store) *Shepherd {
 func (sh *Shepherd) Tick(ctx context.Context) (TickReport, error) {
 	rep := TickReport{}
 	st := sh.Store
+	var cfg Config
+	if !sh.IgnoreConfig {
+		cfg = LoadConfig(st.Dir)
+		if cfg.MaxActors > 0 {
+			sh.MaxActors = cfg.MaxActors
+		}
+		if cfg.LeaseMinutes > 0 {
+			sh.LeaseTTL = time.Duration(cfg.LeaseMinutes) * time.Minute
+		}
+	}
 	if sh.MaxActors <= 0 {
 		sh.MaxActors = DefaultMaxRunningActors
 	}
@@ -290,6 +366,8 @@ func (sh *Shepherd) Tick(ctx context.Context) (TickReport, error) {
 			// Nudge once and extend lease by one window.
 			if sh.NudgeFunc != nil {
 				_ = sh.NudgeFunc(ctx, c)
+			} else if !sh.IgnoreConfig && cfg.NudgeCmd != "" {
+				_ = sh.runNudgeCmd(ctx, cfg.NudgeCmd, c)
 			}
 			newExp := Stamp(now.Add(sh.LeaseTTL))
 			st.mu.Lock()
@@ -349,20 +427,37 @@ func (sh *Shepherd) Tick(ctx context.Context) (TickReport, error) {
 	// 5. Evaluate active absence expectations past expected_by + tolerance_sec.
 	rep.ExpectationsFired = sh.evaluateAbsenceExpectations(now)
 
-	// 6. Chase waiting cases past next_check_at.
+	// 6. Trigger independent cross-harness Close Verifier on waiting cases that completed with proof.
+	if sh.VerifyFunc != nil || (!sh.IgnoreConfig && cfg.VerifyCmd != "") {
+		rep.VerifiersTriggered = sh.triggerPendingVerifiers(ctx, cfg)
+	}
+
+	// 7. Chase waiting cases past next_check_at.
 	rep.WaitingChased = sh.chaseWaitingCases(now)
 
-	// 7. Optionally dispatch queued cases if DispatchFn is wired.
-	if sh.DispatchFn != nil {
+	// 8. Deliver pending notifications (respecting Attention Budget; strictly sanitized short title).
+	if sh.NotifyFunc != nil || (!sh.IgnoreConfig && (cfg.NotifyCmd != "" || cfg.NtfyTopic != "")) {
+		rep.NotificationsSent = sh.deliverPendingNotifications(ctx, cfg, now)
+	}
+
+	// 9. Dispatch eligible queued cases via DispatchFn or config.yaml dispatch_cmd.
+	dispatchFn := sh.DispatchFn
+	if dispatchFn == nil && !sh.IgnoreConfig && cfg.DispatchCmd != "" {
+		cmdStr := cfg.DispatchCmd
+		dispatchFn = func(cctx context.Context, c Case) (string, string, string, error) {
+			return sh.runDispatchCmd(cctx, cmdStr, c)
+		}
+	}
+	if dispatchFn != nil {
 		queued, _ := st.ListCases(CaseFilter{Status: StatusQueued, Limit: 50})
 		for _, c := range queued {
-			if c.DeferUntil != "" && c.DeferUntil > nowStr {
+			if cerr := st.CanDispatch(c.ID, sh.MaxActors); cerr != nil {
+				if errors.Is(cerr, ErrCapacityReached) {
+					break
+				}
 				continue
 			}
-			if c.NextCheckAt != "" && c.NextCheckAt > nowStr {
-				continue
-			}
-			harness, threadID, chromeProfile, derr := sh.DispatchFn(ctx, c)
+			harness, threadID, chromeProfile, derr := dispatchFn(ctx, c)
 			if derr != nil {
 				continue
 			}
@@ -374,6 +469,16 @@ func (sh *Shepherd) Tick(ctx context.Context) (TickReport, error) {
 		}
 	}
 
+	// 10. Run scheduled collectors from config.yaml (and record all schedules in jobs table).
+	if !sh.IgnoreConfig && len(cfg.Collectors) > 0 {
+		rep.CollectorsStarted = sh.runDueCollectors(ctx, cfg, now)
+	}
+
+	// 11. Run built-in daily backup job if backup_dir is configured and no custom daily_backup collector exists.
+	if !sh.IgnoreConfig && cfg.BackupDir != "" && !hasCollectorNamed(cfg.Collectors, "daily_backup") {
+		rep.BackupRan = sh.runDueBackup(cfg, now)
+	}
+
 	_ = st.UpsertJob(Job{
 		JobName:     "shepherd",
 		IntervalSec: 60,
@@ -383,6 +488,405 @@ func (sh *Shepherd) Tick(ctx context.Context) (TickReport, error) {
 		UpdatedAt:   nowStr,
 	})
 	return rep, nil
+}
+
+// errDispatchSkipped is returned internally when dispatch_cmd intentionally skips a Case (e.g. ask_first or pacing).
+var errDispatchSkipped = errors.New("dispatch skipped by policy")
+
+func (sh *Shepherd) runDispatchCmd(ctx context.Context, cmdStr string, c Case) (string, string, string, error) {
+	tctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	payload, _ := json.Marshal(c)
+	cmd := exec.CommandContext(tctx, "/bin/sh", "-c", cmdStr)
+	cmd.Dir = sh.Store.Dir
+	cmd.Stdin = bytes.NewReader(payload)
+	cmd.Env = append(os.Environ(),
+		"LANDLINE_LIFE_DIR="+sh.Store.Dir,
+		"LANDLINE_CASE_ID="+c.ID,
+		"LANDLINE_CASE_MANDATE="+c.Mandate,
+		"LANDLINE_CASE_PRIORITY="+c.Priority,
+		"LANDLINE_CASE_PLAYBOOK="+c.PlaybookRef,
+		"LANDLINE_CASE_HARNESS="+c.OwnerHarness,
+	)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		_ = sh.Store.AppendEvent(c.ID, "dispatch_error", "shepherd",
+			fmt.Sprintf("dispatch_cmd failed: %v (%s)", err, strings.TrimSpace(stderr.String())), nil)
+		return "", "", "", err
+	}
+	var resp struct {
+		Skip          bool   `json:"skip"`
+		Reason        string `json:"reason"`
+		Harness       string `json:"harness"`
+		ThreadID      string `json:"thread_id"`
+		ChromeProfile string `json:"chrome_profile"`
+	}
+	if err := json.Unmarshal(bytes.TrimSpace(stdout.Bytes()), &resp); err != nil {
+		// Allow plain single-line output if script only returned a thread ID or failed cleanly.
+		return "", "", "", fmt.Errorf("invalid dispatch_cmd JSON: %w (%s)", err, strings.TrimSpace(stdout.String()))
+	}
+	if resp.Skip {
+		return "", "", "", fmt.Errorf("%w: %s", errDispatchSkipped, resp.Reason)
+	}
+	return firstNonEmpty(resp.Harness, c.OwnerHarness), resp.ThreadID, resp.ChromeProfile, nil
+}
+
+func (sh *Shepherd) runNudgeCmd(ctx context.Context, cmdStr string, c Case) error {
+	tctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	payload, _ := json.Marshal(c)
+	cmd := exec.CommandContext(tctx, "/bin/sh", "-c", cmdStr)
+	cmd.Dir = sh.Store.Dir
+	cmd.Stdin = bytes.NewReader(payload)
+	cmd.Env = append(os.Environ(),
+		"LANDLINE_LIFE_DIR="+sh.Store.Dir,
+		"LANDLINE_CASE_ID="+c.ID,
+		"LANDLINE_OWNER_HARNESS="+c.OwnerHarness,
+		"LANDLINE_OWNER_THREAD_ID="+c.OwnerThreadID,
+	)
+	return cmd.Run()
+}
+
+func (sh *Shepherd) triggerPendingVerifiers(ctx context.Context, cfg Config) int {
+	waiting, err := sh.Store.ListCases(CaseFilter{Status: StatusWaiting, Limit: 50})
+	if err != nil {
+		return 0
+	}
+	triggered := 0
+	for _, c := range waiting {
+		evs, _ := sh.Store.ListEvents(c.ID, 200)
+		var completedProof string
+		alreadyDispatched := false
+		for _, ev := range evs {
+			if ev.Kind == "verify" || ev.Kind == "verify_dispatched" {
+				alreadyDispatched = true
+			}
+			if ev.Kind == "exit" {
+				var d map[string]any
+				if json.Unmarshal([]byte(ev.DetailJSON), &d) == nil && d["exit_status"] == ExitCompleted {
+					if pr, ok := d["proof_ref"].(string); ok && pr != "" {
+						completedProof = pr
+					} else {
+						completedProof = "completed"
+					}
+				}
+			}
+		}
+		if completedProof == "" || alreadyDispatched {
+			continue
+		}
+		var verr error
+		if sh.VerifyFunc != nil {
+			verr = sh.VerifyFunc(ctx, c, completedProof)
+		} else if cfg.VerifyCmd != "" {
+			tctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+			payload, _ := json.Marshal(map[string]any{
+				"case":              c,
+				"proof_ref":         completedProof,
+				"suggested_harness": alternateHarness(c.OwnerHarness, ""),
+			})
+			cmd := exec.CommandContext(tctx, "/bin/sh", "-c", cfg.VerifyCmd)
+			cmd.Dir = sh.Store.Dir
+			cmd.Stdin = bytes.NewReader(payload)
+			cmd.Env = append(os.Environ(),
+				"LANDLINE_LIFE_DIR="+sh.Store.Dir,
+				"LANDLINE_CASE_ID="+c.ID,
+				"LANDLINE_PROOF_REF="+completedProof,
+				"LANDLINE_VERIFIER_HARNESS="+alternateHarness(c.OwnerHarness, ""),
+			)
+			verr = cmd.Run()
+			cancel()
+		}
+		if verr == nil {
+			_ = sh.Store.AppendEvent(c.ID, "verify_dispatched", "shepherd",
+				fmt.Sprintf("Dispatched independent verifier (%s) for proof %s", alternateHarness(c.OwnerHarness, ""), completedProof),
+				map[string]any{"proof_ref": completedProof})
+			triggered++
+		}
+	}
+	return triggered
+}
+
+func (sh *Shepherd) deliverPendingNotifications(ctx context.Context, cfg Config, now time.Time) int {
+	since24 := Stamp(now.Add(-24 * time.Hour))
+	dayStart := Stamp(time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC))
+	maxNonP0 := cfg.MaxNonP0PerDay
+	if maxNonP0 <= 0 {
+		maxNonP0 = 3
+	}
+
+	sh.Store.mu.Lock()
+	var sentToday int
+	_ = sh.Store.DB.QueryRow(`SELECT COUNT(*) FROM notifications WHERE severity != 'p0_now' AND delivered_channel != '' AND created_at >= ?`, dayStart).Scan(&sentToday)
+	rows, err := sh.Store.DB.Query(`SELECT id, short_id, case_id, story_hash, severity, title, body, deep_link, delivered_channel, read_at, created_at
+		FROM notifications WHERE delivered_channel = '' AND created_at >= ? ORDER BY id ASC LIMIT 20`, since24)
+	if err != nil {
+		sh.Store.mu.Unlock()
+		return 0
+	}
+	var pending []Notification
+	for rows.Next() {
+		var n Notification
+		if rows.Scan(&n.ID, &n.ShortID, &n.CaseID, &n.StoryHash, &n.Severity, &n.Title, &n.Body, &n.DeepLink, &n.DeliveredChannel, &n.ReadAt, &n.CreatedAt) == nil {
+			pending = append(pending, n)
+		}
+	}
+	rows.Close()
+	sh.Store.mu.Unlock()
+
+	localHour := now.In(time.Local).Hour()
+	inQuiet := localHour >= 22 || localHour < 8
+	sent := 0
+	for _, n := range pending {
+		if n.Severity != PriorityP0Now && (sentToday >= maxNonP0 || inQuiet) {
+			continue
+		}
+		var ch string
+		var derr error
+		if sh.NotifyFunc != nil {
+			ch, derr = sh.NotifyFunc(ctx, n)
+		} else if cfg.NotifyCmd != "" {
+			tctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			payload, _ := json.Marshal(n)
+			cmd := exec.CommandContext(tctx, "/bin/sh", "-c", cfg.NotifyCmd)
+			cmd.Dir = sh.Store.Dir
+			cmd.Stdin = bytes.NewReader(payload)
+			cmd.Env = append(os.Environ(),
+				"LANDLINE_LIFE_DIR="+sh.Store.Dir,
+				"LANDLINE_CASE_ID="+n.CaseID,
+				"LANDLINE_NOTIFY_SEVERITY="+n.Severity,
+				"LANDLINE_NOTIFY_SHORT_ID="+n.ShortID,
+			)
+			derr = cmd.Run()
+			cancel()
+			if derr == nil {
+				ch = "notify_cmd"
+			}
+		} else if cfg.NtfyTopic != "" && n.Severity == PriorityP0Now {
+			// Strictly sanitized short title only — never send private body or tokens to public ntfy.
+			msg := strings.TrimSpace(firstNonEmpty(n.ShortID, "#"+n.CaseID) + ": " + n.Title)
+			if len(msg) > 120 {
+				msg = msg[:120]
+			}
+			req, rerr := http.NewRequestWithContext(ctx, http.MethodPost, cfg.NtfyTopic, strings.NewReader(msg))
+			if rerr == nil {
+				req.Header.Set("Title", "Landline Cases")
+				req.Header.Set("Priority", "high")
+				resp, herr := (&http.Client{Timeout: 10 * time.Second}).Do(req)
+				if herr == nil {
+					resp.Body.Close()
+					if resp.StatusCode < 300 {
+						ch = "ntfy"
+					} else {
+						derr = fmt.Errorf("ntfy HTTP %d", resp.StatusCode)
+					}
+				} else {
+					derr = herr
+				}
+			}
+		}
+		if derr == nil && ch != "" {
+			sh.Store.mu.Lock()
+			_, _ = sh.Store.DB.Exec(`UPDATE notifications SET delivered_channel=? WHERE id=?`, ch, n.ID)
+			sh.Store.mu.Unlock()
+			sent++
+			if n.Severity != PriorityP0Now {
+				sentToday++
+			}
+		}
+	}
+	return sent
+}
+
+func hasCollectorNamed(cols []CollectorConfig, name string) bool {
+	for _, c := range cols {
+		if strings.EqualFold(c.Name, name) && c.Enabled {
+			return true
+		}
+	}
+	return false
+}
+
+func (sh *Shepherd) runDueCollectors(ctx context.Context, cfg Config, now time.Time) int {
+	nowStr := Stamp(now)
+	started := 0
+	for _, col := range cfg.Collectors {
+		if !col.Enabled || strings.TrimSpace(col.Cmd) == "" {
+			continue
+		}
+		jobName := "collector:" + col.Name
+		cur := sh.Store.GetJob(jobName)
+		if cur == nil {
+			// Register in jobs table immediately so schedule visibility is instant.
+			_ = sh.Store.UpsertJob(Job{
+				JobName:     jobName,
+				IntervalSec: col.IntervalSec,
+				NextRunAt:   nowStr,
+				LastStatus:  "scheduled",
+				UpdatedAt:   nowStr,
+			})
+			cur = sh.Store.GetJob(jobName)
+		}
+		// Skip if still running (PID alive) or not due yet.
+		if cur != nil && cur.LockPID > 1 && cur.LastStatus == "running" && syscall.Kill(cur.LockPID, 0) == nil {
+			continue
+		}
+		if cur != nil && cur.NextRunAt != "" && cur.NextRunAt > nowStr {
+			continue
+		}
+		if sh.SyncCollectors {
+			sh.executeCollector(ctx, jobName, col)
+			started++
+			continue
+		}
+		// Non-blocking bounded concurrency (max 2 collectors running at once).
+		sh.collectorMu.Lock()
+		if sh.collectorSem == nil {
+			sh.collectorSem = make(chan struct{}, 2)
+		}
+		sem := sh.collectorSem
+		sh.collectorMu.Unlock()
+		select {
+		case sem <- struct{}{}:
+			started++
+			go func(jn string, cc CollectorConfig) {
+				defer func() { <-sem }()
+				sh.executeCollector(context.Background(), jn, cc)
+			}(jobName, col)
+		default:
+			// Pool saturated for this tick; remaining due collectors run on next tick.
+			return started
+		}
+	}
+	return started
+}
+
+func (sh *Shepherd) executeCollector(ctx context.Context, jobName string, col CollectorConfig) {
+	timeout := time.Duration(col.TimeoutSec) * time.Second
+	if timeout <= 0 {
+		timeout = 5 * time.Minute
+	}
+	tctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	cmd := exec.CommandContext(tctx, "/bin/sh", "-c", col.Cmd)
+	cmd.Dir = sh.Store.Dir
+	cmd.Env = append(os.Environ(), "LANDLINE_LIFE_DIR="+sh.Store.Dir)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+
+	startStr := sh.Store.nowStamp()
+	if err := cmd.Start(); err != nil {
+		_ = sh.Store.UpsertJob(Job{
+			JobName:     jobName,
+			IntervalSec: col.IntervalSec,
+			NextRunAt:   Stamp(sh.Store.clockNow().Add(time.Duration(col.IntervalSec) * time.Second)),
+			LockPID:     0,
+			LastStatus:  "error",
+			LastError:   err.Error(),
+			UpdatedAt:   startStr,
+		})
+		return
+	}
+	_ = sh.Store.UpsertJob(Job{
+		JobName:     jobName,
+		IntervalSec: col.IntervalSec,
+		LockPID:     cmd.Process.Pid,
+		LastStatus:  "running",
+		UpdatedAt:   startStr,
+	})
+
+	runErr := cmd.Wait()
+	endNow := sh.Store.clockNow()
+	nextRun := Stamp(endNow.Add(time.Duration(col.IntervalSec) * time.Second))
+	if runErr != nil {
+		errMsg := strings.TrimSpace(stderr.String())
+		if errMsg == "" {
+			errMsg = runErr.Error()
+		}
+		if len(errMsg) > 400 {
+			errMsg = errMsg[:400]
+		}
+		_ = sh.Store.UpsertJob(Job{
+			JobName:     jobName,
+			IntervalSec: col.IntervalSec,
+			NextRunAt:   nextRun,
+			LockPID:     0,
+			LastStatus:  "error",
+			LastError:   errMsg,
+			UpdatedAt:   Stamp(endNow),
+		})
+		return
+	}
+
+	lastErr := ""
+	if col.Ingest && len(bytes.TrimSpace(stdout.Bytes())) > 0 {
+		if sum, ierr := sh.Store.IngestJSONL(bytes.NewReader(stdout.Bytes())); ierr != nil {
+			lastErr = ierr.Error()
+		} else if sum != nil && len(sum.Errors) > 0 {
+			lastErr = sum.Errors[0]
+		}
+	}
+	status := "ok"
+	if lastErr != "" {
+		status = "warn"
+	}
+	_ = sh.Store.UpsertJob(Job{
+		JobName:     jobName,
+		IntervalSec: col.IntervalSec,
+		NextRunAt:   nextRun,
+		LockPID:     0,
+		LastStatus:  status,
+		LastError:   lastErr,
+		UpdatedAt:   Stamp(endNow),
+	})
+}
+
+func (sh *Shepherd) runDueBackup(cfg Config, now time.Time) bool {
+	nowStr := Stamp(now)
+	interval := cfg.BackupIntervalSec
+	if interval <= 0 {
+		interval = 86400
+	}
+	cur := sh.Store.GetJob("backup")
+	if cur != nil && cur.NextRunAt != "" && cur.NextRunAt > nowStr {
+		return false
+	}
+	if !IsBackupDestMounted(cfg.BackupDir) {
+		_ = sh.Store.UpsertJob(Job{
+			JobName:     "backup",
+			IntervalSec: interval,
+			NextRunAt:   Stamp(now.Add(time.Hour)),
+			LastStatus:  "skipped_unmounted",
+			LastError:   "backup destination volume not mounted: " + cfg.BackupDir,
+			UpdatedAt:   nowStr,
+		})
+		return false
+	}
+	_, err := BackupDB(sh.Store.Dir, cfg.BackupDir)
+	if err != nil {
+		_ = sh.Store.UpsertJob(Job{
+			JobName:     "backup",
+			IntervalSec: interval,
+			NextRunAt:   Stamp(now.Add(time.Hour)),
+			LastStatus:  "error",
+			LastError:   err.Error(),
+			UpdatedAt:   nowStr,
+		})
+		return false
+	}
+	_ = PruneBackups(cfg.BackupDir, cfg.BackupRetainDaily, cfg.BackupRetainWeekly)
+	_ = sh.Store.UpsertJob(Job{
+		JobName:     "backup",
+		IntervalSec: interval,
+		NextRunAt:   Stamp(now.Add(time.Duration(interval) * time.Second)),
+		LastStatus:  "ok",
+		UpdatedAt:   nowStr,
+	})
+	return true
 }
 
 func (sh *Shepherd) findOverdueLeases(nowStr string) []Case {

@@ -161,4 +161,25 @@ func TestCasesHTTPAndMCPContract(t *testing.T) {
 	if code != 200 || bfBody["ok"] != true || bfBody["status"] != "unconfigured" {
 		t.Fatalf("/v1/cases/backfill/start failed: code=%d body=%v", code, bfBody)
 	}
+
+	// 7. Verify cursor.backfill_completed_at fallback + jobs field in /v1/cases/status.
+	cs2, err := cases.Open(lifeDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = cs2.SetKV("cursor.backfill_completed_at", "2026-12-16T18:00:00Z")
+	_ = cs2.UpsertJob(cases.Job{JobName: "collector:demo", IntervalSec: 300, LastStatus: "ok"})
+	_ = cs2.Close()
+
+	code, st2, _ := e.do("GET", "/v1/cases/status", e.s.Admin, nil)
+	if code != 200 {
+		t.Fatalf("GET /v1/cases/status failed: %d", code)
+	}
+	bfMap := st2["backfill"].(map[string]any)
+	if bfMap["status"] != "completed" || bfMap["completed_at"] != "2026-12-16T18:00:00Z" {
+		t.Fatalf("expected backfill completed fallback, got %v", bfMap)
+	}
+	if len(st2["jobs"].([]any)) < 1 {
+		t.Fatalf("expected jobs list in /v1/cases/status, got %v", st2["jobs"])
+	}
 }

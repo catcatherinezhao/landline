@@ -12,17 +12,23 @@ import (
 	"time"
 
 	"github.com/delty/landline/internal/cases"
+	"github.com/delty/landline/internal/threads"
 )
 
 const casesUsage = `usage: landline cases <command> [flags]
 
   init      initialize a private Autonomous Cases directory (mode 0700, local-only git, life.db)
-  serve     run the separate-process Shepherd daemon (leases, locks, wakes, reconciliation)
+  serve     run the separate-process Shepherd daemon (leases, locks, wakes, collectors, dispatch)
+  tick      run one Shepherd tick immediately (--sync-collectors, --json)
+  jobs      list scheduled collector/backup/shepherd jobs (--json)
   health    check life.db integrity, unknown effects, overdue leases, and daemon status
   open      open or deduplicate a Case
   list      list Cases (--status, --mandate, --goal)
   show      inspect one Case with its events, effects, runs, and children
   action    apply approve | skip | defer | drop | retry | feedback | complete to a Case
+  dispatch  mark a queued Case running on a harness/thread (--harness, --thread-id)
+  exit      record a structured Actor exit (completed|tool_unavailable|transient_error|missing_fact|auth_required|policy_blocked|effect_unknown|no_progress)
+  verify    independently verify and close a completed waiting Case (--harness, --proof)
   event     expand a multi-step life event into a dependency tree of Cases
   recall    full-text FTS5 search over provenance-tagged facts
   ingest    ingest collector JSONL records from stdin into life.db
@@ -43,6 +49,10 @@ func casesCmd(args []string) {
 		casesInitCmd(rest)
 	case "serve":
 		casesServeCmd(rest)
+	case "tick":
+		casesTickCmd(rest)
+	case "jobs":
+		casesJobsCmd(rest)
 	case "health":
 		casesHealthCmd(rest)
 	case "open":
@@ -53,6 +63,12 @@ func casesCmd(args []string) {
 		casesShowCmd(rest)
 	case "action":
 		casesActionCmd(rest)
+	case "dispatch":
+		casesDispatchCmd(rest)
+	case "exit":
+		casesExitCmd(rest)
+	case "verify":
+		casesVerifyCmd(rest)
 	case "event":
 		casesEventCmd(rest)
 	case "recall":
@@ -100,6 +116,38 @@ func casesInitCmd(args []string) {
 	}
 }
 
+func configureNativeFallback(sh *cases.Shepherd, dir string) {
+	cfg := cases.LoadConfig(dir)
+	if cfg.DispatchCmd == "" && cfg.AutoDispatch {
+		sh.DispatchFn = func(ctx context.Context, c cases.Case) (string, string, string, error) {
+			harness := firstNonEmpty(c.OwnerHarness, cfg.DefaultHarness)
+			title := fmt.Sprintf("Case %s: %s", c.ID, c.Title)
+			msg := fmt.Sprintf("Execute Autonomous Case %s (%s/%s): %s. Read %s/AGENTS.md, %s/config.yaml, and run `landline cases show %s --dir %s`. Record structured exit with `landline cases exit %s --status <status> --dir %s`.",
+				c.ID, c.Mandate, c.Priority, c.Title, dir, dir, c.ID, dir, c.ID, dir)
+			tctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+			defer cancel()
+			res, err := threads.Create(tctx, harness, title, dir, msg)
+			if err != nil {
+				return "", "", "", err
+			}
+			return res.Harness, res.ThreadID, "", nil
+		}
+	}
+	if cfg.NudgeCmd == "" && cfg.AutoDispatch {
+		sh.NudgeFunc = func(ctx context.Context, c cases.Case) error {
+			if c.OwnerHarness == "" || c.OwnerThreadID == "" {
+				return nil
+			}
+			tctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+			defer cancel()
+			msg := fmt.Sprintf("Lease check for Case %s (%s): report progress or record structured exit with `landline cases exit %s --status <status> --dir %s`.",
+				c.ID, c.Title, c.ID, dir)
+			_, err := threads.Send(tctx, c.OwnerHarness, c.OwnerThreadID, c.Title, msg)
+			return err
+		}
+	}
+}
+
 func casesServeCmd(args []string) {
 	fs := flag.NewFlagSet("cases serve", flag.ExitOnError)
 	dir := fs.String("dir", cases.DefaultDir(), "private directory")
@@ -117,11 +165,184 @@ func casesServeCmd(args []string) {
 	defer cancel()
 
 	sh := cases.NewShepherd(st)
+	configureNativeFallback(sh, st.Dir)
 	say("landline cases serve running on %s (interval=%s)", st.Dir, interval.String())
 	if err := sh.Serve(ctx, *interval); err != nil {
 		bad("%v", err)
 		os.Exit(1)
 	}
+}
+
+func casesTickCmd(args []string) {
+	fs := flag.NewFlagSet("cases tick", flag.ExitOnError)
+	dir := fs.String("dir", cases.DefaultDir(), "private directory")
+	syncCols := fs.Bool("sync-collectors", false, "wait for due collectors to finish")
+	asJSON := fs.Bool("json", false, "JSON output")
+	_ = fs.Parse(args)
+
+	st, err := cases.Open(*dir)
+	if err != nil {
+		bad("%v", err)
+		os.Exit(1)
+	}
+	defer st.Close()
+
+	sh := cases.NewShepherd(st)
+	sh.SyncCollectors = *syncCols
+	configureNativeFallback(sh, st.Dir)
+	rep, err := sh.Tick(context.Background())
+	if err != nil {
+		bad("%v", err)
+		os.Exit(1)
+	}
+	if *asJSON {
+		emitJSON(rep)
+		return
+	}
+	ok("tick complete (dispatched=%d collectors=%d backup=%v nudged=%d failover=%d woken=%d exp=%d)",
+		rep.Dispatched, rep.CollectorsStarted, rep.BackupRan, rep.LeasesNudged, rep.LeasesFailedOver, rep.DeferredWoken, rep.ExpectationsFired)
+}
+
+func casesJobsCmd(args []string) {
+	fs := flag.NewFlagSet("cases jobs", flag.ExitOnError)
+	dir := fs.String("dir", cases.DefaultDir(), "private directory")
+	asJSON := fs.Bool("json", false, "JSON output")
+	_ = fs.Parse(args)
+
+	st, err := cases.Open(*dir)
+	if err != nil {
+		bad("%v", err)
+		os.Exit(1)
+	}
+	defer st.Close()
+
+	jobs, err := st.ListJobs()
+	if err != nil {
+		bad("%v", err)
+		os.Exit(1)
+	}
+	if *asJSON {
+		emitJSON(map[string]any{"jobs": jobs})
+		return
+	}
+	for _, j := range jobs {
+		fmt.Printf("%-28s %-10s %6ds next=%s err=%s\n", j.JobName, j.LastStatus, j.IntervalSec, j.NextRunAt, j.LastError)
+	}
+}
+
+func casesDispatchCmd(args []string) {
+	fs := flag.NewFlagSet("cases dispatch", flag.ExitOnError)
+	dir := fs.String("dir", cases.DefaultDir(), "private directory")
+	harness := fs.String("harness", "codex", "harness name")
+	threadID := fs.String("thread-id", "", "thread id")
+	chromeProfile := fs.String("chrome-profile", "", "optional chrome profile lock")
+	leaseMin := fs.Int("lease-min", 15, "lease TTL in minutes")
+	asJSON := fs.Bool("json", false, "JSON output")
+	_ = fs.Parse(args)
+	if fs.NArg() < 1 {
+		bad("usage: landline cases dispatch <id> --harness <h> --thread-id <tid>")
+		os.Exit(2)
+	}
+	id := fs.Arg(0)
+	st, err := cases.Open(*dir)
+	if err != nil {
+		bad("%v", err)
+		os.Exit(1)
+	}
+	defer st.Close()
+	cfg := cases.LoadConfig(st.Dir)
+	c, err := st.DispatchCase(id, *harness, *threadID, *chromeProfile, cfg.MaxActors, time.Duration(*leaseMin)*time.Minute)
+	if err != nil {
+		bad("%v", err)
+		os.Exit(1)
+	}
+	if *asJSON {
+		emitJSON(map[string]any{"ok": true, "case": c})
+		return
+	}
+	ok("dispatched %s -> %s (%s)", c.ID, c.OwnerHarness, c.OwnerThreadID)
+}
+
+func casesExitCmd(args []string) {
+	fs := flag.NewFlagSet("cases exit", flag.ExitOnError)
+	dir := fs.String("dir", cases.DefaultDir(), "private directory")
+	status := fs.String("status", "", "exit_status (completed|tool_unavailable|transient_error|missing_fact|auth_required|policy_blocked|effect_unknown|no_progress)")
+	harness := fs.String("harness", "", "actor harness")
+	modelTier := fs.String("model-tier", "tier3", "model tier")
+	threadID := fs.String("thread-id", "", "thread id")
+	reason := fs.String("reason", "", "reason code")
+	detail := fs.String("detail", "", "detail note")
+	proof := fs.String("proof", "", "proof_ref for completed exits")
+	fallback := fs.String("fallback-harness", "", "optional fallback harness")
+	tokens := fs.Int64("tokens", 0, "input tokens")
+	apiUSD := fs.Float64("api-usd", 0, "api usd")
+	estSubUSD := fs.Float64("est-sub-usd", 0, "estimated subscription usd")
+	asJSON := fs.Bool("json", false, "JSON output")
+	_ = fs.Parse(args)
+	if fs.NArg() < 1 || strings.TrimSpace(*status) == "" {
+		bad("usage: landline cases exit <id> --status <exit_status> [--harness ...] [--proof ...]")
+		os.Exit(2)
+	}
+	id := fs.Arg(0)
+	st, err := cases.Open(*dir)
+	if err != nil {
+		bad("%v", err)
+		os.Exit(1)
+	}
+	defer st.Close()
+	out, err := st.HandleActorExit(cases.ActorExitInput{
+		CaseID:          id,
+		Harness:         *harness,
+		ModelTier:       *modelTier,
+		ThreadID:        *threadID,
+		ExitStatus:      *status,
+		ReasonCode:      *reason,
+		Detail:          *detail,
+		ProofRef:        *proof,
+		FallbackHarness: *fallback,
+		InputTokens:     *tokens,
+		APIUSD:          *apiUSD,
+		EstSubUSD:       *estSubUSD,
+	})
+	if err != nil {
+		bad("%v", err)
+		os.Exit(1)
+	}
+	if *asJSON {
+		emitJSON(out)
+		return
+	}
+	ok("%s exit=%s -> %s (%s)", out.CaseID, *status, out.NewStatus, out.NextAction)
+}
+
+func casesVerifyCmd(args []string) {
+	fs := flag.NewFlagSet("cases verify", flag.ExitOnError)
+	dir := fs.String("dir", cases.DefaultDir(), "private directory")
+	harness := fs.String("harness", "", "verifier harness (must differ from actor harness)")
+	proof := fs.String("proof", "", "verified proof_ref")
+	asJSON := fs.Bool("json", false, "JSON output")
+	_ = fs.Parse(args)
+	if fs.NArg() < 1 || strings.TrimSpace(*proof) == "" {
+		bad("usage: landline cases verify <id> --harness <verifier_harness> --proof <proof_ref>")
+		os.Exit(2)
+	}
+	id := fs.Arg(0)
+	st, err := cases.Open(*dir)
+	if err != nil {
+		bad("%v", err)
+		os.Exit(1)
+	}
+	defer st.Close()
+	c, err := st.VerifyClose(id, *harness, *proof)
+	if err != nil {
+		bad("%v", err)
+		os.Exit(1)
+	}
+	if *asJSON {
+		emitJSON(map[string]any{"ok": true, "case": c})
+		return
+	}
+	ok("verified and closed %s (verifier=%s)", c.ID, *harness)
 }
 
 func casesHealthCmd(args []string) {

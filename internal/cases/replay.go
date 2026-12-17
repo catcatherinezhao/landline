@@ -148,6 +148,7 @@ func Replay(r io.Reader, name, workDir string) (*ReplayReport, error) {
 
 	sh := NewShepherd(st)
 	sh.Probe = probe
+	sh.IgnoreConfig = true
 
 	rep := &ReplayReport{
 		Fixture: name,

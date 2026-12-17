@@ -1377,18 +1377,20 @@ type QuotaSummary struct {
 }
 
 type HarnessQuota struct {
-	Harness      string  `json:"harness"`
-	RemainingPct float64 `json:"remaining_pct"`
-	EstSubUSD    float64 `json:"est_sub_usd"`
-	Runs         int     `json:"runs"`
+	Harness      string   `json:"harness"`
+	RemainingPct *float64 `json:"remaining_pct"`
+	EstSubUSD    float64  `json:"est_sub_usd"`
+	Runs         int      `json:"runs"`
 }
 
 type QuotaBurnerItem struct {
-	Label     string  `json:"label"`
-	Harness   string  `json:"harness"`
-	EstSubUSD float64 `json:"est_sub_usd"`
-	APIUSD    float64 `json:"api_usd"`
-	Runs      int     `json:"runs"`
+	Label       string  `json:"label"`
+	Harness     string  `json:"harness"`
+	EstSubUSD   float64 `json:"est_sub_usd"`
+	APIUSD      float64 `json:"api_usd"`
+	Runs        int     `json:"runs"`
+	Turns       int     `json:"turns,omitempty"`
+	Tokens7dEst int64   `json:"tokens_7d_est,omitempty"`
 }
 
 // QuotaSummary aggregates runs table spend and overlays optional <dir>/telemetry/quota.json.
@@ -1415,7 +1417,6 @@ func (s *Store) QuotaSummary() QuotaSummary {
 	if err == nil {
 		for rows.Next() {
 			var h HarnessQuota
-			h.RemainingPct = 100
 			if rows.Scan(&h.Harness, &h.Runs, &h.EstSubUSD) == nil {
 				q.Harnesses = append(q.Harnesses, h)
 			}
@@ -1452,6 +1453,11 @@ func (s *Store) QuotaSummary() QuotaSummary {
 				q.Harnesses = ext.Harnesses
 			}
 			if len(ext.TopBurners) > 0 {
+				for i := range ext.TopBurners {
+					if ext.TopBurners[i].Runs == 0 && ext.TopBurners[i].Turns > 0 {
+						ext.TopBurners[i].Runs = ext.TopBurners[i].Turns
+					}
+				}
 				q.TopBurners = ext.TopBurners
 			}
 		}
@@ -1467,7 +1473,7 @@ type ResourcesSummary struct {
 	RAMUsedPct        float64        `json:"ram_used_pct"`
 	DiskFreeGB        float64        `json:"disk_free_gb"`
 	DiskUsedPct       float64        `json:"disk_used_pct"`
-	CalendarBusyToday int            `json:"calendar_busy_today"`
+	CalendarBusyToday *int           `json:"calendar_busy_today"`
 	CashSummary       string         `json:"cash_summary"`
 	Raw               map[string]any `json:"raw"`
 }
@@ -1482,11 +1488,57 @@ func (s *Store) ResourcesSummary() ResourcesSummary {
 	if err != nil {
 		return res
 	}
-	_ = json.Unmarshal(raw, &res)
-	if res.Raw == nil {
-		res.Raw = map[string]any{}
+	var m map[string]any
+	if json.Unmarshal(raw, &m) != nil {
+		return res
+	}
+	if v, ok := m["updated_at"].(string); ok {
+		res.UpdatedAt = v
+	}
+	if v, ok := m["ram_status"].(string); ok && v != "" {
+		res.RAMStatus = v
+	}
+	if v, ok := m["ram_used_pct"].(float64); ok {
+		res.RAMUsedPct = v
+	}
+	if v, ok := m["disk_free_gb"].(float64); ok {
+		res.DiskFreeGB = v
+	}
+	if v, ok := m["disk_used_pct"].(float64); ok {
+		res.DiskUsedPct = v
+	}
+	if v, ok := m["calendar_busy_today"].(float64); ok {
+		n := int(v)
+		res.CalendarBusyToday = &n
+	}
+	if v, ok := m["cash_summary"].(string); ok {
+		res.CashSummary = v
+	}
+	if r, ok := m["raw"].(map[string]any); ok && r != nil {
+		res.Raw = r
 	}
 	return res
+}
+
+// ListJobs returns all tracked jobs ordered by job_name.
+func (s *Store) ListJobs() ([]Job, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rows, err := s.DB.Query(`SELECT job_name, interval_sec, next_run_at, lock_pid, last_status, last_error, updated_at
+		FROM jobs ORDER BY job_name ASC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Job{}
+	for rows.Next() {
+		var j Job
+		if err := rows.Scan(&j.JobName, &j.IntervalSec, &j.NextRunAt, &j.LockPID, &j.LastStatus, &j.LastError, &j.UpdatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, j)
+	}
+	return out, rows.Err()
 }
 
 // UpsertJob records job state in the jobs table.
