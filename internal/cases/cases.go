@@ -44,33 +44,45 @@ const (
 	ScopeLandlineInfra = "landline_infra"
 )
 
+// ChecklistItem is one verifiable step attached to a long-horizon Case.
+type ChecklistItem struct {
+	ID       string `json:"id"`
+	Label    string `json:"label"`
+	CheckCmd string `json:"check_cmd,omitempty"`
+	Required bool   `json:"required"`
+	Status   string `json:"status"` // pending | pass | fail
+	Evidence string `json:"evidence,omitempty"`
+}
+
 // Case represents a tracked unit of autonomous work.
 type Case struct {
-	ID             string  `json:"id"`
-	Mandate        string  `json:"mandate"`
-	GoalID         string  `json:"goal_id"`
-	ParentID       string  `json:"parent_id"`
-	BlockedBy      string  `json:"blocked_by"`
-	OptionGroupID  string  `json:"option_group_id"`
-	DedupeKey      string  `json:"dedupe_key"`
-	Title          string  `json:"title"`
-	Priority       string  `json:"priority"`
-	Status         string  `json:"status"`
-	DueAt          string  `json:"due_at"`
-	DeferUntil     string  `json:"defer_until"`
-	WakeEntityKey  string  `json:"wake_entity_key"`
-	WakeEventType  string  `json:"wake_event_type"`
-	ExperimentJSON string  `json:"experiment_json"`
-	ValueUSD       float64 `json:"value_usd"`
-	DoneCriteria   string  `json:"done_criteria"`
-	PlaybookRef    string  `json:"playbook_ref"`
-	OwnerHarness   string  `json:"owner_harness"`
-	OwnerThreadID  string  `json:"owner_thread_id"`
-	LeaseExpiresAt string  `json:"lease_expires_at"`
-	NextCheckAt    string  `json:"next_check_at"`
-	Attempts       int     `json:"attempts"`
-	CreatedAt      string  `json:"created_at"`
-	UpdatedAt      string  `json:"updated_at"`
+	ID             string          `json:"id"`
+	Mandate        string          `json:"mandate"`
+	GoalID         string          `json:"goal_id"`
+	ParentID       string          `json:"parent_id"`
+	BlockedBy      string          `json:"blocked_by"`
+	OptionGroupID  string          `json:"option_group_id"`
+	DedupeKey      string          `json:"dedupe_key"`
+	Title          string          `json:"title"`
+	Priority       string          `json:"priority"`
+	Status         string          `json:"status"`
+	DueAt          string          `json:"due_at"`
+	DeferUntil     string          `json:"defer_until"`
+	WakeEntityKey  string          `json:"wake_entity_key"`
+	WakeEventType  string          `json:"wake_event_type"`
+	ExperimentJSON string          `json:"experiment_json"`
+	ChecklistJSON  string          `json:"checklist_json,omitempty"`
+	Checklist      []ChecklistItem `json:"checklist"`
+	ValueUSD       float64         `json:"value_usd"`
+	DoneCriteria   string          `json:"done_criteria"`
+	PlaybookRef    string          `json:"playbook_ref"`
+	OwnerHarness   string          `json:"owner_harness"`
+	OwnerThreadID  string          `json:"owner_thread_id"`
+	LeaseExpiresAt string          `json:"lease_expires_at"`
+	NextCheckAt    string          `json:"next_check_at"`
+	Attempts       int             `json:"attempts"`
+	CreatedAt      string          `json:"created_at"`
+	UpdatedAt      string          `json:"updated_at"`
 }
 
 // CaseEvent is an append-only WAL / feedback record for a Case.
@@ -270,15 +282,16 @@ func (s *Store) openCaseLocked(c Case) (*Case, bool, error) {
 	}
 	c.CreatedAt = now
 	c.UpdatedAt = now
+	c.Checklist, c.ChecklistJSON = normalizeChecklist(c.Checklist, c.ChecklistJSON)
 	_, err := s.DB.Exec(`INSERT INTO cases(
 		id, mandate, goal_id, parent_id, blocked_by, option_group_id, dedupe_key,
 		title, priority, status, due_at, defer_until, wake_entity_key, wake_event_type,
-		experiment_json, value_usd, done_criteria, playbook_ref, owner_harness, owner_thread_id,
+		experiment_json, checklist_json, value_usd, done_criteria, playbook_ref, owner_harness, owner_thread_id,
 		lease_expires_at, next_check_at, attempts, created_at, updated_at
-	) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+	) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		c.ID, c.Mandate, c.GoalID, c.ParentID, c.BlockedBy, c.OptionGroupID, c.DedupeKey,
 		c.Title, c.Priority, c.Status, c.DueAt, c.DeferUntil, c.WakeEntityKey, c.WakeEventType,
-		c.ExperimentJSON, c.ValueUSD, c.DoneCriteria, c.PlaybookRef, c.OwnerHarness, c.OwnerThreadID,
+		c.ExperimentJSON, c.ChecklistJSON, c.ValueUSD, c.DoneCriteria, c.PlaybookRef, c.OwnerHarness, c.OwnerThreadID,
 		c.LeaseExpiresAt, c.NextCheckAt, c.Attempts, c.CreatedAt, c.UpdatedAt)
 	if err != nil {
 		return nil, false, err
@@ -297,7 +310,7 @@ func (s *Store) getOpenByDedupeLocked(dedupe string) (*Case, error) {
 
 const caseCols = `id, mandate, goal_id, parent_id, blocked_by, option_group_id, dedupe_key,
 	title, priority, status, due_at, defer_until, wake_entity_key, wake_event_type,
-	experiment_json, value_usd, done_criteria, playbook_ref, owner_harness, owner_thread_id,
+	experiment_json, checklist_json, value_usd, done_criteria, playbook_ref, owner_harness, owner_thread_id,
 	lease_expires_at, next_check_at, attempts, created_at, updated_at`
 
 type rowScanner interface {
@@ -309,12 +322,13 @@ func scanCase(sc rowScanner) (*Case, error) {
 	err := sc.Scan(
 		&c.ID, &c.Mandate, &c.GoalID, &c.ParentID, &c.BlockedBy, &c.OptionGroupID, &c.DedupeKey,
 		&c.Title, &c.Priority, &c.Status, &c.DueAt, &c.DeferUntil, &c.WakeEntityKey, &c.WakeEventType,
-		&c.ExperimentJSON, &c.ValueUSD, &c.DoneCriteria, &c.PlaybookRef, &c.OwnerHarness, &c.OwnerThreadID,
+		&c.ExperimentJSON, &c.ChecklistJSON, &c.ValueUSD, &c.DoneCriteria, &c.PlaybookRef, &c.OwnerHarness, &c.OwnerThreadID,
 		&c.LeaseExpiresAt, &c.NextCheckAt, &c.Attempts, &c.CreatedAt, &c.UpdatedAt,
 	)
 	if err != nil {
 		return nil, err
 	}
+	c.Checklist, c.ChecklistJSON = normalizeChecklist(nil, c.ChecklistJSON)
 	return &c, nil
 }
 

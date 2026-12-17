@@ -44,12 +44,22 @@ func TestCasesCLIEndToEndAndReplayFixtures(t *testing.T) {
 		return out.String()
 	}
 
-	// 1. init + health
+	// 1. init + health + doctor + onboard
 	run("", "cases", "init", "--dir", lifeDir, "--json")
 	run("", "cases", "health", "--dir", lifeDir, "--json")
+	run("", "cases", "doctor", "--dir", lifeDir, "--json")
+	run("", "cases", "onboard", "status", "--dir", lifeDir, "--json")
+	run("", "cases", "onboard", "next", "--dir", lifeDir, "--json")
+	// doctor --strict must exit non-zero on fresh init dir (incomplete onboarding)
+	strictCmd := exec.Command(bin, "cases", "doctor", "--strict", "--dir", lifeDir, "--json")
+	strictCmd.Env = env
+	if err := strictCmd.Run(); err == nil {
+		t.Fatalf("expected doctor --strict to exit non-zero on incomplete onboarding dir")
+	}
 
-	// 2. open + list + show + action + event
-	openOut := run("", "cases", "open", "--dir", lifeDir, "--title", "Verify vendor credit", "--mandate", "protect", "--priority", "p1_high", "--json")
+	// 2. open (with checklist) + list + show + dispatch + next + check + hard completion gate + exit + verify + event
+	clJSON := `[{"id":"s1","label":"Check proof","required":true}]`
+	openOut := run("", "cases", "open", "--dir", lifeDir, "--title", "Verify vendor credit", "--mandate", "protect", "--priority", "p1_high", "--checklist", clJSON, "--json")
 	var opened struct {
 		Created bool `json:"created"`
 		Case    struct {
@@ -62,6 +72,14 @@ func TestCasesCLIEndToEndAndReplayFixtures(t *testing.T) {
 	run("", "cases", "list", "--dir", lifeDir, "--json")
 	run("", "cases", "show", "--dir", lifeDir, "--json", opened.Case.ID)
 	run("", "cases", "dispatch", "--dir", lifeDir, "--harness", "codex", "--thread-id", "th-cli-1", "--json", opened.Case.ID)
+	run("", "cases", "next", "--dir", lifeDir, "--json", opened.Case.ID)
+	// exit --status completed must fail while checklist item s1 is pending!
+	blockedExit := exec.Command(bin, "cases", "exit", "--dir", lifeDir, "--status", "completed", "--harness", "codex", "--proof", "receipt:123", opened.Case.ID)
+	blockedExit.Env = env
+	if err := blockedExit.Run(); err == nil {
+		t.Fatalf("expected hard completion gate to block exit before checklist item s1 passes")
+	}
+	run("", "cases", "check", "--dir", lifeDir, "--item", "s1", "--status", "pass", "--evidence", "verified", "--json", opened.Case.ID)
 	run("", "cases", "exit", "--dir", lifeDir, "--status", "completed", "--harness", "codex", "--proof", "receipt:123", "--json", opened.Case.ID)
 	run("", "cases", "verify", "--dir", lifeDir, "--harness", "claude-code", "--proof", "receipt:123", "--json", opened.Case.ID)
 	run("", "cases", "tick", "--dir", lifeDir, "--json")

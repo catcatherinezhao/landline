@@ -393,6 +393,22 @@ func (s *Store) HandleActorExit(in ActorExitInput) (*ActorExitOutcome, error) {
 		return nil, fmt.Errorf("exit_status is required")
 	}
 
+	// Hard Completion Gate: refuse "completed" unless proof_ref is present, zero effects
+	// remain unknown/dispatching, and every required checklist item is "pass".
+	if in.ExitStatus == ExitCompleted {
+		rep := s.evaluateChecklistLocked(c)
+		blockers := append([]string{}, rep.BlockingReasons...)
+		if strings.TrimSpace(in.ProofRef) == "" {
+			blockers = append(blockers, "proof_ref is required for completed exit")
+		}
+		if len(blockers) > 0 {
+			_ = s.appendEventLocked(c.ID, "exit_blocked", firstNonEmpty(in.Harness, "actor"),
+				"Completion gate blocked: "+strings.Join(blockers, "; "),
+				map[string]any{"blocking_reasons": blockers})
+			return nil, fmt.Errorf("%w for %s: %s", ErrCompletionGateBlocked, c.ID, strings.Join(blockers, "; "))
+		}
+	}
+
 	// Log run metrics.
 	_, _ = s.recordRunLocked(Run{
 		CaseID:      c.ID,

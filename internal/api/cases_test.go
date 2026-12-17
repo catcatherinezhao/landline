@@ -182,4 +182,12 @@ func TestCasesHTTPAndMCPContract(t *testing.T) {
 	if len(st2["jobs"].([]any)) < 1 {
 		t.Fatalf("expected jobs list in /v1/cases/status, got %v", st2["jobs"])
 	}
+	obMap, ok := st2["onboarding"].(map[string]any)
+	if !ok || int(obMap["total"].(float64)) != 10 {
+		t.Fatalf("expected 10-step onboarding in /v1/cases/status, got %v", st2["onboarding"])
+	}
+	code, obResp, _ := e.do("GET", "/v1/cases/onboarding", e.s.Admin, nil)
+	if code != 200 || int(obResp["total"].(float64)) != 10 {
+		t.Fatalf("GET /v1/cases/onboarding failed: code=%d body=%v", code, obResp)
+	}
 }

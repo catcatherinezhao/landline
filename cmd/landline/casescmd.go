@@ -22,11 +22,15 @@ const casesUsage = `usage: landline cases <command> [flags]
   tick      run one Shepherd tick immediately (--sync-collectors, --json)
   jobs      list scheduled collector/backup/shepherd jobs (--json)
   health    check life.db integrity, unknown effects, overdue leases, and daemon status
+  doctor    run all 10 onboarding readiness probes (--strict exits non-zero until 10/10 pass)
+  onboard   idempotent onboarding resume: status | next (--dir, --json)
   open      open or deduplicate a Case
   list      list Cases (--status, --mandate, --goal)
   show      inspect one Case with its events, effects, runs, and children
   action    apply approve | skip | defer | drop | retry | feedback | complete to a Case
   dispatch  mark a queued Case running on a harness/thread (--harness, --thread-id)
+  next      show next unchecked required checklist item for a Case
+  check     verify or update checklist items on a Case (--item, --status, --evidence)
   exit      record a structured Actor exit (completed|tool_unavailable|transient_error|missing_fact|auth_required|policy_blocked|effect_unknown|no_progress)
   verify    independently verify and close a completed waiting Case (--harness, --proof)
   event     expand a multi-step life event into a dependency tree of Cases
@@ -55,6 +59,10 @@ func casesCmd(args []string) {
 		casesJobsCmd(rest)
 	case "health":
 		casesHealthCmd(rest)
+	case "doctor":
+		casesDoctorCmd(rest)
+	case "onboard":
+		casesOnboardCmd(rest)
 	case "open":
 		casesOpenCmd(rest)
 	case "list":
@@ -65,6 +73,10 @@ func casesCmd(args []string) {
 		casesActionCmd(rest)
 	case "dispatch":
 		casesDispatchCmd(rest)
+	case "next":
+		casesNextCmd(rest)
+	case "check":
+		casesCheckCmd(rest)
 	case "exit":
 		casesExitCmd(rest)
 	case "verify":
@@ -263,6 +275,80 @@ func casesDispatchCmd(args []string) {
 	ok("dispatched %s -> %s (%s)", c.ID, c.OwnerHarness, c.OwnerThreadID)
 }
 
+func casesNextCmd(args []string) {
+	fs := flag.NewFlagSet("cases next", flag.ExitOnError)
+	dir := fs.String("dir", cases.DefaultDir(), "private directory")
+	asJSON := fs.Bool("json", false, "JSON output")
+	_ = fs.Parse(args)
+	if fs.NArg() < 1 {
+		bad("usage: landline cases next <case_id> [--dir <dir>] [--json]")
+		os.Exit(2)
+	}
+	id := fs.Arg(0)
+	st, err := cases.Open(*dir)
+	if err != nil {
+		bad("%v", err)
+		os.Exit(1)
+	}
+	defer st.Close()
+
+	rep, err := st.NextChecklistItem(id)
+	if err != nil {
+		bad("%v", err)
+		os.Exit(1)
+	}
+	if *asJSON {
+		emitJSON(rep)
+		return
+	}
+	if rep.NextItem == nil && rep.ReadyToComplete {
+		ok("%s checklist ready (%d/%d required passed)", rep.CaseID, rep.PassedRequired, rep.TotalRequired)
+		return
+	}
+	if rep.NextItem != nil {
+		warn("%s next required item [%s]: %s (status=%s)", rep.CaseID, rep.NextItem.ID, rep.NextItem.Label, rep.NextItem.Status)
+	}
+	for _, r := range rep.BlockingReasons {
+		say("  blocker: %s", r)
+	}
+}
+
+func casesCheckCmd(args []string) {
+	fs := flag.NewFlagSet("cases check", flag.ExitOnError)
+	dir := fs.String("dir", cases.DefaultDir(), "private directory")
+	itemID := fs.String("item", "", "checklist item id (omit to run all check_cmd items)")
+	status := fs.String("status", "", "pass | fail | pending (omit to execute check_cmd)")
+	evidence := fs.String("evidence", "", "evidence note")
+	asJSON := fs.Bool("json", false, "JSON output")
+	_ = fs.Parse(args)
+	if fs.NArg() < 1 {
+		bad("usage: landline cases check <case_id> [--item <id>] [--status pass|fail] [--evidence \"...\"]")
+		os.Exit(2)
+	}
+	id := fs.Arg(0)
+	st, err := cases.Open(*dir)
+	if err != nil {
+		bad("%v", err)
+		os.Exit(1)
+	}
+	defer st.Close()
+
+	rep, err := st.CheckCaseChecklist(context.Background(), id, *itemID, *status, *evidence)
+	if err != nil {
+		bad("%v", err)
+		os.Exit(1)
+	}
+	if *asJSON {
+		emitJSON(rep)
+		return
+	}
+	if rep.ReadyToComplete {
+		ok("%s checklist passed (%d/%d required)", rep.CaseID, rep.PassedRequired, rep.TotalRequired)
+	} else {
+		warn("%s checklist %d/%d required passed (%d blocker(s))", rep.CaseID, rep.PassedRequired, rep.TotalRequired, len(rep.BlockingReasons))
+	}
+}
+
 func casesExitCmd(args []string) {
 	fs := flag.NewFlagSet("cases exit", flag.ExitOnError)
 	dir := fs.String("dir", cases.DefaultDir(), "private directory")
@@ -380,6 +466,94 @@ func casesHealthCmd(args []string) {
 	}
 }
 
+func casesDoctorCmd(args []string) {
+	fs := flag.NewFlagSet("cases doctor", flag.ExitOnError)
+	dir := fs.String("dir", cases.DefaultDir(), "private directory")
+	strict := fs.Bool("strict", false, "exit non-zero if any of the 10 readiness probes fail")
+	asJSON := fs.Bool("json", false, "JSON output")
+	_ = fs.Parse(args)
+
+	rep := cases.EvaluateOnboarding(nil, *dir)
+	if *asJSON {
+		emitJSON(rep)
+	} else {
+		head("Autonomous Cases Doctor (%d/%d — %s)", rep.Passed, rep.Total, rep.State)
+		for _, step := range rep.Steps {
+			switch step.Status {
+			case "pass":
+				ok("%2d. %-24s %s", step.Order, step.ID, step.Evidence)
+			case "warn":
+				warn("%2d. %-24s %s", step.Order, step.ID, step.Evidence)
+				if step.FixCmd != "" {
+					fix("%s", step.FixCmd)
+				}
+			default:
+				bad("%2d. %-24s %s", step.Order, step.ID, step.Evidence)
+				if step.FixCmd != "" {
+					fix("%s", step.FixCmd)
+				}
+			}
+		}
+	}
+	if *strict && !rep.Ready {
+		os.Exit(1)
+	}
+}
+
+func casesOnboardCmd(args []string) {
+	sub := "status"
+	rest := args
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		sub = args[0]
+		rest = args[1:]
+	}
+	fs := flag.NewFlagSet("cases onboard", flag.ExitOnError)
+	dir := fs.String("dir", cases.DefaultDir(), "private directory")
+	asJSON := fs.Bool("json", false, "JSON output")
+	_ = fs.Parse(rest)
+
+	rep := cases.EvaluateOnboarding(nil, *dir)
+	switch sub {
+	case "status":
+		if *asJSON {
+			emitJSON(rep)
+			return
+		}
+		say("state=%s ready=%v (%d/%d)", rep.State, rep.Ready, rep.Passed, rep.Total)
+		if rep.NextStep != nil {
+			warn("next step #%d %s: %s", rep.NextStep.Order, rep.NextStep.ID, rep.NextStep.Evidence)
+			if rep.NextStep.FixCmd != "" {
+				fix("%s", rep.NextStep.FixCmd)
+			}
+		} else {
+			ok("all 10 onboarding probes passed (steady_state)")
+		}
+	case "next":
+		if *asJSON {
+			emitJSON(map[string]any{
+				"ready":     rep.Ready,
+				"state":     rep.State,
+				"passed":    rep.Passed,
+				"total":     rep.Total,
+				"next_step": rep.NextStep,
+			})
+			return
+		}
+		if rep.NextStep == nil {
+			ok("onboarding complete (%d/%d steady_state)", rep.Passed, rep.Total)
+			return
+		}
+		warn("step %d/%d [%s] %s", rep.NextStep.Order, rep.Total, rep.NextStep.ID, rep.NextStep.Title)
+		say("  evidence: %s", rep.NextStep.Evidence)
+		if rep.NextStep.FixCmd != "" {
+			fix("%s", rep.NextStep.FixCmd)
+		}
+	default:
+		bad("usage: landline cases onboard <status|next> [--dir <dir>] [--json]")
+		os.Exit(2)
+	}
+}
+
 func casesOpenCmd(args []string) {
 	fs := flag.NewFlagSet("cases open", flag.ExitOnError)
 	dir := fs.String("dir", cases.DefaultDir(), "private directory")
@@ -397,6 +571,7 @@ func casesOpenCmd(args []string) {
 	wakeEvent := fs.String("wake-event", "", "wake_event_type")
 	valueUSD := fs.Float64("value-usd", 0, "estimated or verified USD value")
 	doneCrit := fs.String("done-criteria", "", "observable close criteria")
+	checklistJSON := fs.String("checklist", "", "optional JSON array of checklist items")
 	playbook := fs.String("playbook", "", "playbook ref")
 	status := fs.String("status", cases.StatusQueued, "proposed | queued")
 	asJSON := fs.Bool("json", false, "JSON output")
@@ -427,6 +602,7 @@ func casesOpenCmd(args []string) {
 		WakeEventType: *wakeEvent,
 		ValueUSD:      *valueUSD,
 		DoneCriteria:  *doneCrit,
+		ChecklistJSON: *checklistJSON,
 		PlaybookRef:   *playbook,
 		Status:        *status,
 	})

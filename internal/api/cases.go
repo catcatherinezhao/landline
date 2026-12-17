@@ -39,6 +39,7 @@ func defaultCasesModules() casesModules {
 
 func (s *Server) casesRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/v1/cases/status", s.admin(s.casesStatus))
+	mux.HandleFunc("/v1/cases/onboarding", s.admin(s.casesOnboarding))
 	mux.HandleFunc("/v1/cases/enable", s.admin(s.casesEnable))
 	mux.HandleFunc("/v1/cases/list", s.admin(s.casesList))
 	mux.HandleFunc("/v1/cases/goals", s.admin(s.casesGoals))
@@ -130,6 +131,7 @@ func (s *Server) buildCasesStatus() map[string]any {
 	}
 
 	if !enabled || !dbExists {
+		out["onboarding"] = cases.EvaluateOnboarding(nil, dir)
 		return out
 	}
 	st, err := cases.Open(dir)
@@ -140,6 +142,7 @@ func (s *Server) buildCasesStatus() map[string]any {
 			SQLiteIntegrity: "error",
 			Issues:          []string{err.Error()},
 		}
+		out["onboarding"] = cases.EvaluateOnboarding(nil, dir)
 		return out
 	}
 	defer st.Close()
@@ -149,6 +152,7 @@ func (s *Server) buildCasesStatus() map[string]any {
 	out["scorecard"] = st.Scorecard(7)
 	out["quota"] = st.QuotaSummary()
 	out["resources"] = st.ResourcesSummary()
+	out["onboarding"] = cases.EvaluateOnboarding(st, dir)
 	if jobs, jerr := st.ListJobs(); jerr == nil {
 		out["jobs"] = jobs
 	} else {
@@ -194,6 +198,14 @@ func (s *Server) casesStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, s.buildCasesStatus())
+}
+
+func (s *Server) casesOnboarding(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		fail(w, 405, "use GET", "")
+		return
+	}
+	writeJSON(w, 200, cases.EvaluateOnboarding(nil, s.casesDir()))
 }
 
 func (s *Server) casesEnable(w http.ResponseWriter, r *http.Request) {
@@ -578,6 +590,7 @@ func (s *Server) casesTools() []toolBase {
 				"wake_event_type": str("Optional event type paired with wake_entity_key"),
 				"value_usd":       map[string]any{"type": "number", "description": "Optional estimated or verified USD value"},
 				"done_criteria":   str("Observable proof required to close this Case"),
+				"checklist":       map[string]any{"type": "array", "description": "Optional array of {id, label, check_cmd?, required, status?, evidence?} items"},
 				"playbook_ref":    str("Optional playbook file reference"),
 				"status":          str("proposed | queued (default queued)"),
 			}, "title"),
@@ -590,6 +603,12 @@ func (s *Server) casesTools() []toolBase {
 				}
 				defer st.Close()
 				valUSD, _ := args["value_usd"].(float64)
+				checklistRaw := ""
+				if cl, ok := args["checklist"]; ok && cl != nil {
+					if b, err := json.Marshal(cl); err == nil {
+						checklistRaw = string(b)
+					}
+				}
 				c, created, err := st.OpenCase(cases.Case{
 					Title:         asStr(args["title"]),
 					Mandate:       asStr(args["mandate"]),
@@ -605,6 +624,7 @@ func (s *Server) casesTools() []toolBase {
 					WakeEventType: asStr(args["wake_event_type"]),
 					ValueUSD:      valUSD,
 					DoneCriteria:  asStr(args["done_criteria"]),
+					ChecklistJSON: checklistRaw,
 					PlaybookRef:   asStr(args["playbook_ref"]),
 					Status:        asStr(args["status"]),
 				})

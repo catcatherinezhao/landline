@@ -56,7 +56,9 @@
     },
     enabling: false,
     backfillBusy: false,
-    togglingMod: ""
+    togglingMod: "",
+    onbExpanded: null,
+    onbChecking: false
   };
 
   let factsTimer = 0;
@@ -373,14 +375,72 @@
     }
   }
 
+  function renderOnboardingHTML(st) {
+    const ob = st.onboarding;
+    if (!ob || !Array.isArray(ob.steps) || !ob.steps.length) return "";
+    const expanded = state.onbExpanded !== null ? state.onbExpanded : !ob.ready;
+    if (!expanded) return "";
+    const total = Number(ob.total) || ob.steps.length || 10;
+    const passed = Number(ob.passed) || 0;
+    const pct = Math.max(0, Math.min(100, Math.round((passed / Math.max(1, total)) * 100)));
+    const bf = st.backfill || {};
+    const bfRunning = String(bf.status || "").toLowerCase() === "running" || state.backfillBusy;
+
+    const rows = ob.steps.map((step) => {
+      const s = String(step.status || "fail").toLowerCase();
+      const lCls = s === "pass" ? "ok" : (s === "warn" ? "busy" : "bad");
+      const showBackfill = step.id === "historical_backfill" && s !== "pass";
+      const showCopy = s !== "pass" && step.fix_cmd;
+      const ord = step.order ? `${step.order}. ` : "";
+      return `<div class="cs-onb-step">
+        <span class="lamp ${lCls}" aria-label="${esc(s)}"></span>
+        <span class="cs-onb-name" title="${esc(step.title || step.id)}">${esc(ord + (step.title || step.id))}</span>
+        <span class="cs-onb-ev" title="${esc(step.evidence || "")}">${esc(step.evidence || "")}</span>
+        <span class="cs-onb-acts">
+          ${showBackfill ? `<button type="button" class="kill primary" data-cs-run-backfill ${bfRunning ? "disabled" : ""}>${bfRunning ? "Running…" : "Run Historical Analysis"}</button>` : ""}
+          ${showCopy ? `<button type="button" class="kill" data-cs-copy="${esc(step.fix_cmd)}" title="${esc(step.fix_cmd)}">Copy Fix</button>` : ""}
+        </span>
+      </div>`;
+    }).join("");
+
+    return `<div class="cs-onb-card ${ob.ready ? "ready" : ""}" id="csOnbCard">
+      <div class="cs-onb-head">
+        <div class="cs-onb-head-l">
+          <h2 style="margin:0">${ob.ready ? "Steady State" : "Onboarding Checklist"}</h2>
+          <span class="cs-count">${passed}/${total}</span>
+        </div>
+        <div class="cs-onb-head-r">
+          <button type="button" class="kill" id="csOnbRecheck" ${state.onbChecking ? "disabled" : ""}>${state.onbChecking ? "Checking…" : "Recheck"}</button>
+          <button type="button" class="kill" id="csOnbCollapse">Hide</button>
+        </div>
+      </div>
+      <div class="cs-onb-track" role="progressbar" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${passed}">
+        <div class="cs-onb-fill ${ob.ready ? "" : "partial"}" style="width:${pct}%"></div>
+      </div>
+      <div class="cs-onb-list">${rows}</div>
+    </div>`;
+  }
+
   function renderInspector(el, st) {
     const h = st.health || {};
     const d = st.daemon || {};
+    const ob = st.onboarding;
     const issues = Array.isArray(h.issues) ? h.issues : [];
     const hasWarn = (h.unknown_effects > 0) || (h.overdue_leases > 0) || issues.length > 0;
     const lampCls = !h.ok && issues.length ? "bad" : (hasWarn || !d.running ? "busy" : "ok");
     const healthTxt = !h.ok && issues.length ? "Issues (" + issues.length + ")" : (d.running ? "Running" : "Ready");
     const openCount = Number(h.open_cases || 0);
+
+    let onbPillHTML = "";
+    if (ob && Array.isArray(ob.steps) && ob.steps.length) {
+      const total = Number(ob.total) || ob.steps.length;
+      const passed = Number(ob.passed) || 0;
+      const expanded = state.onbExpanded !== null ? state.onbExpanded : !ob.ready;
+      onbPillHTML = `<button type="button" class="cs-onb-pill ${ob.ready ? "ready" : "warn"}" id="csOnbToggle" aria-expanded="${expanded}" aria-controls="csOnbCard">
+        <span class="lamp ${ob.ready ? "ok" : "busy"}"></span>
+        <span>${ob.ready ? `Steady State · ${passed}/${total}` : `Onboarding · ${passed}/${total}`}</span>
+      </button>`;
+    }
 
     const subTabs = [
       { id: "queue", label: "Queue" },
@@ -401,6 +461,7 @@
           ${subTabs.map((t) => `<button type="button" role="tab" aria-selected="${state.sub === t.id}" class="${state.sub === t.id ? "on" : ""}" data-cs-sub="${t.id}">${esc(t.label)}</button>`).join("")}
         </div>
         <div class="cs-bar-meta">
+          ${onbPillHTML}
           <span class="cs-health" ${issues.length ? `data-tip="${esc(issues.join("; "))}"` : ""}>
             <span class="lamp ${lampCls}"></span>
             <span>${esc(healthTxt)}</span>
@@ -409,6 +470,7 @@
           <button type="button" class="kill" id="csRefreshBtn">Refresh</button>
         </div>
       </div>
+      ${renderOnboardingHTML(st)}
       <div id="csBody">${bodyHTML}</div>
     `;
 
@@ -901,6 +963,33 @@
       </div>`;
     }
 
+    let checklist = [];
+    if (Array.isArray(c.checklist)) checklist = c.checklist;
+    else if (typeof c.checklist_json === "string" && c.checklist_json.trim()) {
+      try {
+        const parsed = JSON.parse(c.checklist_json);
+        if (Array.isArray(parsed)) checklist = parsed;
+      } catch (_) {}
+    }
+    let checklistHTML = "";
+    if (checklist.length) {
+      const passedCnt = checklist.filter((it) => String(it.status || "").toLowerCase() === "pass").length;
+      const rows = checklist.map((it) => {
+        const st = String(it.status || "pending").toLowerCase();
+        const lCls = st === "pass" ? "ok" : (st === "fail" ? "bad" : (it.required !== false ? "busy" : ""));
+        return `<div class="cs-chk-item">
+          <span class="lamp ${lCls}" aria-label="${esc(st)}"></span>
+          <div>
+            <span class="cs-chk-lbl">${esc(it.label || it.id || "")}</span>
+            ${it.evidence ? `<span class="cs-chk-ev">${esc(it.evidence)}</span>` : ""}
+          </div>
+          ${it.required === false ? `<span class="cs-badge s-dim">Optional</span>` : ""}
+        </div>`;
+      }).join("");
+      checklistHTML = `<div class="cs-sec-head"><span>Checklist</span><span>${passedCnt}/${checklist.length}</span></div>
+        <div class="cs-chk-list">${rows}</div>`;
+    }
+
     const effectsHTML = effects.length ? `<table class="cs-table">
       <thead><tr><th>Operation</th><th>Target</th><th>State</th><th>Ref</th></tr></thead>
       <tbody>${effects.map((ef) => `<tr>
@@ -957,6 +1046,7 @@
         ${panelHTML}
         ${metaPairs.length ? `<div class="cs-meta-grid">${metaPairs.map(([k, v]) => `<div><span class="cs-meta-k">${esc(k)}</span><span class="cs-meta-v">${esc(v)}</span></div>`).join("")}</div>` : ""}
         ${c.done_criteria ? `<div class="cs-sec-head"><span>Done Criteria</span></div><div class="cs-wal-note" style="margin-bottom:12px">${esc(c.done_criteria)}</div>` : ""}
+        ${checklistHTML}
         <div class="cs-sec-head"><span>Effects</span><span>${effects.length}</span></div>
         ${effectsHTML}
         ${childrenHTML}
@@ -1080,19 +1170,59 @@
       btn.onclick = () => openCase(btn.dataset.csOpen);
     });
 
+    const triggerBackfill = async () => {
+      if (state.backfillBusy) return;
+      state.backfillBusy = true;
+      render();
+      try {
+        const r = await api("/v1/cases/backfill/start", "POST", { months: 12, max_usd: 2.0 });
+        toast(r.note || (r.started ? "Historical analysis started" : "Historical analysis queued"));
+        state.backfillBusy = false;
+        await loadStatus(true);
+      } catch (err) {
+        state.backfillBusy = false;
+        toast(err.message || "Could not start historical analysis", "fail");
+        render();
+      }
+    };
+
     const bfBtn = el.querySelector("#csBackfillBtn");
-    if (bfBtn) {
-      bfBtn.onclick = async () => {
-        state.backfillBusy = true;
+    if (bfBtn) bfBtn.onclick = triggerBackfill;
+    el.querySelectorAll("[data-cs-run-backfill]").forEach((btn) => {
+      btn.onclick = triggerBackfill;
+    });
+
+    const onbToggle = el.querySelector("#csOnbToggle");
+    if (onbToggle) {
+      onbToggle.onclick = () => {
+        const ob = state.status && state.status.onboarding;
+        const cur = state.onbExpanded !== null ? state.onbExpanded : !(ob && ob.ready);
+        state.onbExpanded = !cur;
+        render();
+      };
+    }
+    const onbCollapse = el.querySelector("#csOnbCollapse");
+    if (onbCollapse) {
+      onbCollapse.onclick = () => {
+        state.onbExpanded = false;
+        render();
+      };
+    }
+    const onbRecheck = el.querySelector("#csOnbRecheck");
+    if (onbRecheck) {
+      onbRecheck.onclick = async () => {
+        if (state.onbChecking) return;
+        state.onbChecking = true;
         render();
         try {
-          const r = await api("/v1/cases/backfill/start", "POST", { months: 12, max_usd: 2.0 });
-          toast(r.note || (r.started ? "Historical analysis started" : "Historical analysis queued"));
-          state.backfillBusy = false;
+          const ob = await api("/v1/cases/onboarding");
+          if (state.status) state.status.onboarding = ob;
+          state.onbChecking = false;
+          render();
           await loadStatus(true);
         } catch (err) {
-          state.backfillBusy = false;
-          toast(err.message || "Could not start historical analysis", "fail");
+          state.onbChecking = false;
+          toast(err.message || "Recheck failed", "fail");
           render();
         }
       };

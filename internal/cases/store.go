@@ -19,7 +19,7 @@ import (
 )
 
 // SchemaVersion is stored in both PRAGMA user_version and the schema_version table.
-const SchemaVersion = 1
+const SchemaVersion = 2
 
 // StampFormat formats UTC timestamps with fixed width so string comparison matches chronological order.
 const StampFormat = "2006-01-02T15:04:05.000000000Z"
@@ -137,6 +137,7 @@ CREATE TABLE IF NOT EXISTS cases (
 	wake_entity_key TEXT NOT NULL DEFAULT '',
 	wake_event_type TEXT NOT NULL DEFAULT '',
 	experiment_json TEXT NOT NULL DEFAULT '',
+	checklist_json TEXT NOT NULL DEFAULT '[]',
 	value_usd REAL NOT NULL DEFAULT 0,
 	done_criteria TEXT NOT NULL DEFAULT '',
 	playbook_ref TEXT NOT NULL DEFAULT '',
@@ -343,6 +344,7 @@ func Open(dir string) (*Store, error) {
 	// Forward-compatible column migrations for existing DBs.
 	for _, alter := range []string{
 		"ALTER TABLE improvements ADD COLUMN target_scope TEXT NOT NULL DEFAULT 'private'",
+		"ALTER TABLE cases ADD COLUMN checklist_json TEXT NOT NULL DEFAULT '[]'",
 	} {
 		if _, err := db.Exec(alter); err != nil && !strings.Contains(err.Error(), "duplicate column") {
 			db.Close()

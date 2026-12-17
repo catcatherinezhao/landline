@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -435,8 +434,8 @@ func (sh *Shepherd) Tick(ctx context.Context) (TickReport, error) {
 	// 7. Chase waiting cases past next_check_at.
 	rep.WaitingChased = sh.chaseWaitingCases(now)
 
-	// 8. Deliver pending notifications (respecting Attention Budget; strictly sanitized short title).
-	if sh.NotifyFunc != nil || (!sh.IgnoreConfig && (cfg.NotifyCmd != "" || cfg.NtfyTopic != "")) {
+	// 8. Deliver pending notifications only when an explicit NotifyFunc or config notify_cmd is wired.
+	if sh.NotifyFunc != nil || (!sh.IgnoreConfig && cfg.NotifyCmd != "") {
 		rep.NotificationsSent = sh.deliverPendingNotifications(ctx, cfg, now)
 	}
 
@@ -663,28 +662,6 @@ func (sh *Shepherd) deliverPendingNotifications(ctx context.Context, cfg Config,
 			cancel()
 			if derr == nil {
 				ch = "notify_cmd"
-			}
-		} else if cfg.NtfyTopic != "" && n.Severity == PriorityP0Now {
-			// Strictly sanitized short title only — never send private body or tokens to public ntfy.
-			msg := strings.TrimSpace(firstNonEmpty(n.ShortID, "#"+n.CaseID) + ": " + n.Title)
-			if len(msg) > 120 {
-				msg = msg[:120]
-			}
-			req, rerr := http.NewRequestWithContext(ctx, http.MethodPost, cfg.NtfyTopic, strings.NewReader(msg))
-			if rerr == nil {
-				req.Header.Set("Title", "Landline Cases")
-				req.Header.Set("Priority", "high")
-				resp, herr := (&http.Client{Timeout: 10 * time.Second}).Do(req)
-				if herr == nil {
-					resp.Body.Close()
-					if resp.StatusCode < 300 {
-						ch = "ntfy"
-					} else {
-						derr = fmt.Errorf("ntfy HTTP %d", resp.StatusCode)
-					}
-				} else {
-					derr = herr
-				}
 			}
 		}
 		if derr == nil && ch != "" {
