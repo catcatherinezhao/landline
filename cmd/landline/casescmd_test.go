@@ -52,12 +52,17 @@ func TestCasesCLIEndToEndAndReplayFixtures(t *testing.T) {
 	run("", "lifeline", "onboard", "next", "--dir", lifeDir, "--json")
 	run("", "lifeline", "map", "status", "--dir", lifeDir, "--json")
 	run("", "cases", "map", "search", "--dir", lifeDir, "--json", "Index")
-	// map lint must fail on unpopulated starter template
-	lintCmd := exec.Command(bin, "cases", "map", "lint", "--dir", lifeDir, "--json")
+	// map lint must fail on unpopulated starter template, then pass after `lifeline map add` (F5)
+	lintCmd := exec.Command(bin, "lifeline", "map", "lint", "--dir", lifeDir, "--json")
 	lintCmd.Env = env
 	if err := lintCmd.Run(); err == nil {
 		t.Fatalf("expected map lint to exit non-zero on starter template")
 	}
+	run("", "lifeline", "map", "add", "--dir", lifeDir, "--kind", "project", "--id", "primary-workspace", "--name", "Primary Workspace", "--decision", "Initial Lifeline focus", "--json")
+	run("", "lifeline", "map", "lint", "--dir", lifeDir, "--json")
+	// onboard set-master supports both flag orders (F6)
+	run("", "lifeline", "onboard", "set-master", "--dir", lifeDir, "master-cli-1", "--json")
+	run("", "lifeline", "onboard", "set-master", "master-cli-2", "--dir", lifeDir, "--json")
 	// doctor --strict must exit non-zero on fresh init dir (incomplete onboarding)
 	strictCmd := exec.Command(bin, "cases", "doctor", "--strict", "--dir", lifeDir, "--json")
 	strictCmd.Env = env

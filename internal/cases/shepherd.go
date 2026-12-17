@@ -1120,7 +1120,7 @@ func (sh *Shepherd) Serve(ctx context.Context, interval time.Duration) error {
 	}
 	if err := syscall.Flock(int(lf.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		lf.Close()
-		return fmt.Errorf("another landline cases serve instance is already running for %s", sh.Store.Dir)
+		return fmt.Errorf("another landline lifeline serve instance is already running for %s", sh.Store.Dir)
 	}
 	defer func() {
 		_ = syscall.Flock(int(lf.Fd()), syscall.LOCK_UN)

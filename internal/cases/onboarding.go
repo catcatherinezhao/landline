@@ -8,19 +8,21 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 )
 
-// OnboardingStep represents one verified probe in the 10-step onboarding state machine.
+// OnboardingStep represents one verified probe in the 11-step onboarding state machine.
 type OnboardingStep struct {
 	ID       string `json:"id"`
 	Order    int    `json:"order"`
 	Title    string `json:"title"`
 	Status   string `json:"status"` // pass | warn | fail
 	Evidence string `json:"evidence"`
+	Detail   string `json:"detail,omitempty"`
 	FixCmd   string `json:"fix_cmd"`
 }
 
-// OnboardingReport is the complete 10-step readiness evaluation.
+// OnboardingReport is the complete 11-step readiness evaluation.
 type OnboardingReport struct {
 	Ready     bool             `json:"ready"`
 	State     string           `json:"state"` // uninitialized | onboarding | steady_state
@@ -31,7 +33,7 @@ type OnboardingReport struct {
 	Steps     []OnboardingStep `json:"steps"`
 }
 
-// EvaluateOnboarding runs all 10 real machine probes against dir (and st if non-nil).
+// EvaluateOnboarding runs all 11 real machine probes against dir (and st if non-nil).
 // Safe to call even when dir or life.db does not exist yet.
 func EvaluateOnboarding(st *Store, dir string) OnboardingReport {
 	dir = ExpandDir(dir)
@@ -55,11 +57,11 @@ func EvaluateOnboarding(st *Store, dir string) OnboardingReport {
 		probeSkillsAndRules(dir),
 		probeDaemonAndHooks(st, dir, cfg),
 		probeCollectorsAndJobs(st, dir, cfg),
-		probeExpectationsValid(st),
+		probeExpectationsValid(st, dir),
 		probeLifeMap(dir),
-		probeHistoricalBackfill(st, dir),
+		probeHistoricalBackfill(st, dir, cfg),
 		probeBenchmarkAndPlaybooks(dir),
-		probeMasterThreadAndUI(st, dir),
+		probeMasterThreadAndUI(st, dir, cfg),
 		probeSteadyStateActive(st, dir),
 	}
 
@@ -199,7 +201,8 @@ func probeSkillsAndRules(dir string) OnboardingStep {
 	if len(missing) > 0 {
 		step.Status = "fail"
 		step.Evidence = "missing required file(s): " + strings.Join(missing, ", ")
-		step.FixCmd = fmt.Sprintf("Create %s in %q", strings.Join(missing, ", "), dir)
+		step.Detail = fmt.Sprintf("Scaffold missing starter files (%s) in %s and customize them.", strings.Join(missing, ", "), dir)
+		step.FixCmd = fmt.Sprintf("landline lifeline init --dir %q", dir)
 		return step
 	}
 	coreBytes, _ := os.ReadFile(filepath.Join(dir, "profile", "core.md"))
@@ -207,7 +210,8 @@ func probeSkillsAndRules(dir string) OnboardingStep {
 	if words > 600 {
 		step.Status = "warn"
 		step.Evidence = fmt.Sprintf("profile/core.md has %d words (keep <= 600 words / ~500 tokens)", words)
-		step.FixCmd = fmt.Sprintf("Trim %q to <= 500 tokens", filepath.Join(dir, "profile", "core.md"))
+		step.Detail = "Trim profile/core.md to <= 600 words (~500 tokens)."
+		step.FixCmd = fmt.Sprintf("wc -w %q", filepath.Join(dir, "profile", "core.md"))
 		return step
 	}
 	step.Status = "pass"
@@ -236,20 +240,23 @@ func probeDaemonAndHooks(st *Store, dir string, cfg Config) OnboardingStep {
 	d := st.CheckDaemonStatus()
 	if !d.Running {
 		step.Status = "fail"
-		step.Evidence = "landline cases serve daemon is not running"
+		step.Evidence = "landline lifeline serve daemon is not running"
+		step.Detail = "Start the separate-process Lifeline Shepherd daemon (or call POST /v1/lifeline/daemon/start)."
 		step.FixCmd = fmt.Sprintf("landline lifeline serve --dir %q", dir)
 		return step
 	}
 	if cfg.DispatchCmd == "" && !cfg.AutoDispatch {
 		step.Status = "fail"
 		step.Evidence = "daemon running, but neither hooks.dispatch_cmd nor hooks.auto_dispatch is configured"
-		step.FixCmd = fmt.Sprintf("Set hooks.dispatch_cmd or hooks.auto_dispatch: true in %q", filepath.Join(dir, "config.yaml"))
+		step.Detail = "Configure hooks.dispatch_cmd or enable hooks.auto_dispatch in config.yaml."
+		step.FixCmd = fmt.Sprintf("printf '\\nhooks:\\n  auto_dispatch: true\\n' >> %q", filepath.Join(dir, "config.yaml"))
 		return step
 	}
 	if cfg.DispatchCmd != "" && !commandExecutable(cfg.DispatchCmd) {
 		step.Status = "fail"
 		step.Evidence = "hooks.dispatch_cmd executable not found: " + firstToken(cfg.DispatchCmd)
-		step.FixCmd = fmt.Sprintf("Fix hooks.dispatch_cmd in %q", filepath.Join(dir, "config.yaml"))
+		step.Detail = "Update hooks.dispatch_cmd in config.yaml so the binary exists and is executable."
+		step.FixCmd = fmt.Sprintf("grep -n dispatch_cmd %q", filepath.Join(dir, "config.yaml"))
 		return step
 	}
 	mode := "auto_dispatch"
@@ -281,7 +288,8 @@ func probeCollectorsAndJobs(st *Store, dir string, cfg Config) OnboardingStep {
 	if len(enabledCols) == 0 && cfg.BackupDir == "" {
 		step.Status = "fail"
 		step.Evidence = "no collectors or backup_dir configured in config.yaml"
-		step.FixCmd = fmt.Sprintf("Configure collectors: or backup_dir: in %q", filepath.Join(dir, "config.yaml"))
+		step.Detail = "Configure collectors: or backup_dir: in config.yaml, then run tick --sync-collectors."
+		step.FixCmd = fmt.Sprintf("landline lifeline init --dir %q && landline lifeline tick --dir %q --sync-collectors", dir, dir)
 		return step
 	}
 	jobs, _ := st.ListJobs()
@@ -325,7 +333,7 @@ func probeCollectorsAndJobs(st *Store, dir string, cfg Config) OnboardingStep {
 	return step
 }
 
-func probeExpectationsValid(st *Store) OnboardingStep {
+func probeExpectationsValid(st *Store, dir string) OnboardingStep {
 	step := OnboardingStep{
 		ID:    "expectations_valid",
 		Title: "Expectations Integrity",
@@ -333,14 +341,14 @@ func probeExpectationsValid(st *Store) OnboardingStep {
 	if st == nil {
 		step.Status = "fail"
 		step.Evidence = "life.db unavailable"
-		step.FixCmd = "landline cases init"
+		step.FixCmd = fmt.Sprintf("landline lifeline init --dir %q", dir)
 		return step
 	}
 	list, err := st.ListExpectations("active")
 	if err != nil {
 		step.Status = "fail"
 		step.Evidence = err.Error()
-		step.FixCmd = "landline cases health"
+		step.FixCmd = fmt.Sprintf("landline lifeline health --dir %q", dir)
 		return step
 	}
 	inert := []string{}
@@ -352,7 +360,16 @@ func probeExpectationsValid(st *Store) OnboardingStep {
 	if len(inert) > 0 {
 		step.Status = "fail"
 		step.Evidence = fmt.Sprintf("%d active expectation(s) inert (missing entity_key or expected_by): %s", len(inert), strings.Join(inert, ", "))
-		step.FixCmd = "Fix expectations with non-empty entity_key, match_expr, expected_by and re-ingest via landline cases ingest"
+		step.Detail = "Inspect inert active expectations, populate entity_key, match_expr, and expected_by, and re-ingest via landline lifeline ingest."
+		step.FixCmd = fmt.Sprintf(`sqlite3 %q "SELECT id, mode, title, entity_key, expected_by FROM expectations WHERE status='active';"`, filepath.Join(dir, "life.db"))
+		return step
+	}
+	if len(list) == 0 {
+		dueDate := time.Now().UTC().AddDate(0, 0, 14).Format("2006-01-02T00:00:00Z")
+		step.Status = "fail"
+		step.Evidence = "0 active expectations configured (require >= 1 valid expectation)"
+		step.Detail = "Register at least one active absence or presence expectation with non-empty entity_key, match_expr, and expected_by."
+		step.FixCmd = fmt.Sprintf(`printf '{"type":"expectation","id":"EX-1","mode":"absence","title":"Weekly review check","entity_key":"ops:weekly-review","match_expr":"weekly review","expected_by":"%s","mandate":"protect"}\n' | landline lifeline ingest --dir %q`, dueDate, dir)
 		return step
 	}
 	step.Status = "pass"
@@ -373,7 +390,16 @@ func probeLifeMap(dir string) OnboardingStep {
 		} else {
 			step.Evidence = "life-map is incomplete or stale"
 		}
-		step.FixCmd = fmt.Sprintf("landline lifeline map lint --dir %q", dir)
+		if !rep.Exists {
+			step.Detail = "Initialize the Lifeline directory and starter life-map/ layout."
+			step.FixCmd = fmt.Sprintf("landline lifeline init --dir %q", dir)
+		} else if rep.Counts["total"] == 0 || rep.DecisionsCount == 0 || strings.Contains(rep.IndexMD, lifeMapStarterMarker) || strings.Contains(rep.DecisionsMD, lifeMapStarterMarker) {
+			step.Detail = "Add at least one entity card and dated decision to life-map/ (replace the starter name/id with your primary focus area)."
+			step.FixCmd = fmt.Sprintf(`landline lifeline map add --dir %q --kind project --id primary-workspace --name "Primary Workspace" --decision "Initial Lifeline focus"`, dir)
+		} else {
+			step.Detail = "Resolve life-map lint errors so all entity frontmatter and pointers are valid."
+			step.FixCmd = fmt.Sprintf("landline lifeline map lint --dir %q", dir)
+		}
 		return step
 	}
 	step.Status = "pass"
@@ -382,7 +408,14 @@ func probeLifeMap(dir string) OnboardingStep {
 	return step
 }
 
-func probeHistoricalBackfill(st *Store, dir string) OnboardingStep {
+func backfillFixCommand(dir string, cfg Config) string {
+	if cmd := strings.TrimSpace(cfg.BackfillCmd); cmd != "" {
+		return fmt.Sprintf("cd %q && LANDLINE_LIFELINE_DIR=%q %s --months 12 --max-usd 2.00 --ingest", dir, dir, cmd)
+	}
+	return fmt.Sprintf("LANDLINE_LIFELINE_DIR=%q python3 %q --months 12 --max-usd 2.00 --ingest", dir, filepath.Join(dir, "scripts", "backfill_starter.py"))
+}
+
+func probeHistoricalBackfill(st *Store, dir string, cfg Config) OnboardingStep {
 	step := OnboardingStep{
 		ID:    "historical_backfill",
 		Title: "Historical Analysis",
@@ -393,17 +426,20 @@ func probeHistoricalBackfill(st *Store, dir string) OnboardingStep {
 		step.FixCmd = fmt.Sprintf("landline lifeline init --dir %q", dir)
 		return step
 	}
+	fixCmd := backfillFixCommand(dir, cfg)
 	completedAt := firstNonEmpty(st.GetKV("backfill.completed_at"), st.GetKV("cursor.backfill_completed_at"))
 	if completedAt == "" {
 		step.Status = "fail"
 		step.Evidence = "historical analysis not completed yet"
-		step.FixCmd = "Click Run Historical Analysis in #lifeline or run backfill_cmd"
+		step.Detail = "Click Run Historical Analysis in #lifeline or run the backfill command to generate reports/baseline-YYYY-MM-DD.md and source cursors."
+		step.FixCmd = fixCmd
 		return step
 	}
 	if trunc := strings.ToLower(strings.TrimSpace(st.GetKV("backfill.truncated"))); trunc == "1" || trunc == "true" {
 		step.Status = "fail"
 		step.Evidence = "backfill is marked truncated; rerun full historical window"
-		step.FixCmd = "Run full historical analysis without artificial truncation"
+		step.Detail = "Re-run historical analysis over the full window without artificial truncation."
+		step.FixCmd = fixCmd
 		return step
 	}
 	reportPath := st.GetKV("backfill.report_path")
@@ -416,13 +452,15 @@ func probeHistoricalBackfill(st *Store, dir string) OnboardingStep {
 	if reportPath == "" {
 		step.Status = "fail"
 		step.Evidence = "completed timestamp present, but baseline report file missing under reports/"
-		step.FixCmd = "Run historical analysis to generate reports/baseline-YYYY-MM-DD.md"
+		step.Detail = "Run historical analysis to generate reports/baseline-YYYY-MM-DD.md."
+		step.FixCmd = fixCmd
 		return step
 	}
 	if info, err := os.Stat(reportPath); err != nil || info.Size() == 0 {
 		step.Status = "fail"
 		step.Evidence = "baseline report missing or empty: " + filepath.Base(reportPath)
-		step.FixCmd = "Run historical analysis to regenerate " + filepath.Base(reportPath)
+		step.Detail = "Run historical analysis to regenerate " + filepath.Base(reportPath) + "."
+		step.FixCmd = fixCmd
 		return step
 	}
 	// Verify at least 1 source high-water cursor is stamped.
@@ -433,7 +471,8 @@ func probeHistoricalBackfill(st *Store, dir string) OnboardingStep {
 	if cursorCount == 0 {
 		step.Status = "fail"
 		step.Evidence = "report exists, but 0 source high-water cursors stamped in kv"
-		step.FixCmd = "Ingest high-water cursor records via landline cases ingest"
+		step.Detail = "Run historical analysis or ingest high-water cursor records via landline lifeline ingest."
+		step.FixCmd = fixCmd
 		return step
 	}
 	step.Status = "pass"
@@ -473,7 +512,8 @@ func probeBenchmarkAndPlaybooks(dir string) OnboardingStep {
 	if len(playbooks) == 0 {
 		step.Status = "fail"
 		step.Evidence = "no *.md playbooks found in playbooks/"
-		step.FixCmd = fmt.Sprintf("Add at least one playbook markdown file in %q", filepath.Join(dir, "playbooks"))
+		step.Detail = "Scaffold or add at least one markdown playbook under playbooks/."
+		step.FixCmd = fmt.Sprintf("landline lifeline init --dir %q", dir)
 		return step
 	}
 	step.Status = "pass"
@@ -481,7 +521,7 @@ func probeBenchmarkAndPlaybooks(dir string) OnboardingStep {
 	return step
 }
 
-func probeMasterThreadAndUI(st *Store, dir string) OnboardingStep {
+func probeMasterThreadAndUI(st *Store, dir string, cfg Config) OnboardingStep {
 	step := OnboardingStep{
 		ID:    "master_thread_and_ui",
 		Title: "Telemetry & Control Plane",
@@ -509,19 +549,31 @@ func probeMasterThreadAndUI(st *Store, dir string) OnboardingStep {
 		}
 	}
 	factCount := 0
+	masterID := strings.TrimSpace(cfg.MasterThreadID)
 	if st != nil {
 		st.mu.Lock()
 		_ = st.DB.QueryRow(`SELECT COUNT(*) FROM facts WHERE superseded_by=''`).Scan(&factCount)
 		st.mu.Unlock()
+		if kvMaster := strings.TrimSpace(st.GetKV("master_thread_id")); kvMaster != "" {
+			masterID = kvMaster
+		}
 	}
 	if factCount == 0 {
 		step.Status = "fail"
 		step.Evidence = "0 active facts indexed in FTS5 facts table"
-		step.FixCmd = fmt.Sprintf("landline lifeline tick --dir %q --sync-collectors", dir)
+		step.Detail = "Run historical analysis or collectors to index baseline facts into life.db."
+		step.FixCmd = backfillFixCommand(dir, cfg)
+		return step
+	}
+	if masterID == "" {
+		step.Status = "fail"
+		step.Evidence = "master_thread_id not pinned in life.db kv or config.yaml"
+		step.Detail = "Pin your Master Command Thread ID (replace master-local with your active harness thread ID)."
+		step.FixCmd = fmt.Sprintf("landline lifeline onboard set-master --dir %q master-local", dir)
 		return step
 	}
 	step.Status = "pass"
-	step.Evidence = fmt.Sprintf("QUEUE.md, quota + resources telemetry valid, %d FTS5 fact(s)", factCount)
+	step.Evidence = fmt.Sprintf("QUEUE.md, quota + resources telemetry valid, %d FTS5 fact(s), master=%s", factCount, masterID)
 	return step
 }
 

@@ -46,7 +46,7 @@ pointers:
 
 - Store pointers to local files, threads, or external IDs — never credentials, tokens, SSNs, card numbers, or protected health records.
 - Update ` + "`updated_at`" + ` and ` + "`decisions.md`" + ` whenever a Case changes reality or reveals a pivot.
-- Run ` + "`landline cases map lint`" + ` to validate frontmatter, duplicate IDs, and freshness.
+- Run ` + "`landline lifeline map lint`" + ` to validate frontmatter, duplicate IDs, and freshness.
 `
 
 const defaultLifeMapIndexMD = `# Life Map Index
@@ -589,4 +589,85 @@ func findSnippet(text string, terms []string) string {
 		}
 	}
 	return summarizeMarkdownBody(text)
+}
+
+// AddLifeMapEntity writes a validated entity card under life-map/entities/<group>/<slug>.md,
+// initializes INDEX.md from the starter template if still unpopulated, and optionally records
+// a dated decision in life-map/decisions.md.
+func AddLifeMapEntity(dir, kind, id, name, status, summary, decision string) (string, error) {
+	dir = ExpandDir(dir)
+	if err := InitLifeMap(dir); err != nil {
+		return "", err
+	}
+	kind = strings.ToLower(strings.TrimSpace(kind))
+	group := ""
+	normKind := ""
+	switch kind {
+	case "person", "people":
+		group, normKind = "people", "person"
+	case "org", "orgs", "organization":
+		group, normKind = "orgs", "org"
+	case "project", "projects":
+		group, normKind = "projects", "project"
+	case "account", "accounts":
+		group, normKind = "accounts", "account"
+	default:
+		return "", fmt.Errorf("invalid kind %q (use person|org|project|account)", kind)
+	}
+	id = strings.TrimSpace(id)
+	name = strings.TrimSpace(name)
+	if id == "" || name == "" {
+		return "", fmt.Errorf("id and name are required")
+	}
+	slug := sanitizeLifeMapSlug(id)
+	if slug == "" {
+		return "", fmt.Errorf("invalid entity id %q", id)
+	}
+	if strings.TrimSpace(status) == "" {
+		status = "active"
+	}
+	if strings.TrimSpace(summary) == "" {
+		summary = name + " (" + normKind + ", status: " + status + ")."
+	}
+	today := time.Now().UTC().Format("2006-01-02")
+	base := filepath.Join(dir, "life-map")
+	rel := filepath.ToSlash(filepath.Join("entities", group, slug+".md"))
+	full := filepath.Join(base, rel)
+	content := fmt.Sprintf("---\nid: %s\nkind: %s\nname: %s\nstatus: %s\nupdated_at: %s\n---\n\n# %s\n\n%s\n",
+		id, normKind, name, status, today, name, strings.TrimSpace(summary))
+	if err := os.WriteFile(full, []byte(content), 0o600); err != nil {
+		return "", err
+	}
+
+	idxPath := filepath.Join(base, "INDEX.md")
+	if b, err := os.ReadFile(idxPath); err == nil && strings.Contains(string(b), lifeMapStarterMarker) {
+		idxBody := fmt.Sprintf("# Life Map Index\n\nUpdated: %s\n\n## Active Entities\n\n- `%s` — %s (`%s`)\n", today, id, name, rel)
+		_ = os.WriteFile(idxPath, []byte(idxBody), 0o600)
+	}
+
+	decision = strings.TrimSpace(decision)
+	if decision != "" {
+		decPath := filepath.Join(base, "decisions.md")
+		entry := fmt.Sprintf("## %s — %s\nStatus: active\nEntity: %s\n", today, decision, id)
+		b, err := os.ReadFile(decPath)
+		if err != nil || strings.Contains(string(b), lifeMapStarterMarker) {
+			_ = os.WriteFile(decPath, []byte("# Decisions & Pivots\n\n"+entry), 0o600)
+		} else if !strings.Contains(string(b), decision) {
+			txt := strings.TrimRight(string(b), "\n") + "\n\n" + entry
+			_ = os.WriteFile(decPath, []byte(txt), 0o600)
+		}
+	}
+	return rel, nil
+}
+
+func sanitizeLifeMapSlug(s string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(strings.TrimSpace(s)) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
+			b.WriteRune(r)
+		} else if r == ' ' || r == '/' || r == ':' {
+			b.WriteByte('-')
+		}
+	}
+	return strings.Trim(b.String(), "-_")
 }

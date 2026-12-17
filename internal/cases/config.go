@@ -26,6 +26,7 @@ type Config struct {
 	BackupRetainDaily  int               `json:"backup_retain_daily"`
 	BackupRetainWeekly int               `json:"backup_retain_weekly"`
 	BackfillCmd        string            `json:"backfill_cmd"`
+	MasterThreadID     string            `json:"master_thread_id"`
 	MaxActors          int               `json:"max_actors"`
 	MaxPerChrome       int               `json:"max_per_chrome_profile"`
 	LeaseMinutes       int               `json:"lease_minutes"`
@@ -64,7 +65,8 @@ func DefaultConfig() Config {
 // Missing files return DefaultConfig cleanly.
 func LoadConfig(dir string) Config {
 	cfg := DefaultConfig()
-	path := filepath.Join(ExpandDir(dir), "config.yaml")
+	baseDir := ExpandDir(dir)
+	path := filepath.Join(baseDir, "config.yaml")
 	f, err := os.Open(path)
 	if err != nil {
 		return cfg
@@ -99,7 +101,7 @@ func LoadConfig(dir string) Config {
 				inAskFirst = true
 				continue
 			}
-			applyFlatConfig(&cfg, "", k, v)
+			applyFlatConfig(&cfg, baseDir, "", k, v)
 			continue
 		}
 
@@ -159,7 +161,7 @@ func LoadConfig(dir string) Config {
 				continue
 			}
 			subSection = ""
-			applyFlatConfig(&cfg, section, k, v)
+			applyFlatConfig(&cfg, baseDir, section, k, v)
 			continue
 		}
 
@@ -211,14 +213,25 @@ func applyCollectorField(c *CollectorConfig, k, v string) {
 	}
 }
 
-func applyFlatConfig(cfg *Config, section, k, rawVal string) {
+func resolveConfigPath(baseDir, raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	if raw == "~" || strings.HasPrefix(raw, "~/") || filepath.IsAbs(raw) {
+		return ExpandDir(raw)
+	}
+	return filepath.Clean(filepath.Join(baseDir, raw))
+}
+
+func applyFlatConfig(cfg *Config, baseDir, section, k, rawVal string) {
 	v := stripYAMLQuotes(rawVal)
 	switch section {
 	case "", "instance":
 		switch k {
 		case "backup_dir":
 			if v != "" {
-				cfg.BackupDir = ExpandDir(v)
+				cfg.BackupDir = resolveConfigPath(baseDir, v)
 			}
 		case "backup_interval_sec":
 			if n, err := strconv.Atoi(v); err == nil && n > 0 {
@@ -234,6 +247,8 @@ func applyFlatConfig(cfg *Config, section, k, rawVal string) {
 			}
 		case "backfill_cmd":
 			cfg.BackfillCmd = v
+		case "master_thread_id":
+			cfg.MasterThreadID = v
 		case "dispatch_cmd":
 			cfg.DispatchCmd = v
 		case "nudge_cmd":
@@ -247,6 +262,13 @@ func applyFlatConfig(cfg *Config, section, k, rawVal string) {
 		case "default_harness":
 			if v != "" {
 				cfg.DefaultHarness = v
+			}
+		}
+	case "master_thread":
+		switch k {
+		case "id", "thread_id", "master_thread_id":
+			if v != "" {
+				cfg.MasterThreadID = v
 			}
 		}
 	case "hooks":
@@ -304,7 +326,7 @@ func applyFlatConfig(cfg *Config, section, k, rawVal string) {
 		switch k {
 		case "dir":
 			if v != "" {
-				cfg.BackupDir = ExpandDir(v)
+				cfg.BackupDir = resolveConfigPath(baseDir, v)
 			}
 		case "interval_sec":
 			if n, err := strconv.Atoi(v); err == nil && n > 0 {

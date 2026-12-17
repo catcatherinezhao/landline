@@ -6,8 +6,24 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
+
+func isRunnableShellCmd(cmd string) bool {
+	cmd = strings.TrimSpace(cmd)
+	if cmd == "" {
+		return false
+	}
+	for _, pref := range []string{
+		"landline ", "chmod ", "printf ", "python3 ", "cd ", "LANDLINE_LIFELINE_DIR=", "sqlite3 ", "wc ", "grep ",
+	} {
+		if strings.HasPrefix(cmd, pref) {
+			return true
+		}
+	}
+	return false
+}
 
 func TestOnboardingStateMachineAllTenProbes(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "life")
@@ -18,13 +34,48 @@ func TestOnboardingStateMachineAllTenProbes(t *testing.T) {
 		t.Fatalf("unexpected uninitialized onboarding report: %+v", rep0)
 	}
 
-	// 2. After InitDir: init_dir passes, remaining steps fail honestly (including starter life-map).
+	// 2. After InitDir: starter AGENTS.md, playbooks/starter.md, and starter scripts exist (F1/F3).
+	// expectations_valid MUST fail honestly on 0 expectations (F4), and every failing FixCmd must be runnable (F5).
 	if _, err := InitDir(dir); err != nil {
 		t.Fatal(err)
+	}
+	for _, rel := range []string{"AGENTS.md", "playbooks/starter.md", "scripts/quota.py", "scripts/resources.py", "scripts/backfill_starter.py"} {
+		if info, err := os.Stat(filepath.Join(dir, rel)); err != nil || info.Size() == 0 {
+			t.Fatalf("expected starter file %s after InitDir", rel)
+		}
 	}
 	rep1 := EvaluateOnboarding(nil, dir)
 	if rep1.Ready || rep1.Passed < 1 || rep1.Passed >= 11 || rep1.State != "onboarding" {
 		t.Fatalf("expected partial onboarding after InitDir, got %+v", rep1)
+	}
+	for _, step := range rep1.Steps {
+		if step.ID == "expectations_valid" && step.Status == "pass" {
+			t.Fatalf("F4 violation: expectations_valid must NOT pass vacuously with 0 expectations: %+v", step)
+		}
+		if step.ID == "daemon_and_hooks" && strings.Contains(step.Evidence, "landline cases serve") {
+			t.Fatalf("F2 violation: stale 'landline cases serve' evidence: %q", step.Evidence)
+		}
+		if step.Status != "pass" && !isRunnableShellCmd(step.FixCmd) {
+			t.Fatalf("F5 violation: step %s FixCmd is not a runnable shell command: %q", step.ID, step.FixCmd)
+		}
+	}
+
+	// 2b. Starter collectors (quota.py, resources.py) run cleanly via SyncCollectors and populate telemetry JSON (F3).
+	stInit, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shInit := NewShepherd(stInit)
+	shInit.SyncCollectors = true
+	if _, err := shInit.Tick(context.Background()); err != nil {
+		stInit.Close()
+		t.Fatalf("starter collector tick failed: %v", err)
+	}
+	stInit.Close()
+	for _, tf := range []string{"quota.json", "resources.json"} {
+		if info, err := os.Stat(filepath.Join(dir, "telemetry", tf)); err != nil || info.Size() == 0 {
+			t.Fatalf("F3 violation: starter collectors did not produce telemetry/%s", tf)
+		}
 	}
 
 	// 3. Satisfy every single one of the 11 probes genuinely!
@@ -32,13 +83,9 @@ func TestOnboardingStateMachineAllTenProbes(t *testing.T) {
 	if _, err := BackupDB(dir, backupDir); err != nil {
 		t.Fatal(err)
 	}
-	_ = os.WriteFile(filepath.Join(dir, "AGENTS.md"), []byte("# Autonomous Cases Contract\nRun landline cases doctor --strict.\n"), 0o600)
-	cfgYAML := "instance:\n  backup_dir: \"" + backupDir + "\"\nhooks:\n  auto_dispatch: true\ncollectors:\n  demo:\n    cmd: \"true\"\n    interval_sec: 300\n"
+	cfgYAML := "instance:\n  backup_dir: \"" + backupDir + "\"\n  backfill_cmd: \"python3 scripts/backfill_starter.py\"\nhooks:\n  auto_dispatch: true\ncollectors:\n  demo:\n    cmd: \"true\"\n    interval_sec: 300\n"
 	_ = os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(cfgYAML), 0o600)
-	_ = os.WriteFile(filepath.Join(dir, "playbooks", "sample.md"), []byte("# Sample Playbook\n"), 0o600)
 	_ = os.WriteFile(filepath.Join(dir, "reports", "baseline-2026-12-16.md"), []byte("# Baseline Report\n"), 0o600)
-	_ = os.WriteFile(filepath.Join(dir, "telemetry", "quota.json"), []byte(`{"daily_cap_usd":2.0,"pacing_band":"normal","harnesses":[],"top_burners":[]}`), 0o600)
-	_ = os.WriteFile(filepath.Join(dir, "telemetry", "resources.json"), []byte(`{"ram_status":"ok","disk_free_gb":100}`), 0o600)
 	// Populate life-map (step 7, before historical_backfill), including a future constraint date to verify clamping.
 	_ = os.WriteFile(filepath.Join(dir, "life-map", "INDEX.md"), []byte("# Life Map Index\n\nActive workspace and focus areas.\n"), 0o600)
 	_ = os.WriteFile(filepath.Join(dir, "life-map", "decisions.md"), []byte("# Decisions\n\n## 2026-12-16 — Focus on core product (review before 2099-05-01)\nStatus: active\n"), 0o600)
@@ -60,6 +107,16 @@ func TestOnboardingStateMachineAllTenProbes(t *testing.T) {
 	_, _ = st.UpsertFact(Fact{Topic: "ops", Kind: "fact", FactText: "Verified fact", Source: "test"})
 	c, _, _ := st.OpenCase(Case{Title: "Active autonomous task", Mandate: MandateCreate})
 	_, _ = st.DispatchCase(c.ID, "codex", "th-1", "", 3, DefaultLeaseTTL)
+
+	// F6: Without master_thread_id, Step 10 (master_thread_and_ui) MUST fail with a runnable set-master command!
+	repNoMaster := EvaluateOnboarding(st, dir)
+	if repNoMaster.Ready || repNoMaster.NextStep == nil || repNoMaster.NextStep.ID != "master_thread_and_ui" {
+		t.Fatalf("F6 violation: expected master_thread_and_ui failure before master_thread_id is set, got ready=%v next=%+v", repNoMaster.Ready, repNoMaster.NextStep)
+	}
+	if !isRunnableShellCmd(repNoMaster.NextStep.FixCmd) {
+		t.Fatalf("F5/F6 violation: master_thread_and_ui FixCmd not runnable: %q", repNoMaster.NextStep.FixCmd)
+	}
+	_ = st.SetKV("master_thread_id", "master-test-thread-1")
 
 	repFull := EvaluateOnboarding(st, dir)
 	if !repFull.Ready || repFull.Passed != 11 || repFull.State != "steady_state" || repFull.NextStep != nil {

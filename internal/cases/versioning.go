@@ -31,6 +31,10 @@ QUEUE.md.tmp
 `
 
 const defaultConfigYAML = `# Lifeline configuration (generic starter template)
+instance:
+  backup_dir: "backups"
+  backfill_cmd: "python3 scripts/backfill_starter.py"
+
 mandates:
   create: 50
   protect: 30
@@ -52,11 +56,325 @@ attention_budget:
   quiet_hours_start: "22:00"
   quiet_hours_end: "08:00"
 
+hooks:
+  auto_dispatch: true
+  default_harness: "codex"
+
 ask_first:
+  - outbound_human_contact
   - close_financial_account
   - execute_trade_or_wire
   - file_formal_lawsuit
   - modify_immigration_filing
+
+collectors:
+  quota:
+    cmd: "python3 scripts/quota.py"
+    interval_sec: 1800
+    ingest: true
+    enabled: true
+  resources:
+    cmd: "python3 scripts/resources.py"
+    interval_sec: 900
+    ingest: true
+    enabled: true
+`
+
+const defaultAgentsMD = `# Lifeline Agent Contract
+
+## Temporal Inbox vs. Meta Lifeline Boundary
+- Inbox triage agents handle incoming emails, texts, calls, chats, OTPs, login alerts, and topics already owned by active or timer-armed threads directly.
+- Never open a Lifeline Case for a single routine message or a topic already owned by an active external thread.
+- Lifeline owns unowned multi-step meta-work across Create, Protect, and Compound mandates.
+
+## Living Life Map (life-map/)
+- Read ` + "`life-map/INDEX.md`" + ` and ` + "`life-map/decisions.md`" + ` before proposing or executing any Case.
+- Update relevant entity cards and dated decisions when a Case changes durable reality.
+- Run ` + "`landline lifeline map lint`" + ` after modifying ` + "`life-map/`" + `.
+
+## Autonomy & ask_first Guardrails
+- Investigate, verify facts, and prepare drafts autonomously.
+- Stop before any action listed under ` + "`ask_first`" + ` in ` + "`config.yaml`" + ` (including ` + "`outbound_human_contact`" + `: unrequested external emails, texts, DMs, or calls unless explicitly authorized by a standing order).
+- When blocked by ` + "`ask_first`" + `, exit cleanly with ` + "`landline lifeline exit <id> --status policy_blocked --reason outbound_human_contact`" + `.
+
+## Harness-Agnostic Notifications (ntfy)
+- Keep alerts rare: notify only for urgent user decisions, material time-sensitive risk, or explicit reminders.
+- Never include secrets, credentials, or sensitive private data in notification payloads.
+- Always attach a harness-agnostic thread or Case deep link via Landline ` + "`notify_user`" + ` (` + "`harness`" + `, ` + "`thread_id`" + `, ` + "`case_id`" + `, or ` + "`click_url`" + `).
+
+## Execution & Verification
+- Inspect a Case with ` + "`landline lifeline show <id>`" + ` and check required checklist steps with ` + "`landline lifeline next <id>`" + ` / ` + "`check <id>`" + `.
+- Record structured completion with ` + "`landline lifeline exit <id> --status completed --harness <harness> --proof <proof_ref>`" + `.
+- Close Cases only after independent cross-harness verification (` + "`landline lifeline verify <id> --harness <other_harness> --proof <proof_ref>`" + `).
+- Run ` + "`landline lifeline doctor --strict`" + ` to confirm 11/11 readiness.
+`
+
+const defaultStarterPlaybookMD = `# Starter Execution Playbook
+
+1. Inspect the Case (` + "`landline lifeline show <id>`" + `) and read ` + "`life-map/INDEX.md`" + ` and ` + "`life-map/decisions.md`" + `.
+2. Check whether any active thread already owns this topic; if so, stop and avoid duplicate work.
+3. Work through required checklist items (` + "`landline lifeline next <id>`" + ` and ` + "`landline lifeline check <id>`" + `).
+4. Stop before any ` + "`ask_first`" + ` action (including ` + "`outbound_human_contact`" + `) and exit with ` + "`--status policy_blocked`" + `.
+5. Record concrete proof and exit with ` + "`landline lifeline exit <id> --status completed --harness <harness> --proof <ref>`" + `, then verify independently with a different harness.
+`
+
+const defaultQuotaScript = `#!/usr/bin/env python3
+"""Generic Lifeline starter quota collector (stdlib only)."""
+import datetime
+import json
+import os
+import re
+import sqlite3
+from pathlib import Path
+
+
+def main():
+    life_dir = Path(os.environ.get("LANDLINE_LIFELINE_DIR") or os.environ.get("LANDLINE_LIFE_DIR") or os.getcwd())
+    now = datetime.datetime.now(datetime.timezone.utc)
+    day_start = now.replace(hour=0, minute=0, second=0, microsecond=0).strftime("%Y-%m-%dT%H:%M:%S.000000000Z")
+    month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0).strftime("%Y-%m-%dT%H:%M:%S.000000000Z")
+    week_start = (now - datetime.timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%S.000000000Z")
+
+    daily_cap = 5.0
+    cfg_path = life_dir / "config.yaml"
+    if cfg_path.exists():
+        m = re.search(r"daily_api_cap_usd:\s*([0-9]+(?:\.[0-9]+)?)", cfg_path.read_text(encoding="utf-8", errors="ignore"))
+        if m:
+            try:
+                daily_cap = float(m.group(1))
+            except ValueError:
+                pass
+
+    api_today = 0.0
+    api_month = 0.0
+    est_sub_week = 0.0
+    harnesses = []
+    top_burners = []
+
+    db_path = life_dir / "life.db"
+    if db_path.exists():
+        con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=5)
+        try:
+            cur = con.cursor()
+            api_today = float(cur.execute("SELECT COALESCE(SUM(api_usd),0) FROM runs WHERE created_at>=?", (day_start,)).fetchone()[0] or 0.0)
+            api_month = float(cur.execute("SELECT COALESCE(SUM(api_usd),0) FROM runs WHERE created_at>=?", (month_start,)).fetchone()[0] or 0.0)
+            est_sub_week = float(cur.execute("SELECT COALESCE(SUM(est_sub_usd),0) FROM runs WHERE created_at>=?", (week_start,)).fetchone()[0] or 0.0)
+            for h, cnt, sub in cur.execute(
+                "SELECT harness, COUNT(*), COALESCE(SUM(est_sub_usd),0) FROM runs WHERE created_at>=? AND harness!='' GROUP BY harness ORDER BY SUM(est_sub_usd) DESC",
+                (week_start,),
+            ).fetchall():
+                harnesses.append({"harness": h, "remaining_pct": None, "est_sub_usd": round(float(sub), 4), "runs": int(cnt)})
+            for role, h, cnt, sub, api in cur.execute(
+                "SELECT role, harness, COUNT(*), COALESCE(SUM(est_sub_usd),0), COALESCE(SUM(api_usd),0) FROM runs WHERE created_at>=? GROUP BY role, harness ORDER BY SUM(est_sub_usd)+SUM(api_usd) DESC LIMIT 8",
+                (week_start,),
+            ).fetchall():
+                top_burners.append({"label": role or "actor", "harness": h or "", "runs": int(cnt), "est_sub_usd": round(float(sub), 4), "api_usd": round(float(api), 4)})
+        except sqlite3.Error:
+            pass
+        finally:
+            con.close()
+
+    pacing = "normal"
+    if daily_cap > 0 and api_today >= daily_cap:
+        pacing = "capped"
+    elif daily_cap > 0 and api_today >= daily_cap * 0.8:
+        pacing = "shift"
+
+    payload = {
+        "type": "quota",
+        "updated_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "daily_cap_usd": daily_cap,
+        "api_today_usd": round(api_today, 4),
+        "api_month_usd": round(api_month, 4),
+        "est_sub_week_usd": round(est_sub_week, 4),
+        "pacing_band": pacing,
+        "harnesses": harnesses,
+        "top_burners": top_burners,
+    }
+    print(json.dumps(payload))
+
+
+if __name__ == "__main__":
+    main()
+`
+
+const defaultResourcesScript = `#!/usr/bin/env python3
+"""Generic Lifeline starter resources collector (stdlib only)."""
+import datetime
+import json
+import os
+import platform
+import shutil
+import subprocess
+from pathlib import Path
+
+
+def read_ram():
+    ram_used_pct = 0.0
+    ram_status = "ok"
+    try:
+        if platform.system() == "Darwin":
+            total_b = int(subprocess.check_output(["sysctl", "-n", "hw.memsize"], text=True, timeout=3).strip())
+            vm = subprocess.check_output(["vm_stat"], text=True, timeout=3)
+            page_size = 4096
+            pages = {}
+            for line in vm.splitlines():
+                if "page size of" in line:
+                    for tok in line.split():
+                        if tok.isdigit():
+                            page_size = int(tok)
+                            break
+                elif ":" in line:
+                    k, v = line.split(":", 1)
+                    num = v.strip().rstrip(".")
+                    if num.isdigit():
+                        pages[k.strip()] = int(num)
+            used_pages = pages.get("Pages active", 0) + pages.get("Pages wired down", 0) + pages.get("Pages occupied by compressor", 0)
+            if total_b > 0:
+                ram_used_pct = round((used_pages * page_size) / total_b * 100.0, 1)
+        elif Path("/proc/meminfo").exists():
+            info = {}
+            for line in Path("/proc/meminfo").read_text(encoding="utf-8", errors="ignore").splitlines():
+                parts = line.split()
+                if len(parts) >= 2 and parts[1].isdigit():
+                    info[parts[0].rstrip(":")] = int(parts[1])
+            tot = info.get("MemTotal", 0)
+            avail = info.get("MemAvailable", 0)
+            if tot > 0:
+                ram_used_pct = round((tot - avail) / tot * 100.0, 1)
+    except Exception:
+        ram_status = "unknown"
+    if ram_used_pct >= 90:
+        ram_status = "critical"
+    elif ram_used_pct >= 80:
+        ram_status = "warn"
+    return ram_status, ram_used_pct
+
+
+def main():
+    life_dir = Path(os.environ.get("LANDLINE_LIFELINE_DIR") or os.environ.get("LANDLINE_LIFE_DIR") or os.getcwd())
+    now = datetime.datetime.now(datetime.timezone.utc)
+    usage = shutil.disk_usage(life_dir)
+    disk_free_gb = round(usage.free / (1024 ** 3), 2)
+    disk_used_pct = round((usage.used / usage.total) * 100.0, 1) if usage.total else 0.0
+    ram_status, ram_used_pct = read_ram()
+
+    payload = {
+        "type": "resources",
+        "updated_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "ram_status": ram_status,
+        "ram_used_pct": ram_used_pct,
+        "disk_free_gb": disk_free_gb,
+        "disk_used_pct": disk_used_pct,
+        "calendar_busy_today": None,
+        "cash_summary": "",
+        "raw": {
+            "platform": platform.system().lower(),
+            "starter": True,
+        },
+    }
+    print(json.dumps(payload))
+
+
+if __name__ == "__main__":
+    main()
+`
+
+const defaultBackfillStarterScript = `#!/usr/bin/env python3
+"""Generic Lifeline starter historical analysis script (stdlib only)."""
+import argparse
+import datetime
+import json
+import os
+import sqlite3
+from pathlib import Path
+
+
+def count_landline_events():
+    home = os.environ.get("LANDLINE_HOME")
+    if not home:
+        return 0
+    db = Path(home) / "landline.db"
+    if not db.exists():
+        return 0
+    try:
+        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=5)
+        try:
+            row = con.execute("SELECT COUNT(*) FROM events").fetchone()
+            return int(row[0] or 0) if row else 0
+        finally:
+            con.close()
+    except Exception:
+        return 0
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Lifeline starter historical analysis")
+    ap.add_argument("--months", type=int, default=12)
+    ap.add_argument("--max-usd", type=float, default=2.0)
+    ap.add_argument("--ingest", action="store_true")
+    args = ap.parse_args()
+
+    life_dir = Path(os.environ.get("LANDLINE_LIFELINE_DIR") or os.environ.get("LANDLINE_LIFE_DIR") or os.getcwd())
+    now = datetime.datetime.now(datetime.timezone.utc)
+    stamp = now.strftime("%Y-%m-%dT%H:%M:%S.000000000Z")
+    today = now.strftime("%Y-%m-%d")
+
+    entities = list((life_dir / "life-map" / "entities").glob("*/*.md"))
+    ll_events = count_landline_events()
+
+    reports_dir = life_dir / "reports"
+    reports_dir.mkdir(parents=True, exist_ok=True)
+    report_path = reports_dir / f"baseline-{today}.md"
+    report_body = (
+        f"# Lifeline Baseline Report ({today})\n\n"
+        f"- Window: {args.months} months (budget cap: ${args.max_usd:.2f})\n"
+        f"- Life Map entities scanned: {len(entities)}\n"
+        f"- Local Landline events visible: {ll_events}\n"
+        f"- Mode: generic starter collector (replace backfill_cmd in config.yaml to connect custom source pipelines)\n"
+    )
+    report_path.write_text(report_body, encoding="utf-8")
+    os.chmod(report_path, 0o600)
+
+    db_path = life_dir / "life.db"
+    if db_path.exists():
+        con = sqlite3.connect(str(db_path), timeout=10)
+        try:
+            con.execute("INSERT INTO kv(k,v) VALUES('backfill.completed_at',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", (stamp,))
+            con.execute("INSERT INTO kv(k,v) VALUES('backfill.report_path',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", (str(report_path),))
+            con.execute("INSERT INTO kv(k,v) VALUES('cursor.starter_backfill',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", (stamp,))
+            existing = con.execute("SELECT COUNT(*) FROM facts WHERE source='starter_backfill' AND superseded_by=''").fetchone()[0]
+            if not existing:
+                con.execute(
+                    "INSERT INTO facts(topic, kind, fact_text, source, observed_at, effective_at, authority, trust_level, superseded_by, expires_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                    (
+                        "system",
+                        "fact",
+                        f"Starter historical baseline completed on {today} ({len(entities)} Life Map entities, {ll_events} local events).",
+                        "starter_backfill",
+                        stamp,
+                        today,
+                        "observed",
+                        "medium",
+                        "",
+                        "",
+                    ),
+                )
+            con.commit()
+        finally:
+            con.close()
+
+    print(json.dumps({
+        "ok": True,
+        "report_path": str(report_path),
+        "completed_at": stamp,
+        "entities": len(entities),
+        "events": ll_events,
+    }))
+
+
+if __name__ == "__main__":
+    main()
 `
 
 const defaultCoreMD = `# Profile Core
@@ -106,19 +424,33 @@ func InitDir(dir string) (*InitResult, error) {
 
 	starters := map[string]string{
 		".gitignore":               defaultGitignore,
+		"AGENTS.md":                defaultAgentsMD,
 		"config.yaml":              defaultConfigYAML,
 		"profile/core.md":          defaultCoreMD,
 		"profile/goals.yaml":       defaultGoalsYAML,
 		"models/RUBRIC.md":         defaultRubricMD,
 		"models/active_gate.json":  "{\n  \"gate_version\": \"v1\",\n  \"tags_version\": \"v1\"\n}\n",
+		"playbooks/starter.md":     defaultStarterPlaybookMD,
 		"rules/.gitkeep":           "",
-		"playbooks/.gitkeep":       "",
 	}
 	for rel, content := range starters {
 		p := filepath.Join(dir, rel)
 		if _, err := os.Stat(p); os.IsNotExist(err) {
 			if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
 				return nil, fmt.Errorf("write starter %s: %w", rel, err)
+			}
+		}
+	}
+	starterScripts := map[string]string{
+		"scripts/quota.py":            defaultQuotaScript,
+		"scripts/resources.py":        defaultResourcesScript,
+		"scripts/backfill_starter.py": defaultBackfillStarterScript,
+	}
+	for rel, content := range starterScripts {
+		p := filepath.Join(dir, rel)
+		if _, err := os.Stat(p); os.IsNotExist(err) {
+			if err := os.WriteFile(p, []byte(content), 0o700); err != nil {
+				return nil, fmt.Errorf("write starter script %s: %w", rel, err)
 			}
 		}
 	}
@@ -199,7 +531,9 @@ func ensureInitialCommit(dir string) (string, error) {
 		return sha, nil
 	}
 	return CommitConfigChange(dir, "init: starter lifeline layout",
-		".gitignore", "config.yaml", "profile/core.md", "profile/goals.yaml", "models/RUBRIC.md", "models/active_gate.json", "life-map")
+		".gitignore", "AGENTS.md", "config.yaml", "profile/core.md", "profile/goals.yaml",
+		"models/RUBRIC.md", "models/active_gate.json", "playbooks/starter.md",
+		"scripts/quota.py", "scripts/resources.py", "scripts/backfill_starter.py", "life-map")
 }
 
 // CommitConfigChange serializes git commits on the allowlisted authored files inside dir.
@@ -222,7 +556,7 @@ func CommitConfigChange(dir, message string, files ...string) (string, error) {
 		}
 	}
 	if len(addArgs) == 2 {
-		addArgs = []string{"add", ".gitignore", "config.yaml", "profile", "rules", "playbooks", "models", "life-map"}
+		addArgs = []string{"add", ".gitignore", "AGENTS.md", "config.yaml", "profile", "rules", "playbooks", "scripts", "models", "life-map"}
 	}
 	if _, err := runGit(dir, addArgs...); err != nil {
 		return "", err

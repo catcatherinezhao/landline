@@ -44,6 +44,7 @@ func (s *Server) casesRoutes(mux *http.ServeMux) {
 		mux.HandleFunc(pref+"/onboarding", s.admin(s.casesOnboarding))
 		mux.HandleFunc(pref+"/map", s.admin(s.casesMap))
 		mux.HandleFunc(pref+"/enable", s.admin(s.casesEnable))
+		mux.HandleFunc(pref+"/daemon/start", s.admin(s.casesDaemonStart))
 		mux.HandleFunc(pref+"/list", s.admin(s.casesList))
 		mux.HandleFunc(pref+"/goals", s.admin(s.casesGoals))
 		mux.HandleFunc(pref+"/runs", s.admin(s.casesRuns))
@@ -53,6 +54,9 @@ func (s *Server) casesRoutes(mux *http.ServeMux) {
 		mux.HandleFunc(pref+"/", s.admin(s.casesItem))
 	}
 }
+
+// casesDaemonCmd can be overridden in unit tests to inject a mock daemon command.
+var casesDaemonCmd func(dir string) *exec.Cmd
 
 func (s *Server) casesDir() string {
 	if d := strings.TrimSpace(s.S.Get("cases.dir")); d != "" {
@@ -245,6 +249,7 @@ func (s *Server) casesEnable(w http.ResponseWriter, r *http.Request) {
 		Dir           string        `json:"dir"`
 		Modules       *casesModules `json:"modules"`
 		RefreshSkills *bool         `json:"refresh_skills"`
+		StartDaemon   *bool         `json:"start_daemon"`
 	}
 	body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 	if len(body) > 0 {
@@ -273,7 +278,7 @@ func (s *Server) casesEnable(w http.ResponseWriter, r *http.Request) {
 		dir = cases.ExpandDir(dir)
 	}
 	if _, err := cases.InitDir(dir); err != nil {
-		fail(w, 500, "could not initialize Autonomous Cases directory: "+err.Error(), "check permissions on "+dir)
+		fail(w, 500, "could not initialize Lifeline directory: "+err.Error(), "check permissions on "+dir)
 		return
 	}
 	s.S.Set("cases.dir", dir)
@@ -284,8 +289,91 @@ func (s *Server) casesEnable(w http.ResponseWriter, r *http.Request) {
 	if req.RefreshSkills == nil || *req.RefreshSkills {
 		s.RefreshSkills()
 	}
-	s.S.Log("info", "cases", "autonomous cases enabled", map[string]any{"dir": dir})
+	if req.StartDaemon != nil && *req.StartDaemon {
+		if _, _, derr := s.startCasesDaemon(dir); derr != nil {
+			s.S.Log("warn", "cases", "lifeline daemon start failed on enable", map[string]any{"dir": dir, "err": derr.Error()})
+		}
+	}
+	s.S.Log("info", "cases", "lifeline enabled", map[string]any{"dir": dir})
 	writeJSON(w, 200, s.buildCasesStatus())
+}
+
+func (s *Server) startCasesDaemon(dir string) (bool, cases.DaemonStatus, error) {
+	st, err := cases.Open(dir)
+	if err != nil {
+		return false, cases.DaemonStatus{}, err
+	}
+	ds := st.CheckDaemonStatus()
+	_ = st.Close()
+	if ds.Running {
+		return false, ds, nil
+	}
+
+	var cmd *exec.Cmd
+	if casesDaemonCmd != nil {
+		cmd = casesDaemonCmd(dir)
+	} else {
+		exe, _ := os.Executable()
+		if exe == "" || strings.HasSuffix(filepath.Base(exe), ".test") {
+			exe, _ = exec.LookPath("landline")
+		}
+		if exe == "" {
+			return false, ds, fmt.Errorf("landline executable not found for background daemon start")
+		}
+		cmd = exec.Command(exe, "lifeline", "serve", "--dir", dir)
+	}
+
+	_ = os.MkdirAll(filepath.Join(dir, "reports"), 0o700)
+	logFile, err := os.OpenFile(filepath.Join(dir, "reports", "shepherd.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return false, ds, fmt.Errorf("open shepherd log: %w", err)
+	}
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "LANDLINE_LIFELINE_DIR="+dir, "LANDLINE_LIFE_DIR="+dir)
+	cmd.Stdout = logFile
+	cmd.Stderr = logFile
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := cmd.Start(); err != nil {
+		logFile.Close()
+		return false, ds, fmt.Errorf("start landline lifeline serve: %w", err)
+	}
+	logFile.Close()
+	go func() { _ = cmd.Wait() }()
+
+	// Poll briefly so the returned DaemonStatus reflects the started PID immediately.
+	deadline := time.Now().Add(1500 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		if st2, oerr := cases.Open(dir); oerr == nil {
+			ds = st2.CheckDaemonStatus()
+			_ = st2.Close()
+			if ds.Running {
+				return true, ds, nil
+			}
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return true, cases.DaemonStatus{Running: syscall.Kill(cmd.Process.Pid, 0) == nil, PID: cmd.Process.Pid}, nil
+}
+
+func (s *Server) casesDaemonStart(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		fail(w, 405, "use POST", "")
+		return
+	}
+	if !s.casesEnabled() {
+		writeErr(w, &apiErr{400, "cases_not_enabled", "Lifeline is not enabled yet", "Enable it in the Lifeline tab or run: landline lifeline init", false})
+		return
+	}
+	started, ds, err := s.startCasesDaemon(s.casesDir())
+	if err != nil {
+		fail(w, 500, err.Error(), "run: landline lifeline serve --dir "+s.casesDir())
+		return
+	}
+	writeJSON(w, 200, map[string]any{
+		"ok":      true,
+		"started": started,
+		"daemon":  ds,
+	})
 }
 
 func (s *Server) casesList(w http.ResponseWriter, r *http.Request) {
@@ -529,12 +617,15 @@ func (s *Server) casesBackfillStart(w http.ResponseWriter, r *http.Request) {
 
 	cfg := cases.LoadConfig(st.Dir)
 	scriptPath := filepath.Join(st.Dir, "scripts", "backfill_history.py")
+	starterPath := filepath.Join(st.Dir, "scripts", "backfill_starter.py")
 	var cmd *exec.Cmd
 	if strings.TrimSpace(cfg.BackfillCmd) != "" {
 		fullCmd := fmt.Sprintf("%s --months %d --max-usd %.2f --ingest", strings.TrimSpace(cfg.BackfillCmd), req.Months, req.MaxUSD)
 		cmd = exec.Command("/bin/sh", "-c", fullCmd)
 	} else if _, err := os.Stat(scriptPath); err == nil {
 		cmd = exec.Command("python3", scriptPath, "--months", fmt.Sprint(req.Months), "--max-usd", fmt.Sprintf("%.2f", req.MaxUSD), "--ingest")
+	} else if _, err := os.Stat(starterPath); err == nil {
+		cmd = exec.Command("python3", starterPath, "--months", fmt.Sprint(req.Months), "--max-usd", fmt.Sprintf("%.2f", req.MaxUSD), "--ingest")
 	} else {
 		writeJSON(w, 200, map[string]any{
 			"ok":      true,
@@ -684,7 +775,7 @@ func (s *Server) casesTools() []toolBase {
 			Scope:    "",
 			Run: func(a *store.Agent, args map[string]any) (any, error) {
 				if !s.casesEnabled() {
-					return nil, &apiErr{400, "cases_not_enabled", "Autonomous Cases is not enabled yet", "Enable it in the Cases tab or run: landline cases init", false}
+					return nil, &apiErr{400, "cases_not_enabled", "Lifeline is not enabled yet", "Enable it in the Lifeline tab or run: landline lifeline init", false}
 				}
 				dir := s.casesDir()
 				act := strings.ToLower(firstNonEmpty(asStr(args["action"]), "status"))

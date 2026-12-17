@@ -23,8 +23,8 @@ const casesUsage = `usage: landline lifeline <command> [flags]  (alias: landline
   jobs      list scheduled collector/backup/shepherd jobs (--json)
   health    check life.db integrity, unknown effects, overdue leases, and daemon status
   doctor    run all 11 Lifeline onboarding readiness probes (--strict exits non-zero until 11/11 pass)
-  onboard   idempotent onboarding resume: status | next (--dir, --json)
-  map       inspect, lint, or search the living entity-relationship life-map: status | lint | search <q>
+  onboard   idempotent onboarding resume: status | next | set-master <thread_id> (--dir, --json)
+  map       inspect, lint, search, or add to the living life-map: status | lint | search <q> | add
   open      open or deduplicate a Lifeline Case
   list      list Lifeline Cases (--status, --mandate, --goal)
   show      inspect one Case with its events, effects, runs, and children
@@ -181,7 +181,7 @@ func casesServeCmd(args []string) {
 
 	sh := cases.NewShepherd(st)
 	configureNativeFallback(sh, st.Dir)
-	say("landline cases serve running on %s (interval=%s)", st.Dir, interval.String())
+	say("landline lifeline serve running on %s (interval=%s)", st.Dir, interval.String())
 	if err := sh.Serve(ctx, *interval); err != nil {
 		bad("%v", err)
 		os.Exit(1)
@@ -472,7 +472,7 @@ func casesHealthCmd(args []string) {
 func casesDoctorCmd(args []string) {
 	fs := flag.NewFlagSet("cases doctor", flag.ExitOnError)
 	dir := fs.String("dir", cases.DefaultDir(), "private directory")
-	strict := fs.Bool("strict", false, "exit non-zero if any of the 10 readiness probes fail")
+	strict := fs.Bool("strict", false, "exit non-zero if any of the 11 readiness probes fail")
 	asJSON := fs.Bool("json", false, "JSON output")
 	_ = fs.Parse(args)
 
@@ -487,11 +487,17 @@ func casesDoctorCmd(args []string) {
 				ok("%2d. %-24s %s", step.Order, step.ID, step.Evidence)
 			case "warn":
 				warn("%2d. %-24s %s", step.Order, step.ID, step.Evidence)
+				if step.Detail != "" {
+					say("     %s", step.Detail)
+				}
 				if step.FixCmd != "" {
 					fix("%s", step.FixCmd)
 				}
 			default:
 				bad("%2d. %-24s %s", step.Order, step.ID, step.Evidence)
+				if step.Detail != "" {
+					say("     %s", step.Detail)
+				}
 				if step.FixCmd != "" {
 					fix("%s", step.FixCmd)
 				}
@@ -510,6 +516,59 @@ func casesOnboardCmd(args []string) {
 		sub = args[0]
 		rest = args[1:]
 	}
+	if sub == "set-master" {
+		// Support both `set-master <thread_id> --dir <dir>` and `set-master --dir <dir> <thread_id>`.
+		dirVal := cases.DefaultDir()
+		asJSON := false
+		threadID := ""
+		for i := 0; i < len(rest); i++ {
+			a := rest[i]
+			switch {
+			case a == "--dir" && i+1 < len(rest):
+				dirVal = rest[i+1]
+				i++
+			case strings.HasPrefix(a, "--dir="):
+				dirVal = strings.TrimPrefix(a, "--dir=")
+			case a == "--thread-id" && i+1 < len(rest):
+				threadID = rest[i+1]
+				i++
+			case strings.HasPrefix(a, "--thread-id="):
+				threadID = strings.TrimPrefix(a, "--thread-id=")
+			case a == "--json":
+				asJSON = true
+			case !strings.HasPrefix(a, "-") && threadID == "":
+				threadID = a
+			}
+		}
+		threadID = strings.TrimSpace(threadID)
+		if threadID == "" {
+			bad("usage: landline lifeline onboard set-master [--dir <dir>] <thread_id> [--json]")
+			os.Exit(2)
+		}
+		st, err := cases.Open(dirVal)
+		if err != nil {
+			bad("%v", err)
+			os.Exit(1)
+		}
+		defer st.Close()
+		if err := st.SetKV("master_thread_id", threadID); err != nil {
+			bad("%v", err)
+			os.Exit(1)
+		}
+		rep := cases.EvaluateOnboarding(st, st.Dir)
+		if asJSON {
+			emitJSON(map[string]any{
+				"ok":               true,
+				"dir":              st.Dir,
+				"master_thread_id": threadID,
+				"onboarding":       rep,
+			})
+			return
+		}
+		ok("pinned master_thread_id=%s in %s (%d/%d %s)", threadID, st.Dir, rep.Passed, rep.Total, rep.State)
+		return
+	}
+
 	fs := flag.NewFlagSet("cases onboard", flag.ExitOnError)
 	dir := fs.String("dir", cases.DefaultDir(), "private directory")
 	asJSON := fs.Bool("json", false, "JSON output")
@@ -525,11 +584,14 @@ func casesOnboardCmd(args []string) {
 		say("state=%s ready=%v (%d/%d)", rep.State, rep.Ready, rep.Passed, rep.Total)
 		if rep.NextStep != nil {
 			warn("next step #%d %s: %s", rep.NextStep.Order, rep.NextStep.ID, rep.NextStep.Evidence)
+			if rep.NextStep.Detail != "" {
+				say("  detail: %s", rep.NextStep.Detail)
+			}
 			if rep.NextStep.FixCmd != "" {
 				fix("%s", rep.NextStep.FixCmd)
 			}
 		} else {
-			ok("all 10 onboarding probes passed (steady_state)")
+			ok("all %d onboarding probes passed (steady_state)", rep.Total)
 		}
 	case "next":
 		if *asJSON {
@@ -548,11 +610,14 @@ func casesOnboardCmd(args []string) {
 		}
 		warn("step %d/%d [%s] %s", rep.NextStep.Order, rep.Total, rep.NextStep.ID, rep.NextStep.Title)
 		say("  evidence: %s", rep.NextStep.Evidence)
+		if rep.NextStep.Detail != "" {
+			say("  detail: %s", rep.NextStep.Detail)
+		}
 		if rep.NextStep.FixCmd != "" {
 			fix("%s", rep.NextStep.FixCmd)
 		}
 	default:
-		bad("usage: landline cases onboard <status|next> [--dir <dir>] [--json]")
+		bad("usage: landline lifeline onboard <status|next|set-master> [--dir <dir>] [--json]")
 		os.Exit(2)
 	}
 }
@@ -567,10 +632,28 @@ func casesMapCmd(args []string) {
 	fs := flag.NewFlagSet("cases map", flag.ExitOnError)
 	dir := fs.String("dir", cases.DefaultDir(), "private directory")
 	limit := fs.Int("limit", 25, "max search matches")
+	kind := fs.String("kind", "project", "entity kind for add (person|org|project|account)")
+	id := fs.String("id", "", "entity id for add")
+	name := fs.String("name", "", "entity display name for add")
+	status := fs.String("status", "active", "entity status for add")
+	summary := fs.String("summary", "", "entity summary for add")
+	decision := fs.String("decision", "", "optional dated decision to record in life-map/decisions.md")
 	asJSON := fs.Bool("json", false, "JSON output")
 	_ = fs.Parse(rest)
 
 	switch sub {
+	case "add":
+		rel, err := cases.AddLifeMapEntity(*dir, *kind, *id, *name, *status, *summary, *decision)
+		if err != nil {
+			bad("%v", err)
+			os.Exit(1)
+		}
+		rep := cases.InspectLifeMap(*dir)
+		if *asJSON {
+			emitJSON(map[string]any{"ok": true, "path": rel, "life_map": rep})
+			return
+		}
+		ok("added life-map entity %s (ready=%v, %d entities, %d decisions)", rel, rep.Ready, rep.Counts["total"], rep.DecisionsCount)
 	case "status":
 		rep := cases.InspectLifeMap(*dir)
 		if *asJSON {
@@ -622,7 +705,7 @@ func casesMapCmd(args []string) {
 			fmt.Printf("%-36s %s — %s\n", m.Path, m.Title, m.Snippet)
 		}
 	default:
-		bad("usage: landline cases map <status|lint|search> [query] [--dir <dir>] [--json]")
+		bad("usage: landline lifeline map <status|lint|search|add> [--dir <dir>] [--json]")
 		os.Exit(2)
 	}
 }

@@ -1,8 +1,10 @@
 package api
 
 import (
+	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/delty/landline/internal/cases"
 )
@@ -157,9 +159,39 @@ func TestCasesHTTPAndMCPContract(t *testing.T) {
 		t.Fatalf("/v1/cases/improvements failed: code=%d body=%v", code, impBody)
 	}
 
-	code, bfBody, _ := e.do("POST", "/v1/cases/backfill/start", e.s.Admin, map[string]any{"months": 12, "max_usd": 2.0})
-	if code != 200 || bfBody["ok"] != true || bfBody["status"] != "unconfigured" {
-		t.Fatalf("/v1/cases/backfill/start failed: code=%d body=%v", code, bfBody)
+	// F3: Starter backfill_starter.py runs cleanly right after 1-click enable (no longer unconfigured).
+	code, bfBody, _ := e.do("POST", "/v1/lifeline/backfill/start", e.s.Admin, map[string]any{"months": 12, "max_usd": 2.0})
+	if code != 200 || bfBody["ok"] != true || bfBody["started"] != true || bfBody["status"] != "running" {
+		t.Fatalf("/v1/lifeline/backfill/start failed: code=%d body=%v", code, bfBody)
+	}
+	// Wait briefly for starter backfill script to complete and verify baseline report + completed status.
+	deadline := time.Now().Add(5 * time.Second)
+	var bfCompleted bool
+	for time.Now().Before(deadline) {
+		_, stCheck, _ := e.do("GET", "/v1/lifeline/status", e.s.Admin, nil)
+		if bfm, ok := stCheck["backfill"].(map[string]any); ok && bfm["status"] == "completed" {
+			bfCompleted = true
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if !bfCompleted {
+		t.Fatalf("expected starter backfill to complete within 5s")
+	}
+
+	// F2: Verify POST /v1/lifeline/daemon/start launches background daemon cleanly via injected command.
+	prevDaemonCmd := casesDaemonCmd
+	casesDaemonCmd = func(dir string) *exec.Cmd {
+		return exec.Command("/bin/sh", "-c", "echo $$ > cases-serve.pid; sleep 0.6; rm -f cases-serve.pid")
+	}
+	t.Cleanup(func() { casesDaemonCmd = prevDaemonCmd })
+	code, dmResp, _ := e.do("POST", "/v1/lifeline/daemon/start", e.s.Admin, nil)
+	if code != 200 || dmResp["ok"] != true || dmResp["started"] != true {
+		t.Fatalf("POST /v1/lifeline/daemon/start failed: code=%d body=%v", code, dmResp)
+	}
+	dmMap, _ := dmResp["daemon"].(map[string]any)
+	if dmMap["running"] != true {
+		t.Fatalf("expected daemon running=true after daemon/start, got %v", dmResp)
 	}
 
 	// 7. Verify cursor.backfill_completed_at fallback + jobs field in /v1/cases/status.
@@ -167,6 +199,7 @@ func TestCasesHTTPAndMCPContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	_ = cs2.SetKV("backfill.completed_at", "")
 	_ = cs2.SetKV("cursor.backfill_completed_at", "2026-12-16T18:00:00Z")
 	_ = cs2.UpsertJob(cases.Job{JobName: "collector:demo", IntervalSec: 300, LastStatus: "ok"})
 	_ = cs2.Close()
