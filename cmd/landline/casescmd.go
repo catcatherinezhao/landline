@@ -15,18 +15,18 @@ import (
 	"github.com/delty/landline/internal/threads"
 )
 
-const casesUsage = `usage: landline cases <command> [flags]
+const casesUsage = `usage: landline lifeline <command> [flags]  (alias: landline cases)
 
-  init      initialize a private Autonomous Cases directory (mode 0700, local-only git, life.db)
-  serve     run the separate-process Shepherd daemon (leases, locks, wakes, collectors, dispatch)
+  init      initialize a private Lifeline directory (default ~/lifeline, mode 0700, local-only git, life.db)
+  serve     run the separate-process Lifeline Shepherd daemon (leases, locks, wakes, collectors, dispatch)
   tick      run one Shepherd tick immediately (--sync-collectors, --json)
   jobs      list scheduled collector/backup/shepherd jobs (--json)
   health    check life.db integrity, unknown effects, overdue leases, and daemon status
-  doctor    run all 11 onboarding readiness probes (--strict exits non-zero until 11/11 pass)
+  doctor    run all 11 Lifeline onboarding readiness probes (--strict exits non-zero until 11/11 pass)
   onboard   idempotent onboarding resume: status | next (--dir, --json)
   map       inspect, lint, or search the living entity-relationship life-map: status | lint | search <q>
-  open      open or deduplicate a Case
-  list      list Cases (--status, --mandate, --goal)
+  open      open or deduplicate a Lifeline Case
+  list      list Lifeline Cases (--status, --mandate, --goal)
   show      inspect one Case with its events, effects, runs, and children
   action    apply approve | skip | defer | drop | retry | feedback | complete to a Case
   dispatch  mark a queued Case running on a harness/thread (--harness, --thread-id)
@@ -124,7 +124,7 @@ func casesInitCmd(args []string) {
 		emitJSON(res)
 		return
 	}
-	ok("initialized Autonomous Cases in %s", res.Dir)
+	ok("initialized Lifeline in %s", res.Dir)
 	ok("database ready at %s", res.DBPath)
 	if res.GitReady {
 		ok("local-only git ready (push blocked, commit %s)", res.InitialCommit)
@@ -480,7 +480,7 @@ func casesDoctorCmd(args []string) {
 	if *asJSON {
 		emitJSON(rep)
 	} else {
-		head("Autonomous Cases Doctor (%d/%d — %s)", rep.Passed, rep.Total, rep.State)
+		head("Lifeline Doctor (%d/%d — %s)", rep.Passed, rep.Total, rep.State)
 		for _, step := range rep.Steps {
 			switch step.Status {
 			case "pass":

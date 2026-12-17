@@ -38,17 +38,20 @@ func defaultCasesModules() casesModules {
 }
 
 func (s *Server) casesRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("/v1/cases/status", s.admin(s.casesStatus))
-	mux.HandleFunc("/v1/cases/onboarding", s.admin(s.casesOnboarding))
-	mux.HandleFunc("/v1/cases/map", s.admin(s.casesMap))
-	mux.HandleFunc("/v1/cases/enable", s.admin(s.casesEnable))
-	mux.HandleFunc("/v1/cases/list", s.admin(s.casesList))
-	mux.HandleFunc("/v1/cases/goals", s.admin(s.casesGoals))
-	mux.HandleFunc("/v1/cases/runs", s.admin(s.casesRuns))
-	mux.HandleFunc("/v1/cases/facts", s.admin(s.casesFacts))
-	mux.HandleFunc("/v1/cases/improvements", s.admin(s.casesImprovements))
-	mux.HandleFunc("/v1/cases/backfill/start", s.admin(s.casesBackfillStart))
-	mux.HandleFunc("/v1/cases/", s.admin(s.casesItem))
+	// Primary /v1/lifeline/* endpoints plus backward-compatible /v1/cases/* aliases.
+	for _, pref := range []string{"/v1/cases", "/v1/lifeline"} {
+		mux.HandleFunc(pref+"/status", s.admin(s.casesStatus))
+		mux.HandleFunc(pref+"/onboarding", s.admin(s.casesOnboarding))
+		mux.HandleFunc(pref+"/map", s.admin(s.casesMap))
+		mux.HandleFunc(pref+"/enable", s.admin(s.casesEnable))
+		mux.HandleFunc(pref+"/list", s.admin(s.casesList))
+		mux.HandleFunc(pref+"/goals", s.admin(s.casesGoals))
+		mux.HandleFunc(pref+"/runs", s.admin(s.casesRuns))
+		mux.HandleFunc(pref+"/facts", s.admin(s.casesFacts))
+		mux.HandleFunc(pref+"/improvements", s.admin(s.casesImprovements))
+		mux.HandleFunc(pref+"/backfill/start", s.admin(s.casesBackfillStart))
+		mux.HandleFunc(pref+"/", s.admin(s.casesItem))
+	}
 }
 
 func (s *Server) casesDir() string {
@@ -62,13 +65,15 @@ func (s *Server) casesEnabled() bool {
 	if s.S.Get("cases.enabled") == "1" {
 		return true
 	}
-	// If LANDLINE_LIFE_DIR is explicitly pointed at an existing life.db, treat as enabled unless explicitly disabled ("0").
+	// If LANDLINE_LIFELINE_DIR or LANDLINE_LIFE_DIR points at an existing life.db, treat as enabled unless explicitly disabled ("0").
 	if s.S.Get("cases.enabled") == "0" {
 		return false
 	}
-	if d := strings.TrimSpace(os.Getenv("LANDLINE_LIFE_DIR")); d != "" {
-		if _, err := os.Stat(filepath.Join(cases.ExpandDir(d), "life.db")); err == nil {
-			return true
+	for _, envKey := range []string{"LANDLINE_LIFELINE_DIR", "LANDLINE_LIFE_DIR"} {
+		if d := strings.TrimSpace(os.Getenv(envKey)); d != "" {
+			if _, err := os.Stat(filepath.Join(cases.ExpandDir(d), "life.db")); err == nil {
+				return true
+			}
 		}
 	}
 	return false
@@ -82,7 +87,7 @@ func (s *Server) casesModulesCfg() casesModules {
 
 func (s *Server) openCasesStore() (*cases.Store, error) {
 	if !s.casesEnabled() {
-		return nil, &apiErr{400, "cases_not_enabled", "Autonomous Cases is not enabled yet", "Enable it in the Cases tab or run: landline cases init", false}
+		return nil, &apiErr{400, "cases_not_enabled", "Lifeline is not enabled yet", "Enable it in the Lifeline tab or run: landline lifeline init", false}
 	}
 	return cases.Open(s.casesDir())
 }
@@ -244,7 +249,7 @@ func (s *Server) casesEnable(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 	if len(body) > 0 {
 		if err := json.Unmarshal(body, &req); err != nil {
-			fail(w, 400, "body is not valid JSON", "send {\"enabled\":true,\"dir\":\"~/life-handling\"}")
+			fail(w, 400, "body is not valid JSON", "send {\"enabled\":true,\"dir\":\"~/lifeline\"}")
 			return
 		}
 	}
@@ -314,7 +319,13 @@ func (s *Server) casesList(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) casesItem(w http.ResponseWriter, r *http.Request) {
-	rel := strings.TrimPrefix(r.URL.Path, "/v1/cases/")
+	rel := r.URL.Path
+	switch {
+	case strings.HasPrefix(rel, "/v1/lifeline/"):
+		rel = strings.TrimPrefix(rel, "/v1/lifeline/")
+	default:
+		rel = strings.TrimPrefix(rel, "/v1/cases/")
+	}
 	rel = strings.Trim(rel, "/")
 	if rel == "" {
 		fail(w, 404, "case id required", "use GET /v1/cases/list or GET /v1/cases/<id>")
@@ -542,7 +553,7 @@ func (s *Server) casesBackfillStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cmd.Dir = st.Dir
-	cmd.Env = append(os.Environ(), "LANDLINE_LIFE_DIR="+st.Dir)
+	cmd.Env = append(os.Environ(), "LANDLINE_LIFELINE_DIR="+st.Dir, "LANDLINE_LIFE_DIR="+st.Dir)
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
 	if err := cmd.Start(); err != nil {

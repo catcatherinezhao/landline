@@ -496,7 +496,7 @@ img.qr{width:220px;height:220px;image-rendering:pixelated;border:8px solid #fff;
       <div class="card" id="sendsCard" hidden><h2>Messages your agents sent</h2><div id="sends"></div></div>
     </section>
 
-    <section id="v-cases" role="tabpanel" hidden></section>
+    <section id="v-lifeline" role="tabpanel" hidden></section>
 
     <section id="v-sources" role="tabpanel" hidden>
       <div class="card"><h2>Mac sources <span class="info-dot" tabindex="0" data-tip="Local Apple Messages, Call History, and Contacts databases read directly on this Mac.">?</span></h2><div id="macSourcesList"></div><div class="out" id="srcTabTestOut" style="margin-top:8px"></div></div>
@@ -778,7 +778,7 @@ const fmtWake=s=>{const t=String(s||"");
 // ---------- state & navigation ----------
 let st=null, cursor=null, logAfter=0, view="", prevView="dash";
 const seenEvents=new Set(), seenLogs=new Set();
-const VIEWS=["perms","sources","agents","rules","power","dash","cases","settings"];
+const VIEWS=["perms","sources","agents","rules","power","dash","lifeline","settings"];
 let setupDone=false, restartingUntil=0, powerState=null;
 let refreshInFlight=false, mpInFlight=false, gcInFlight=false, rulesInFlight=false;
 const busyToggles=new Set();
@@ -805,7 +805,7 @@ function navItems(){
   }
   return [
     {v:"dash",label:"Activity"},
-    {v:"cases",label:"Cases"},
+    {v:"lifeline",label:"Lifeline"},
     {v:"sources",label:"Sources"},
     {v:"agents",label:"Agents"},
     {v:"rules",label:"Rules"},
@@ -857,6 +857,7 @@ function mountPowerCard(slotId){
 
 function show(v){
   if(v==="debug") v="settings";
+  if(v==="cases") v="lifeline";
   if(!VIEWS.includes(v)) v=setupDone?"dash":"sources";
   cleanupTabTimers(v);
   if(v!=="settings") prevView=v;
@@ -870,10 +871,17 @@ function show(v){
   if(v==="rules"){loadRules();loadDM()}
   if(v==="power"){mountPowerCard("powerSlotOnboard");loadPower()}
   if(v==="dash"){loadSends();refresh()}
-  if(v==="cases"){if(window.LLCases) window.LLCases.onShow()}
+  if(v==="lifeline"){
+    if(location.hash.startsWith("#cases")){
+      history.replaceState(null,"",location.pathname+location.search+"#lifeline"+location.hash.slice(6));
+    }else if(!location.hash.startsWith("#lifeline")){
+      history.replaceState(null,"",location.pathname+location.search+"#lifeline");
+    }
+    if(window.LLCases) window.LLCases.onShow();
+  }else if(location.hash.startsWith("#lifeline")||location.hash.startsWith("#cases")){
+    history.replaceState(null,"",location.pathname+location.search);
+  }
   if(v==="settings"){mountPowerCard("powerSlotSettings");loadRet();loadPower();loadNotify();loadThreadHarnesses();renderAppInfo();refresh()}
-  if(v==="cases"&&!location.hash.startsWith("#cases")) history.replaceState(null,"",location.pathname+location.search+"#cases");
-  else if(v!=="cases"&&location.hash.startsWith("#cases")) history.replaceState(null,"",location.pathname+location.search);
   window.scrollTo(0,0);
 }
 $("#settingsBtn").onclick=()=>{if(view==="settings") show(prevView||(setupDone?"dash":"sources")); else show("settings")};
@@ -3438,7 +3446,7 @@ document.addEventListener("visibilitychange",()=>{
   if(view==="perms") loadMP().then(()=>{drawMP();renderNav()});
   if(view==="sources"){loadGcloud();if(!gmPoll) renderGmail()}
   if(view==="rules") loadRules(true);
-  if(view==="cases"&&window.LLCases) window.LLCases.onRefresh();
+  if(view==="lifeline"&&window.LLCases) window.LLCases.onRefresh();
   if(view==="power"||view==="settings") loadPower();
 });
 
@@ -3459,15 +3467,20 @@ document.addEventListener("visibilitychange",()=>{
   let saved="";try{saved=sessionStorage.getItem("ll_view")||""}catch(e){}
   // Auto-skip Permissions tab when opened in Mac app (?app=1) and FDA + Contacts are already granted
   if(!setupDone&&isAppMode&&mpOK()&&(!saved||saved==="perms")) saved=first==="perms"?"sources":first;
-  const startView=VIEWS.includes(initialHashView)?initialHashView:(saved||(setupDone?"dash":first));
+  const normHashView=initialHashView==="cases"?"lifeline":initialHashView;
+  const startView=VIEWS.includes(normHashView)?normHashView:(saved||(setupDone?"dash":first));
   show(startView);
   window.addEventListener("hashchange",()=>{
-    const hv=location.hash.replace(/^#/,"").split(/[?/]/)[0].toLowerCase();
+    const raw=location.hash.replace(/^#/,"").split(/[?/]/)[0].toLowerCase();
+    const hv=raw==="cases"?"lifeline":raw;
     if(VIEWS.includes(hv)&&hv!==view) show(hv);
+    else if(hv==="lifeline"&&location.hash.startsWith("#cases")){
+      history.replaceState(null,"",location.pathname+location.search+"#lifeline"+location.hash.slice(6));
+    }
   });
 
   setInterval(()=>{if(!document.hidden) refresh()},2000);
-  setInterval(()=>{if(!document.hidden&&view==="cases"&&window.LLCases) window.LLCases.onRefresh()},5000);
+  setInterval(()=>{if(!document.hidden&&view==="lifeline"&&window.LLCases) window.LLCases.onRefresh()},5000);
   setInterval(async()=>{if(document.hidden||view!=="perms") return;await loadMP();drawMP();renderNav()},2000);
   setInterval(()=>{if(document.hidden||view!=="sources") return;loadGcloud();if(!gmPoll) renderGmail()},3000);
   setInterval(()=>{if(document.hidden||view!=="rules") return;loadRules(true)},4000);

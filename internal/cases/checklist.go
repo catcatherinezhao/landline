@@ -142,6 +142,7 @@ func (s *Store) CheckCaseChecklist(ctx context.Context, caseID, itemID, status, 
 		cmd := exec.CommandContext(tctx, "/bin/sh", "-c", items[i].CheckCmd)
 		cmd.Dir = s.Dir
 		cmd.Env = append(os.Environ(),
+			"LANDLINE_LIFELINE_DIR="+s.Dir,
 			"LANDLINE_LIFE_DIR="+s.Dir,
 			"LANDLINE_CASE_ID="+c.ID,
 			"LANDLINE_CHECKLIST_ITEM="+items[i].ID,

@@ -102,7 +102,7 @@ func probeInitDir(st *Store, dir string) OnboardingStep {
 	if err != nil || !info.IsDir() {
 		step.Status = "fail"
 		step.Evidence = "directory does not exist: " + dir
-		step.FixCmd = fmt.Sprintf("landline cases init --dir %q", dir)
+		step.FixCmd = fmt.Sprintf("landline lifeline init --dir %q", dir)
 		return step
 	}
 	perm := info.Mode().Perm()
@@ -115,14 +115,14 @@ func probeInitDir(st *Store, dir string) OnboardingStep {
 	if st == nil {
 		step.Status = "fail"
 		step.Evidence = "life.db missing or unreadable"
-		step.FixCmd = fmt.Sprintf("landline cases init --dir %q", dir)
+		step.FixCmd = fmt.Sprintf("landline lifeline init --dir %q", dir)
 		return step
 	}
 	h := st.Health()
 	if h.SQLiteIntegrity != "ok" {
 		step.Status = "fail"
 		step.Evidence = "life.db integrity check: " + h.SQLiteIntegrity
-		step.FixCmd = fmt.Sprintf("landline cases init --dir %q", dir)
+		step.FixCmd = fmt.Sprintf("landline lifeline init --dir %q", dir)
 		return step
 	}
 	step.Status = "pass"
@@ -140,20 +140,20 @@ func probeVersioning(st *Store, dir string, cfg Config) OnboardingStep {
 	if err != nil {
 		step.Status = "fail"
 		step.Evidence = "local-only git repo not initialized"
-		step.FixCmd = fmt.Sprintf("landline cases init --dir %q", dir)
+		step.FixCmd = fmt.Sprintf("landline lifeline init --dir %q", dir)
 		return step
 	}
 	if !strings.Contains(strings.ToLower(string(gitCfg)), "pushinsteadof") {
 		step.Status = "fail"
 		step.Evidence = "missing pushInsteadOf dead-URL safety in .git/config"
-		step.FixCmd = fmt.Sprintf("landline cases init --dir %q", dir)
+		step.FixCmd = fmt.Sprintf("landline lifeline init --dir %q", dir)
 		return step
 	}
 	prePushInfo, err := os.Stat(filepath.Join(dir, ".git", "hooks", "pre-push"))
 	if err != nil || prePushInfo.Mode().Perm()&0o111 == 0 {
 		step.Status = "fail"
 		step.Evidence = "missing executable .git/hooks/pre-push block"
-		step.FixCmd = fmt.Sprintf("landline cases init --dir %q", dir)
+		step.FixCmd = fmt.Sprintf("landline lifeline init --dir %q", dir)
 		return step
 	}
 	lastBackup := ""
@@ -176,7 +176,7 @@ func probeVersioning(st *Store, dir string, cfg Config) OnboardingStep {
 		step.Status = "fail"
 		step.Evidence = "pushInsteadOf + pre-push active, but no verified SQLite backup yet"
 		toDir := firstNonEmpty(cfg.BackupDir, filepath.Join(dir, "backups"))
-		step.FixCmd = fmt.Sprintf("landline cases backup --dir %q --to %q", dir, toDir)
+		step.FixCmd = fmt.Sprintf("landline lifeline backup --dir %q --to %q", dir, toDir)
 		return step
 	}
 	step.Status = "pass"
@@ -223,21 +223,21 @@ func probeDaemonAndHooks(st *Store, dir string, cfg Config) OnboardingStep {
 	if st == nil {
 		step.Status = "fail"
 		step.Evidence = "life.db unavailable"
-		step.FixCmd = fmt.Sprintf("landline cases init --dir %q", dir)
+		step.FixCmd = fmt.Sprintf("landline lifeline init --dir %q", dir)
 		return step
 	}
 	h := st.Health()
 	if !h.OK {
 		step.Status = "fail"
 		step.Evidence = "health issues: " + strings.Join(h.Issues, "; ")
-		step.FixCmd = fmt.Sprintf("landline cases health --dir %q", dir)
+		step.FixCmd = fmt.Sprintf("landline lifeline health --dir %q", dir)
 		return step
 	}
 	d := st.CheckDaemonStatus()
 	if !d.Running {
 		step.Status = "fail"
 		step.Evidence = "landline cases serve daemon is not running"
-		step.FixCmd = fmt.Sprintf("landline cases serve --dir %q", dir)
+		step.FixCmd = fmt.Sprintf("landline lifeline serve --dir %q", dir)
 		return step
 	}
 	if cfg.DispatchCmd == "" && !cfg.AutoDispatch {
@@ -269,7 +269,7 @@ func probeCollectorsAndJobs(st *Store, dir string, cfg Config) OnboardingStep {
 	if st == nil {
 		step.Status = "fail"
 		step.Evidence = "life.db unavailable"
-		step.FixCmd = fmt.Sprintf("landline cases init --dir %q", dir)
+		step.FixCmd = fmt.Sprintf("landline lifeline init --dir %q", dir)
 		return step
 	}
 	enabledCols := []CollectorConfig{}
@@ -311,13 +311,13 @@ func probeCollectorsAndJobs(st *Store, dir string, cfg Config) OnboardingStep {
 	if len(missing) > 0 {
 		step.Status = "fail"
 		step.Evidence = fmt.Sprintf("%d job(s) not yet registered in jobs: %s", len(missing), strings.Join(missing, ", "))
-		step.FixCmd = fmt.Sprintf("landline cases tick --dir %q --sync-collectors", dir)
+		step.FixCmd = fmt.Sprintf("landline lifeline tick --dir %q --sync-collectors", dir)
 		return step
 	}
 	if len(errored) > 0 {
 		step.Status = "fail"
 		step.Evidence = fmt.Sprintf("%d job(s) in error state: %s", len(errored), strings.Join(errored, ", "))
-		step.FixCmd = fmt.Sprintf("landline cases jobs --dir %q", dir)
+		step.FixCmd = fmt.Sprintf("landline lifeline jobs --dir %q", dir)
 		return step
 	}
 	step.Status = "pass"
@@ -373,7 +373,7 @@ func probeLifeMap(dir string) OnboardingStep {
 		} else {
 			step.Evidence = "life-map is incomplete or stale"
 		}
-		step.FixCmd = fmt.Sprintf("landline cases map lint --dir %q", dir)
+		step.FixCmd = fmt.Sprintf("landline lifeline map lint --dir %q", dir)
 		return step
 	}
 	step.Status = "pass"
@@ -390,14 +390,14 @@ func probeHistoricalBackfill(st *Store, dir string) OnboardingStep {
 	if st == nil {
 		step.Status = "fail"
 		step.Evidence = "life.db unavailable"
-		step.FixCmd = fmt.Sprintf("landline cases init --dir %q", dir)
+		step.FixCmd = fmt.Sprintf("landline lifeline init --dir %q", dir)
 		return step
 	}
 	completedAt := firstNonEmpty(st.GetKV("backfill.completed_at"), st.GetKV("cursor.backfill_completed_at"))
 	if completedAt == "" {
 		step.Status = "fail"
 		step.Evidence = "historical analysis not completed yet"
-		step.FixCmd = "Click Run Historical Analysis in #cases or run backfill_cmd"
+		step.FixCmd = "Click Run Historical Analysis in #lifeline or run backfill_cmd"
 		return step
 	}
 	if trunc := strings.ToLower(strings.TrimSpace(st.GetKV("backfill.truncated"))); trunc == "1" || trunc == "true" {
@@ -451,7 +451,7 @@ func probeBenchmarkAndPlaybooks(dir string) OnboardingStep {
 	if err != nil {
 		step.Status = "fail"
 		step.Evidence = "models/active_gate.json missing"
-		step.FixCmd = fmt.Sprintf("landline cases rollback gate v1 --dir %q", dir)
+		step.FixCmd = fmt.Sprintf("landline lifeline rollback gate v1 --dir %q", dir)
 		return step
 	}
 	var gm struct {
@@ -460,13 +460,13 @@ func probeBenchmarkAndPlaybooks(dir string) OnboardingStep {
 	if json.Unmarshal(rawGate, &gm) != nil || strings.TrimSpace(gm.GateVersion) == "" {
 		step.Status = "fail"
 		step.Evidence = "models/active_gate.json missing valid gate_version"
-		step.FixCmd = fmt.Sprintf("landline cases rollback gate v1 --dir %q", dir)
+		step.FixCmd = fmt.Sprintf("landline lifeline rollback gate v1 --dir %q", dir)
 		return step
 	}
 	if info, err := os.Stat(filepath.Join(dir, "models", "RUBRIC.md")); err != nil || info.Size() == 0 {
 		step.Status = "fail"
 		step.Evidence = "models/RUBRIC.md missing or empty"
-		step.FixCmd = fmt.Sprintf("landline cases init --dir %q", dir)
+		step.FixCmd = fmt.Sprintf("landline lifeline init --dir %q", dir)
 		return step
 	}
 	playbooks, _ := filepath.Glob(filepath.Join(dir, "playbooks", "*.md"))
@@ -489,7 +489,7 @@ func probeMasterThreadAndUI(st *Store, dir string) OnboardingStep {
 	if info, err := os.Stat(filepath.Join(dir, "QUEUE.md")); err != nil || info.Size() == 0 {
 		step.Status = "fail"
 		step.Evidence = "QUEUE.md missing or empty"
-		step.FixCmd = fmt.Sprintf("landline cases tick --dir %q", dir)
+		step.FixCmd = fmt.Sprintf("landline lifeline tick --dir %q", dir)
 		return step
 	}
 	for _, tf := range []string{"quota.json", "resources.json"} {
@@ -497,14 +497,14 @@ func probeMasterThreadAndUI(st *Store, dir string) OnboardingStep {
 		if err != nil {
 			step.Status = "fail"
 			step.Evidence = "telemetry/" + tf + " missing"
-			step.FixCmd = fmt.Sprintf("landline cases tick --dir %q --sync-collectors", dir)
+			step.FixCmd = fmt.Sprintf("landline lifeline tick --dir %q --sync-collectors", dir)
 			return step
 		}
 		var obj map[string]any
 		if json.Unmarshal(b, &obj) != nil {
 			step.Status = "fail"
 			step.Evidence = "telemetry/" + tf + " is not valid JSON"
-			step.FixCmd = fmt.Sprintf("landline cases tick --dir %q --sync-collectors", dir)
+			step.FixCmd = fmt.Sprintf("landline lifeline tick --dir %q --sync-collectors", dir)
 			return step
 		}
 	}
@@ -517,7 +517,7 @@ func probeMasterThreadAndUI(st *Store, dir string) OnboardingStep {
 	if factCount == 0 {
 		step.Status = "fail"
 		step.Evidence = "0 active facts indexed in FTS5 facts table"
-		step.FixCmd = fmt.Sprintf("landline cases tick --dir %q --sync-collectors", dir)
+		step.FixCmd = fmt.Sprintf("landline lifeline tick --dir %q --sync-collectors", dir)
 		return step
 	}
 	step.Status = "pass"
@@ -533,14 +533,14 @@ func probeSteadyStateActive(st *Store, dir string) OnboardingStep {
 	if st == nil {
 		step.Status = "fail"
 		step.Evidence = "life.db unavailable"
-		step.FixCmd = fmt.Sprintf("landline cases init --dir %q", dir)
+		step.FixCmd = fmt.Sprintf("landline lifeline init --dir %q", dir)
 		return step
 	}
 	d := st.CheckDaemonStatus()
 	if !d.Running {
 		step.Status = "fail"
 		step.Evidence = "Shepherd daemon is not running"
-		step.FixCmd = fmt.Sprintf("landline cases serve --dir %q", dir)
+		step.FixCmd = fmt.Sprintf("landline lifeline serve --dir %q", dir)
 		return step
 	}
 	st.mu.Lock()
@@ -551,7 +551,7 @@ func probeSteadyStateActive(st *Store, dir string) OnboardingStep {
 	if activeOrDone == 0 && actorRuns == 0 {
 		step.Status = "fail"
 		step.Evidence = "0 cases running/waiting/done and 0 actor runs (autonomous loop unproven)"
-		step.FixCmd = fmt.Sprintf("landline cases tick --dir %q", dir)
+		step.FixCmd = fmt.Sprintf("landline lifeline tick --dir %q", dir)
 		return step
 	}
 	step.Status = "pass"

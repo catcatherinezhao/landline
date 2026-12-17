@@ -670,7 +670,7 @@ func (s *Store) renderQueueMDLocked() error {
 		}
 	}
 	var sb strings.Builder
-	sb.WriteString("# Autonomous Cases Queue\n\n")
+	sb.WriteString("# Lifeline Queue\n\n")
 	sb.WriteString(fmt.Sprintf("_Auto-generated from life.db at %s._\n\n", now))
 	order := []struct {
 		key, heading string

@@ -44,13 +44,13 @@ func TestCasesCLIEndToEndAndReplayFixtures(t *testing.T) {
 		return out.String()
 	}
 
-	// 1. init + health + doctor + onboard
-	run("", "cases", "init", "--dir", lifeDir, "--json")
-	run("", "cases", "health", "--dir", lifeDir, "--json")
-	run("", "cases", "doctor", "--dir", lifeDir, "--json")
-	run("", "cases", "onboard", "status", "--dir", lifeDir, "--json")
-	run("", "cases", "onboard", "next", "--dir", lifeDir, "--json")
-	run("", "cases", "map", "status", "--dir", lifeDir, "--json")
+	// 1. init + health + doctor + onboard + map (verify primary `lifeline` command AND `cases` alias)
+	run("", "lifeline", "init", "--dir", lifeDir, "--json")
+	run("", "lifeline", "health", "--dir", lifeDir, "--json")
+	run("", "lifeline", "doctor", "--dir", lifeDir, "--json")
+	run("", "lifeline", "onboard", "status", "--dir", lifeDir, "--json")
+	run("", "lifeline", "onboard", "next", "--dir", lifeDir, "--json")
+	run("", "lifeline", "map", "status", "--dir", lifeDir, "--json")
 	run("", "cases", "map", "search", "--dir", lifeDir, "--json", "Index")
 	// map lint must fail on unpopulated starter template
 	lintCmd := exec.Command(bin, "cases", "map", "lint", "--dir", lifeDir, "--json")

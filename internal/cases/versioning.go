@@ -30,7 +30,7 @@ git.lock
 QUEUE.md.tmp
 `
 
-const defaultConfigYAML = `# Autonomous Cases configuration (generic starter template)
+const defaultConfigYAML = `# Lifeline configuration (generic starter template)
 mandates:
   create: 50
   protect: 30
@@ -184,7 +184,7 @@ func initLocalGit(dir string) error {
 	hookDir := filepath.Join(dir, ".git", "hooks")
 	_ = os.MkdirAll(hookDir, 0o700)
 	prePush := filepath.Join(hookDir, "pre-push")
-	hookBody := "#!/bin/sh\necho 'Blocked: private Autonomous Cases repo is local-only.' >&2\nexit 1\n"
+	hookBody := "#!/bin/sh\necho 'Blocked: private Lifeline repo is local-only.' >&2\nexit 1\n"
 	_ = os.WriteFile(prePush, []byte(hookBody), 0o700)
 	return nil
 }
@@ -198,7 +198,7 @@ func ensureInitialCommit(dir string) (string, error) {
 	if sha, err := runGit(dir, "rev-parse", "--short", "HEAD"); err == nil && sha != "" {
 		return sha, nil
 	}
-	return CommitConfigChange(dir, "init: starter autonomous cases layout",
+	return CommitConfigChange(dir, "init: starter lifeline layout",
 		".gitignore", "config.yaml", "profile/core.md", "profile/goals.yaml", "models/RUBRIC.md", "models/active_gate.json", "life-map")
 }
 
@@ -558,15 +558,17 @@ func RollbackImprovement(ctx context.Context, dir, id string, probe ReconcilePro
 	var detail string
 	var newCommit string
 	switch {
-	case strings.HasPrefix(strings.TrimSpace(imp.RevertCmd), "landline cases rollback config "):
-		target := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(imp.RevertCmd), "landline cases rollback config "))
+	case strings.HasPrefix(strings.TrimSpace(imp.RevertCmd), "landline cases rollback config ") || strings.HasPrefix(strings.TrimSpace(imp.RevertCmd), "landline lifeline rollback config "):
+		trim := strings.TrimSpace(imp.RevertCmd)
+		target := strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(trim, "landline lifeline rollback config "), "landline cases rollback config "))
 		res, rerr := RollbackConfig(dir, target)
 		if rerr != nil {
 			return nil, rerr
 		}
 		detail, newCommit = res.Detail, res.GitCommit
-	case strings.HasPrefix(strings.TrimSpace(imp.RevertCmd), "landline cases rollback gate "):
-		target := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(imp.RevertCmd), "landline cases rollback gate "))
+	case strings.HasPrefix(strings.TrimSpace(imp.RevertCmd), "landline cases rollback gate ") || strings.HasPrefix(strings.TrimSpace(imp.RevertCmd), "landline lifeline rollback gate "):
+		trim := strings.TrimSpace(imp.RevertCmd)
+		target := strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(trim, "landline lifeline rollback gate "), "landline cases rollback gate "))
 		res, rerr := RollbackGate(dir, target)
 		if rerr != nil {
 			return nil, rerr

@@ -8,8 +8,8 @@ import (
 )
 
 func TestCasesHTTPAndMCPContract(t *testing.T) {
-	lifeDir := filepath.Join(t.TempDir(), "life-handling")
-	t.Setenv("LANDLINE_LIFE_DIR", lifeDir)
+	lifeDir := filepath.Join(t.TempDir(), "lifeline")
+	t.Setenv("LANDLINE_LIFELINE_DIR", lifeDir)
 	e := start(t)
 
 	// 1. Disabled status initially.
@@ -207,5 +207,14 @@ func TestCasesHTTPAndMCPContract(t *testing.T) {
 	code, mcpMap, _ := e.do("POST", "/v1/tools/cases_map", tok, map[string]any{"action": "read", "path": "INDEX.md"})
 	if code != 200 || mcpMap["path"] != "INDEX.md" {
 		t.Fatalf("MCP cases_map read failed: code=%d body=%v", code, mcpMap)
+	}
+	// 9. Verify /v1/lifeline/* primary alias routes work identically.
+	code, llStatus, _ := e.do("GET", "/v1/lifeline/status", e.s.Admin, nil)
+	if code != 200 || llStatus["enabled"] != true {
+		t.Fatalf("GET /v1/lifeline/status failed: code=%d body=%v", code, llStatus)
+	}
+	code, llMap, _ := e.do("GET", "/v1/lifeline/map", e.s.Admin, nil)
+	if code != 200 || llMap["exists"] != true {
+		t.Fatalf("GET /v1/lifeline/map failed: code=%d body=%v", code, llMap)
 	}
 }

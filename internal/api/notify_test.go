@@ -45,7 +45,7 @@ func TestNotifyDeepLinkResolutionAndHeaders(t *testing.T) {
 		{
 			name:     "antigravity with case_id",
 			args:     map[string]any{"title": "AGY case", "message": "Need approval", "harness": "antigravity", "thread_id": "2d1eacc9-9e77-4ddc-82ef-6c896c868a0b", "case_id": "L-6"},
-			wantLink: "http://" + e.s.Addr + "/#cases/L-6",
+			wantLink: "http://" + e.s.Addr + "/#lifeline/L-6",
 		},
 		{
 			name:     "codex",
@@ -60,7 +60,7 @@ func TestNotifyDeepLinkResolutionAndHeaders(t *testing.T) {
 		{
 			name:     "case_id fallback",
 			args:     map[string]any{"title": "Case alert", "message": "Case waiting", "case_id": "L-6"},
-			wantLink: "http://" + e.s.Addr + "/#cases/L-6",
+			wantLink: "http://" + e.s.Addr + "/#lifeline/L-6",
 		},
 		{
 			name:     "explicit click_url wins",

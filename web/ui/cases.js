@@ -195,7 +195,7 @@
     return `<div class="cs-md">${out.join("")}</div>`;
   }
 
-  function rootEl() { return document.getElementById("v-cases"); }
+  function rootEl() { return document.getElementById("v-lifeline") || document.getElementById("v-cases"); }
 
   function ensureDrawer() {
     if (drawerEl && drawerEl.isConnected) return drawerEl;
@@ -268,7 +268,7 @@
       state.loaded = true;
       state.error = null;
       if (!state.enableDraft.dir) {
-        state.enableDraft.dir = st.dir || st.default_dir || "~/life-handling";
+        state.enableDraft.dir = st.dir || st.default_dir || "~/lifeline";
       }
       if (st.modules) {
         for (const m of MODULES) {
@@ -441,7 +441,7 @@
     }
 
     if (state.error && !state.status) {
-      el.innerHTML = `<div class="card"><h2>Cases</h2><div class="out">${errOut(state.error, { area: "cases", action: "status" })}</div>
+      el.innerHTML = `<div class="card"><h2>Lifeline</h2><div class="out">${errOut(state.error, { area: "lifeline", action: "status" })}</div>
         <div class="acts"><button type="button" class="kill primary" id="csRetryStatus">Retry</button></div></div>`;
       const btn = document.getElementById("csRetryStatus");
       if (btn) btn.onclick = () => loadStatus(false);
@@ -457,7 +457,7 @@
   }
 
   function renderEnableView(el, st) {
-    const dirVal = state.enableDraft.dir || st.dir || st.default_dir || "~/life-handling";
+    const dirVal = state.enableDraft.dir || st.dir || st.default_dir || "~/lifeline";
     const modRows = MODULES.map((m) => {
       const on = !!state.enableDraft.modules[m.key];
       return `<div class="cs-mod-row">
@@ -470,17 +470,17 @@
     }).join("");
 
     el.innerHTML = `<div class="card cs-enable">
-      <h1 class="cs-enable-title">Autonomous Cases</h1>
+      <h1 class="cs-enable-title">Lifeline</h1>
       <div class="cs-field">
         <label for="csDirInput">Directory</label>
-        <input id="csDirInput" type="text" value="${esc(dirVal)}" placeholder="~/life-handling" autocomplete="off" spellcheck="false" ${state.enabling ? "disabled" : ""}>
+        <input id="csDirInput" type="text" value="${esc(dirVal)}" placeholder="~/lifeline" autocomplete="off" spellcheck="false" ${state.enabling ? "disabled" : ""}>
       </div>
       <h2>Modules</h2>
       <div class="cs-mod-list">${modRows}</div>
       <div class="cs-enable-acts">
-        <button type="button" class="btn" id="csEnableBtn" ${state.enabling ? "disabled" : ""}>${state.enabling ? "Enabling…" : "Enable"}</button>
+        <button type="button" class="btn" id="csEnableBtn" ${state.enabling ? "disabled" : ""}>${state.enabling ? "Enabling…" : "Enable Lifeline"}</button>
       </div>
-      <div class="out" id="csEnableOut" style="margin-top:10px">${state.error ? errOut(state.error, { area: "cases", action: "enable" }) : ""}</div>
+      <div class="out" id="csEnableOut" style="margin-top:10px">${state.error ? errOut(state.error, { area: "lifeline", action: "enable" }) : ""}</div>
     </div>`;
 
     const dirInput = document.getElementById("csDirInput");
@@ -497,7 +497,7 @@
     const enableBtn = document.getElementById("csEnableBtn");
     if (enableBtn) {
       enableBtn.onclick = async () => {
-        const dir = (state.enableDraft.dir || "").trim() || "~/life-handling";
+        const dir = (state.enableDraft.dir || "").trim() || "~/lifeline";
         state.enabling = true;
         state.error = null;
         render();
@@ -510,7 +510,7 @@
           });
           state.status = next;
           state.enabling = false;
-          toast("Autonomous Cases enabled");
+          toast("Lifeline enabled");
           render();
           await loadSubData(state.sub, true);
         } catch (err) {
@@ -555,7 +555,7 @@
     return `<div class="cs-onb-card ${ob.ready ? "ready" : ""}" id="csOnbCard">
       <div class="cs-onb-head">
         <div class="cs-onb-head-l">
-          <h2 style="margin:0">${ob.ready ? "Steady State" : "Onboarding Checklist"}</h2>
+          <h2 style="margin:0">${ob.ready ? "Steady State" : "Lifeline Onboarding"}</h2>
           <span class="cs-count">${passed}/${total}</span>
         </div>
         <div class="cs-onb-head-r">
@@ -608,7 +608,7 @@
 
     el.innerHTML = `
       <div class="cs-bar">
-        <div class="seg" role="tablist" aria-label="Cases views">
+        <div class="seg" role="tablist" aria-label="Lifeline views">
           ${subTabs.map((t) => `<button type="button" role="tab" aria-selected="${state.sub === t.id}" class="${state.sub === t.id ? "on" : ""}" data-cs-sub="${t.id}">${esc(t.label)}</button>`).join("")}
         </div>
         <div class="cs-bar-meta">
@@ -1098,7 +1098,7 @@
     });
 
     const impRows = filteredImp.map((it) => {
-      const revCmd = it.revert_cmd || (it.id ? `landline cases rollback improvement ${it.id}` : "");
+      const revCmd = it.revert_cmd || (it.id ? `landline lifeline rollback improvement ${it.id}` : "");
       return `<tr>
         <td>${esc(it.title || it.id)}</td>
         <td>${scopeBadge(it.target_scope)}</td>
@@ -1111,10 +1111,10 @@
     }).join("");
 
     const rollbackCmds = [
-      { label: "Config", cmd: "landline cases rollback config <commit>" },
-      { label: "Database", cmd: "landline cases rollback db <snapshot>" },
-      { label: "Gate", cmd: "landline cases rollback gate <version>" },
-      { label: "Improvement", cmd: "landline cases rollback improvement <id>" }
+      { label: "Config", cmd: "landline lifeline rollback config <commit>" },
+      { label: "Database", cmd: "landline lifeline rollback db <snapshot>" },
+      { label: "Gate", cmd: "landline lifeline rollback gate <version>" },
+      { label: "Improvement", cmd: "landline lifeline rollback improvement <id>" }
     ];
 
     const jobs = Array.isArray(st.jobs) ? st.jobs : [];
@@ -1636,7 +1636,7 @@
   }
 
   function maybeOpenHashCase() {
-    const m = location.hash.match(/^#cases\/([^/?#]+)/i);
+    const m = location.hash.match(/^#(?:lifeline|cases)\/([^/?#]+)/i);
     if (m && m[1]) {
       const id = decodeURIComponent(m[1]);
       if (id && state.selectedId !== id) openCase(id);
@@ -1667,4 +1667,5 @@
       }
     }
   };
+  window.LLLifeline = window.LLCases;
 })();

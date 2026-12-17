@@ -50,14 +50,17 @@ func HashString(s string) string {
 	return hex.EncodeToString(h[:])
 }
 
-// DefaultDir returns the default private instance directory.
-// LANDLINE_LIFE_DIR overrides it for isolated tests and custom setups.
+// DefaultDir returns the default private Lifeline instance directory.
+// LANDLINE_LIFELINE_DIR (or legacy LANDLINE_LIFE_DIR) overrides it for isolated tests and custom setups.
 func DefaultDir() string {
+	if d := strings.TrimSpace(os.Getenv("LANDLINE_LIFELINE_DIR")); d != "" {
+		return ExpandDir(d)
+	}
 	if d := strings.TrimSpace(os.Getenv("LANDLINE_LIFE_DIR")); d != "" {
 		return ExpandDir(d)
 	}
 	home, _ := os.UserHomeDir()
-	return filepath.Join(home, "life-handling")
+	return filepath.Join(home, "lifeline")
 }
 
 // ExpandDir resolves a leading "~/" against the current user's home directory.

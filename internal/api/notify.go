@@ -75,12 +75,12 @@ func ResolveNotifyDeepLink(harness, threadID, caseID, explicitClickURL, baseURL 
 			return "claude://code/continue?session=" + url.QueryEscape(threadID)
 		case "antigravity", "antigravity-app", "antigravity-cli", "agy":
 			if caseID != "" {
-				return base + "/#cases/" + url.PathEscape(caseID)
+				return base + "/#lifeline/" + url.PathEscape(caseID)
 			}
 			return base + "/open/thread?harness=antigravity&thread_id=" + url.QueryEscape(threadID)
 		default:
 			if caseID != "" {
-				return base + "/#cases/" + url.PathEscape(caseID)
+				return base + "/#lifeline/" + url.PathEscape(caseID)
 			}
 			if harness != "" {
 				return base + "/open/thread?harness=" + url.QueryEscape(harness) + "&thread_id=" + url.QueryEscape(threadID)
@@ -88,7 +88,7 @@ func ResolveNotifyDeepLink(harness, threadID, caseID, explicitClickURL, baseURL 
 		}
 	}
 	if caseID != "" {
-		return base + "/#cases/" + url.PathEscape(caseID)
+		return base + "/#lifeline/" + url.PathEscape(caseID)
 	}
 	if harness == "antigravity" || harness == "antigravity-app" || harness == "antigravity-cli" || harness == "agy" {
 		return "antigravity://open"
@@ -124,15 +124,15 @@ func (s *Server) openThreadRedirect(w http.ResponseWriter, r *http.Request) {
 		appLink = "antigravity://open"
 		appLabel = "Open Antigravity"
 	}
-	caseLink := "/#cases"
+	caseLink := "/#lifeline"
 	if caseID != "" {
-		caseLink = "/#cases/" + url.PathEscape(caseID)
+		caseLink = "/#lifeline/" + url.PathEscape(caseID)
 	}
 	var btn string
 	if appLink != "" {
 		btn = fmt.Sprintf(`<a class="btn" href="%s">%s</a> `, html.EscapeString(appLink), html.EscapeString(appLabel))
 	}
-	fmt.Fprintf(w, `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Landline Thread</title><style>body{font-family:-apple-system,system-ui,sans-serif;max-width:520px;margin:48px auto;padding:0 20px;color:#1d1c1a;background:#f8f6f2}code{background:#ebe7df;padding:2px 6px;border-radius:4px;word-break:break-all}.btn{display:inline-block;margin-top:16px;padding:10px 16px;border-radius:6px;background:#1d1c1a;color:#fff;text-decoration:none;font-size:14px}.btn.sec{background:transparent;color:#1d1c1a;border:1px solid #c9c3b8}</style></head><body><h2>%s</h2><p>Thread: <code>%s</code></p><div>%s<a class="btn sec" href="%s">Open Cases</a></div></body></html>`,
+	fmt.Fprintf(w, `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Landline Thread</title><style>body{font-family:-apple-system,system-ui,sans-serif;max-width:520px;margin:48px auto;padding:0 20px;color:#1d1c1a;background:#f8f6f2}code{background:#ebe7df;padding:2px 6px;border-radius:4px;word-break:break-all}.btn{display:inline-block;margin-top:16px;padding:10px 16px;border-radius:6px;background:#1d1c1a;color:#fff;text-decoration:none;font-size:14px}.btn.sec{background:transparent;color:#1d1c1a;border:1px solid #c9c3b8}</style></head><body><h2>%s</h2><p>Thread: <code>%s</code></p><div>%s<a class="btn sec" href="%s">Open Lifeline</a></div></body></html>`,
 		html.EscapeString(firstNonEmpty(harness, "Thread")), html.EscapeString(firstNonEmpty(threadID, "(none)")), btn, html.EscapeString(caseLink))
 }
 

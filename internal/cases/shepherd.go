@@ -508,6 +508,7 @@ func (sh *Shepherd) runDispatchCmd(ctx context.Context, cmdStr string, c Case) (
 	cmd.Dir = sh.Store.Dir
 	cmd.Stdin = bytes.NewReader(payload)
 	cmd.Env = append(os.Environ(),
+		"LANDLINE_LIFELINE_DIR="+sh.Store.Dir,
 		"LANDLINE_LIFE_DIR="+sh.Store.Dir,
 		"LANDLINE_CASE_ID="+c.ID,
 		"LANDLINE_CASE_MANDATE="+c.Mandate,
@@ -561,6 +562,7 @@ func (sh *Shepherd) runNudgeCmd(ctx context.Context, cmdStr string, c Case) erro
 	cmd.Dir = sh.Store.Dir
 	cmd.Stdin = bytes.NewReader(payload)
 	cmd.Env = append(os.Environ(),
+		"LANDLINE_LIFELINE_DIR="+sh.Store.Dir,
 		"LANDLINE_LIFE_DIR="+sh.Store.Dir,
 		"LANDLINE_CASE_ID="+c.ID,
 		"LANDLINE_OWNER_HARNESS="+c.OwnerHarness,
@@ -792,7 +794,7 @@ func (sh *Shepherd) executeCollector(ctx context.Context, jobName string, col Co
 
 	cmd := exec.CommandContext(tctx, "/bin/sh", "-c", col.Cmd)
 	cmd.Dir = sh.Store.Dir
-	cmd.Env = append(os.Environ(), "LANDLINE_LIFE_DIR="+sh.Store.Dir)
+	cmd.Env = append(os.Environ(), "LANDLINE_LIFELINE_DIR="+sh.Store.Dir, "LANDLINE_LIFE_DIR="+sh.Store.Dir)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
