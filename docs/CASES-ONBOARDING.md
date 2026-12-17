@@ -43,6 +43,12 @@ Autonomous Cases transitions through three observable states computed dynamicall
 
 Historical messages often contain superseded plans, retired projects, or old company strategies. Building `life-map/{INDEX.md, decisions.md, entities/}` first from authoritative local workspaces, recent cross-harness threads, and cloud agent memory ensures every proposed Case is reality-checked against current truth before entering `queued`.
 
+### Temporal Inbox vs. Meta Cases Boundary
+
+- **Temporal Inbox (Landline triage):** Handles immediate real-time emails, SMS, and calls directly in existing owning threads (`Do not create new chats automatically`).
+- **Meta Cases (`life.db`):** Reserved strictly for **META analysis, multi-event aggregate patterns, and unowned long-term/short-term improvements** — NEVER single incoming emails, SMS, OTPs, login notices, or topics already owned by an active, pinned, or timer-armed thread.
+- **Anti-Duplicate & Headless Execution:** `policy_blocked` (`outbound_human_contact`, `ask_first`, `spend_limit`, etc.) transitions straight to `blocked` (`Needs You`) with zero reroute (rerouting once ONLY on `harness_refusal`). Background Actors and Close Verifiers should run headlessly without spawning desktop sidebar spam.
+
 ```sh
 landline cases map status --dir <private-dir>
 landline cases map lint --dir <private-dir>

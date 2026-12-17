@@ -501,3 +501,81 @@ func TestNullableQuotaAndResourcesTelemetry(t *testing.T) {
 		t.Fatalf("unexpected resources: %+v", r)
 	}
 }
+
+func TestPolicyBlockedNoRerouteAndHeadlessVerify(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "life")
+	if _, err := InitDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	cfgText := "caps:\n" +
+		"  max_actors: 3\n" +
+		"hooks:\n" +
+		"  dispatch_cmd: 'printf \"{\\\"skip\\\":true,\\\"reason\\\":\\\"owned_by_existing_thread:antigravity:abc\\\"}\"'\n" +
+		"  verify_cmd: 'printf \"{\\\"verified\\\":true,\\\"harness\\\":\\\"claude-code\\\",\\\"proof_ref\\\":\\\"headless:ok\\\"}\"'\n"
+	if err := os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(cfgText), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	st, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	clock := time.Date(2026, 12, 16, 15, 0, 0, 0, time.UTC)
+	st.SetClock(func() time.Time { return clock })
+
+	// 1. policy_blocked with outbound_human_contact, ask_first, or empty reason MUST go straight to blocked (0 reroute).
+	for _, reason := range []string{"outbound_human_contact", "ask_first", "spend_limit", ""} {
+		c, _, _ := st.OpenCase(Case{Title: "Policy case " + reason, Mandate: MandateCreate})
+		_, _ = st.DispatchCase(c.ID, "codex", "th-p", "", 3, DefaultLeaseTTL)
+		out, err := st.HandleActorExit(ActorExitInput{
+			CaseID:     c.ID,
+			Harness:    "codex",
+			ExitStatus: ExitPolicyBlocked,
+			ReasonCode: reason,
+		})
+		if err != nil || out.NewStatus != StatusBlocked || out.NextAction != "needs_user" {
+			t.Fatalf("reason=%q: expected immediate StatusBlocked/needs_user, got out=%+v err=%v", reason, out, err)
+		}
+	}
+
+	// 2. policy_blocked with reason_code=harness_refusal reroutes ONCE, then blocks on 2nd refusal.
+	cr, _, _ := st.OpenCase(Case{Title: "Harness refusal case", Mandate: MandateProtect})
+	_, _ = st.DispatchCase(cr.ID, "antigravity", "th-r1", "", 3, DefaultLeaseTTL)
+	out1, err := st.HandleActorExit(ActorExitInput{CaseID: cr.ID, Harness: "antigravity", ExitStatus: ExitPolicyBlocked, ReasonCode: "harness_refusal"})
+	if err != nil || out1.NewStatus != StatusQueued || out1.NextAction != "reroute" {
+		t.Fatalf("first harness_refusal should reroute once, got out=%+v err=%v", out1, err)
+	}
+	_, _ = st.DispatchCase(cr.ID, "claude-code", "th-r2", "", 3, DefaultLeaseTTL)
+	out2, err := st.HandleActorExit(ActorExitInput{CaseID: cr.ID, Harness: "claude-code", ExitStatus: ExitPolicyBlocked, ReasonCode: "harness_refusal"})
+	if err != nil || out2.NewStatus != StatusBlocked {
+		t.Fatalf("second harness_refusal should block, got out=%+v err=%v", out2, err)
+	}
+
+	// 3. Headless synchronous verify_cmd closes a completed waiting case directly to done.
+	cv, _, _ := st.OpenCase(Case{Title: "Headless verify case", Mandate: MandateCompound})
+	_, _ = st.DispatchCase(cv.ID, "codex", "th-v", "", 3, DefaultLeaseTTL)
+	if _, err := st.HandleActorExit(ActorExitInput{CaseID: cv.ID, Harness: "codex", ExitStatus: ExitCompleted, ProofRef: "proof:1"}); err != nil {
+		t.Fatal(err)
+	}
+	// 4. Skipped externally-owned queued case sets 24h cooldown so Shepherd doesn't loop on it.
+	cs, _, _ := st.OpenCase(Case{Title: "Externally owned topic", Mandate: MandateProtect})
+
+	sh := NewShepherd(st)
+	rep, err := sh.Tick(context.Background())
+	if err != nil {
+		t.Fatalf("Tick failed: %v", err)
+	}
+	if rep.VerifiersTriggered != 1 {
+		t.Fatalf("expected VerifiersTriggered=1, got %+v", rep)
+	}
+	gotCV, _ := st.GetCase(cv.ID)
+	if gotCV.Status != StatusDone {
+		t.Fatalf("expected headless verify_cmd to close %s to done, got %s", cv.ID, gotCV.Status)
+	}
+	gotCS, _ := st.GetCase(cs.ID)
+	if gotCS.NextCheckAt == "" || gotCS.NextCheckAt <= Stamp(clock) {
+		t.Fatalf("expected 24h cooldown next_check_at on skipped owned case, got %q", gotCS.NextCheckAt)
+	}
+}

@@ -38,6 +38,10 @@ After enablement, `#cases` displays the collapsible **Onboarding Checklist (`X/1
 - **Two Clean Human Surfaces:**
   - A pinned thin-shim Master Command Thread for conversational steering, deferrals, goals, and feedback (zero copied rules; callbacks live in `life.db`).
   - The localhost `#cases` inspector (Queue & Cases with WAL/Checklist/Effects drawer, Living Life Map browser, Goals & 4-KPI Scorecard, Cost/Quota/Resources, Meta Improvements & FTS5 Facts search).
+- **Temporal Inbox vs. Meta Cases Boundary (Zero Sidebar Spam):**
+  - **Landline Inbox** handles immediate real-time emails, texts, and calls directly via existing active owning threads (`Do not create new chats automatically`).
+  - **Autonomous Cases** handle **META analysis, multi-event aggregate patterns, and unowned long-term or short-term improvements** — NEVER single incoming emails, SMS, OTPs, login notices, or topics already owned by an active/pinned/timer-armed thread.
+  - Background Actors and Close Verifiers run headlessly without polluting desktop sidebars; `policy_blocked` (`outbound_human_contact`, `ask_first`, `spend_limit`, etc.) transitions straight to `blocked` (`Needs You`) with zero rerouting.
 - **Autonomous Execution with Hard Safety Bounds:**
   - `landline cases serve` runs scheduled collectors, daily off-disk backups, lease checks, effect reconciliation, expectation checks, and Case dispatch up to configured concurrency caps (`max 3 Actors`, `1/Chrome`).
   - Every Actor reads `life-map/` first, writes durable state to `cases/<id>/`, advances checklist items via `cases next`/`cases check`, and cannot close without passing the Hard Completion Gate (`proof_ref`, `0` unknown effects, all required checklist items `pass`).

@@ -452,24 +452,28 @@ func (s *Store) HandleActorExit(in ActorExitInput) (*ActorExitOutcome, error) {
 		out.SuggestedHarness = c.OwnerHarness
 
 	case ExitPolicyBlocked:
-		// Check prior policy_blocked reroutes for this case: reroute once, then escalate to blocked.
-		var prevPolicy int
-		_ = s.DB.QueryRow(`SELECT COUNT(*) FROM runs WHERE case_id=? AND exit_status=?`, c.ID, ExitPolicyBlocked).Scan(&prevPolicy)
-		// prevPolicy includes the run we just recorded above (so 1 == first policy_blocked).
-		if prevPolicy <= 1 && strings.ToLower(in.ReasonCode) != "hard_policy_violation" {
-			c.Status = StatusQueued
-			c.OwnerHarness = alternateHarness(in.Harness, in.FallbackHarness)
-			c.OwnerThreadID = ""
-			c.LeaseExpiresAt = ""
-			out.NewStatus = c.Status
-			out.NextAction = "reroute"
-			out.SuggestedHarness = c.OwnerHarness
-		} else {
-			c.Status = StatusBlocked
-			c.LeaseExpiresAt = ""
-			out.NewStatus = c.Status
-			out.NextAction = "needs_user"
+		// User-approval / ask_first / outbound_human_contact / spend / auth / empty reasons MUST go
+		// straight to StatusBlocked (needs_user) with ZERO reroute so no duplicate Actor spawns.
+		// Reroute ONCE only when reason_code == "harness_refusal" (model refused a legitimate safe task).
+		if strings.ToLower(strings.TrimSpace(in.ReasonCode)) == "harness_refusal" {
+			var prevRefusal int
+			_ = s.DB.QueryRow(`SELECT COUNT(*) FROM runs WHERE case_id=? AND exit_status=?`, c.ID, ExitPolicyBlocked).Scan(&prevRefusal)
+			// prevRefusal includes the run just recorded above (1 == first harness_refusal).
+			if prevRefusal <= 1 {
+				c.Status = StatusQueued
+				c.OwnerHarness = alternateHarness(in.Harness, in.FallbackHarness)
+				c.OwnerThreadID = ""
+				c.LeaseExpiresAt = ""
+				out.NewStatus = c.Status
+				out.NextAction = "reroute"
+				out.SuggestedHarness = c.OwnerHarness
+				break
+			}
 		}
+		c.Status = StatusBlocked
+		c.LeaseExpiresAt = ""
+		out.NewStatus = c.Status
+		out.NextAction = "needs_user"
 
 	case ExitEffectUnknown:
 		// Mark any dispatching effects on this case as unknown; hold in waiting until Reconcile Probe clears them.

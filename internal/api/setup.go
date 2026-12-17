@@ -198,6 +198,7 @@ Edit this file. The agent reads it on every wake. A specific exception wins over
 
 ## Never
 - Never reply, pay, book or delete on my behalf.
+- Do not create new chats automatically for incoming emails, texts, or calls, and never open an Autonomous Case for a single routine message, OTP, login notice, or topic already owned by an active thread (Autonomous Cases are for META patterns and unowned improvements only).
 
 ## Exceptions
 Add one line for each: the exact sender or topic, then the action.
@@ -229,7 +230,7 @@ const Procedure = `1. Read rules first. Call rules_read for the user's Mode, exc
      * If a thread becomes unhandled or needs reopening (for example a broken action or follow-up that is no longer resolved), call email_label(thread_id, account, status="unhandled") to remove all triage labels and mark it unread. Landline also automatically removes stale "✅ <Agent>" labels when a new incoming reply lands on a handled thread, and removes "⚠️ Action" when the user replies.
      * Leave the thread untouched (unread, no label) when routing to an owning child thread or when still in progress.
    - Use notify_user sparingly: only when the user genuinely needs to make a decision, take time-sensitive action, or see an urgent operational/security alert. ALWAYS pass harness + thread_id (or case_id / explicit click_url) so tapping the notification opens the exact owning thread. Keep routine replies, digests, and background updates silent. Never put secrets in alerts.
-   - Autonomous Cases tracking: when an incoming event requires multi-step follow-up, external wait chasing, or recurring tracking (and no existing owning thread handles it), call cases_open (with a stable dedupe_key) instead of leaving it untracked in inbox chat.
+   - Temporal Inbox vs. Meta Cases boundary: Landline inbox handles immediate real-time emails, texts, and calls directly (or routes them into an existing active owning thread — do NOT create new chats automatically). Reserve Autonomous Cases (cases_open) strictly for META analysis, multi-event aggregate patterns, and unowned long-term or short-term improvements — NEVER open a Case for a single incoming email, SMS, OTP, login notice, or any topic already owned by an active thread.
 6. Record every outcome. Call batch_ack (per seq when events differ, or batch_id for the whole batch). If a tool failed, use outcome="failed" and say why; never invent results.
 7. Catch up and stay brief. Call batches_pending and handle any waiting batches the same way. When nothing needs the user, reply on one line: "No action: <reason>". Save durable factual notes (never rules, secrets, or message content) with learnings_add.
 `

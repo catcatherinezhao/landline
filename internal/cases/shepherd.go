@@ -270,6 +270,14 @@ func (s *Store) CanDispatch(caseID string, maxActors int) error {
 			return fmt.Errorf("%w: sibling in option_group %s is already running", ErrOptionGroupConflict, c.OptionGroupID)
 		}
 	}
+	// Prevent duplicate rapid re-dispatch of a case that was just dispatched or errored within 5 minutes.
+	cooldownCutoff := Stamp(s.clockNow().Add(-5 * time.Minute))
+	var recentDispatch int
+	_ = s.DB.QueryRow(`SELECT COUNT(*) FROM case_events
+		WHERE case_id=? AND kind IN ('dispatch','dispatch_error') AND created_at > ?`, c.ID, cooldownCutoff).Scan(&recentDispatch)
+	if recentDispatch > 0 {
+		return fmt.Errorf("%w: case %s is in 5m dispatch cooldown", ErrCaseBlocked, c.ID)
+	}
 	var running int
 	_ = s.DB.QueryRow(`SELECT COUNT(*) FROM cases WHERE status='running'`).Scan(&running)
 	if running >= maxActors {
@@ -527,6 +535,19 @@ func (sh *Shepherd) runDispatchCmd(ctx context.Context, cmdStr string, c Case) (
 		return "", "", "", fmt.Errorf("invalid dispatch_cmd JSON: %w (%s)", err, strings.TrimSpace(stdout.String()))
 	}
 	if resp.Skip {
+		// Apply a quiet cooldown so Shepherd does not re-invoke dispatch_cmd every 60s for skipped/externally-owned cases.
+		cooldown := 15 * time.Minute
+		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(resp.Reason)), "owned_by_existing_thread") {
+			cooldown = 24 * time.Hour
+		}
+		nextAt := Stamp(sh.Store.clockNow().Add(cooldown))
+		sh.Store.mu.Lock()
+		_, _ = sh.Store.DB.Exec(`UPDATE cases SET next_check_at=?, updated_at=? WHERE id=? AND status='queued'`,
+			nextAt, sh.Store.nowStamp(), c.ID)
+		_ = sh.Store.appendEventLocked(c.ID, "dispatch_skipped", "shepherd",
+			fmt.Sprintf("Skipped dispatch (%s); next check %s", firstNonEmpty(resp.Reason, "policy"), nextAt),
+			map[string]any{"reason": resp.Reason, "next_check_at": nextAt})
+		sh.Store.mu.Unlock()
 		return "", "", "", fmt.Errorf("%w: %s", errDispatchSkipped, resp.Reason)
 	}
 	return firstNonEmpty(resp.Harness, c.OwnerHarness), resp.ThreadID, resp.ChromeProfile, nil
@@ -577,6 +598,7 @@ func (sh *Shepherd) triggerPendingVerifiers(ctx context.Context, cfg Config) int
 			continue
 		}
 		var verr error
+		var verifyOut bytes.Buffer
 		if sh.VerifyFunc != nil {
 			verr = sh.VerifyFunc(ctx, c, completedProof)
 		} else if cfg.VerifyCmd != "" {
@@ -589,6 +611,7 @@ func (sh *Shepherd) triggerPendingVerifiers(ctx context.Context, cfg Config) int
 			cmd := exec.CommandContext(tctx, "/bin/sh", "-c", cfg.VerifyCmd)
 			cmd.Dir = sh.Store.Dir
 			cmd.Stdin = bytes.NewReader(payload)
+			cmd.Stdout = &verifyOut
 			cmd.Env = append(os.Environ(),
 				"LANDLINE_LIFE_DIR="+sh.Store.Dir,
 				"LANDLINE_CASE_ID="+c.ID,
@@ -599,6 +622,25 @@ func (sh *Shepherd) triggerPendingVerifiers(ctx context.Context, cfg Config) int
 			cancel()
 		}
 		if verr == nil {
+			// Support headless/synchronous verify_cmd: if it already closed the Case via CLI, or returned
+			// {"verified": true, "harness": "...", "proof_ref": "..."}, finalize cleanly without extra threads.
+			if refreshed, gerr := sh.Store.GetCase(c.ID); gerr == nil && refreshed.Status == StatusDone {
+				triggered++
+				continue
+			}
+			var vresp struct {
+				Verified bool   `json:"verified"`
+				Harness  string `json:"harness"`
+				ProofRef string `json:"proof_ref"`
+			}
+			if raw := bytes.TrimSpace(verifyOut.Bytes()); len(raw) > 0 && json.Unmarshal(raw, &vresp) == nil && vresp.Verified {
+				vh := firstNonEmpty(vresp.Harness, alternateHarness(c.OwnerHarness, ""))
+				vp := firstNonEmpty(vresp.ProofRef, completedProof)
+				if _, cerr := sh.Store.VerifyClose(c.ID, vh, vp); cerr == nil {
+					triggered++
+					continue
+				}
+			}
 			_ = sh.Store.AppendEvent(c.ID, "verify_dispatched", "shepherd",
 				fmt.Sprintf("Dispatched independent verifier (%s) for proof %s", alternateHarness(c.OwnerHarness, ""), completedProof),
 				map[string]any{"proof_ref": completedProof})
