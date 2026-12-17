@@ -34,7 +34,7 @@ const casesUsage = `usage: landline lifeline <command> [flags]  (alias: landline
   next            show next unchecked required checklist item for a Case
   check           verify or update checklist items on a Case (--item, --status, --evidence)
   exit            record a structured Actor exit (completed|tool_unavailable|transient_error|missing_fact|auth_required|policy_blocked|effect_unknown|no_progress)
-  verify          independently verify and close a completed waiting Case (--harness, --proof)
+  verify          independently verify and close a completed waiting Case (--harness, --proof, [--fyi])
   verify-approval independently fact-check a blocked draft before alerting the user (--harness, --summary, --why)
   event           expand a multi-step life event into a dependency tree of Cases
   recall          full-text FTS5 search over provenance-tagged facts
@@ -411,33 +411,68 @@ func casesExitCmd(args []string) {
 }
 
 func casesVerifyCmd(args []string) {
-	fs := flag.NewFlagSet("cases verify", flag.ExitOnError)
-	dir := fs.String("dir", cases.DefaultDir(), "private directory")
-	harness := fs.String("harness", "", "verifier harness (must differ from actor harness)")
-	proof := fs.String("proof", "", "verified proof_ref")
-	asJSON := fs.Bool("json", false, "JSON output")
-	_ = fs.Parse(args)
-	if fs.NArg() < 1 || strings.TrimSpace(*proof) == "" {
-		bad("usage: landline cases verify <id> --harness <verifier_harness> --proof <proof_ref>")
+	// Support both `verify <id> --harness ... --proof ... [--fyi ...]` and `verify --pass --dir ... <id>`.
+	dirVal := cases.DefaultDir()
+	harnessVal := ""
+	proofVal := ""
+	fyiVal := ""
+	asJSON := false
+	caseID := ""
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "--dir" && i+1 < len(args):
+			dirVal = args[i+1]
+			i++
+		case strings.HasPrefix(a, "--dir="):
+			dirVal = strings.TrimPrefix(a, "--dir=")
+		case a == "--harness" && i+1 < len(args):
+			harnessVal = args[i+1]
+			i++
+		case strings.HasPrefix(a, "--harness="):
+			harnessVal = strings.TrimPrefix(a, "--harness=")
+		case a == "--proof" && i+1 < len(args):
+			proofVal = args[i+1]
+			i++
+		case strings.HasPrefix(a, "--proof="):
+			proofVal = strings.TrimPrefix(a, "--proof=")
+		case a == "--fyi" && i+1 < len(args):
+			fyiVal = args[i+1]
+			i++
+		case strings.HasPrefix(a, "--fyi="):
+			fyiVal = strings.TrimPrefix(a, "--fyi=")
+		case a == "--pass":
+			// explicit pass confirmation flag (accepted cleanly)
+		case a == "--json":
+			asJSON = true
+		case !strings.HasPrefix(a, "-") && caseID == "":
+			caseID = a
+		}
+	}
+	if strings.TrimSpace(caseID) == "" || strings.TrimSpace(proofVal) == "" {
+		bad("usage: landline lifeline verify <id> --harness <verifier_harness> --proof <proof_ref> [--fyi \"...\"]")
 		os.Exit(2)
 	}
-	id := fs.Arg(0)
-	st, err := cases.Open(*dir)
+	st, err := cases.Open(dirVal)
 	if err != nil {
 		bad("%v", err)
 		os.Exit(1)
 	}
 	defer st.Close()
-	c, err := st.VerifyClose(id, *harness, *proof)
+	c, err := st.VerifyCloseWithFYI(caseID, harnessVal, proofVal, fyiVal)
 	if err != nil {
 		bad("%v", err)
 		os.Exit(1)
 	}
-	if *asJSON {
+	if asJSON {
 		emitJSON(map[string]any{"ok": true, "case": c})
 		return
 	}
-	ok("verified and closed %s (verifier=%s)", c.ID, *harness)
+	if strings.TrimSpace(fyiVal) != "" {
+		ok("verified and closed %s (verifier=%s; fyi_deliverable queued)", c.ID, harnessVal)
+		return
+	}
+	ok("verified and closed %s (verifier=%s)", c.ID, harnessVal)
 }
 
 func casesVerifyApprovalCmd(args []string) {
@@ -524,6 +559,8 @@ func casesStatusCmd(args []string) {
 	d := st.CheckDaemonStatus()
 	overview, counts := st.BuildCasesOverview(200)
 	notifs, _ := st.ListNotifications("", 30)
+	jobsSummary := st.BuildJobsSummary()
+	recentActivity := st.ListRecentActivity(15)
 	if *asJSON {
 		emitJSON(map[string]any{
 			"dir":              st.Dir,
@@ -532,6 +569,8 @@ func casesStatusCmd(args []string) {
 			"counts_by_bucket": counts,
 			"cases_overview":   overview,
 			"notifications":    notifs,
+			"jobs_summary":     jobsSummary,
+			"recent_activity":  recentActivity,
 		})
 		return
 	}
@@ -571,12 +610,37 @@ func casesStatusCmd(args []string) {
 					ntfyStr = "ntfy skipped"
 				}
 			}
-			fmt.Printf("  %-5s  %-38s  %s\n", c.ID, hv.WhoIsWorking, hv.PlainSummary)
+			summaryText := firstNonEmpty(hv.WhatWasDone, hv.PlainSummary)
+			delivSuffix := ""
+			if len(hv.DeliverableFiles) > 0 {
+				delivSuffix = fmt.Sprintf(" [%d deliverable(s)]", len(hv.DeliverableFiles))
+			}
+			fmt.Printf("  %-5s  %-38s  %s%s\n", c.ID, hv.WhoIsWorking, summaryText, delivSuffix)
+			if hv.WhereWorking != "" {
+				fmt.Printf("         Where:  %s\n", hv.WhereWorking)
+			}
 			if hv.ActionNeeded != "" {
 				fmt.Printf("         Action: %s | %s\n", hv.ActionNeeded, ntfyStr)
 			} else if hv.LastNotified != nil && hv.LastNotified.Sent {
 				fmt.Printf("         Alert:  %s\n", ntfyStr)
 			}
+		}
+	}
+
+	fmt.Printf("\nProactive Agents & Schedules (%d)\n", len(jobsSummary))
+	if len(jobsSummary) == 0 {
+		fmt.Println("  (none)")
+	} else {
+		for _, js := range jobsSummary {
+			stLabel := js.LastStatus
+			if js.Running {
+				stLabel = "running"
+			}
+			cadence := "-"
+			if js.IntervalSec > 0 {
+				cadence = (time.Duration(js.IntervalSec) * time.Second).String()
+			}
+			fmt.Printf("  %-24s %-10s every %-8s next=%s\n", js.Label, stLabel, cadence, js.NextRunAt)
 		}
 	}
 }

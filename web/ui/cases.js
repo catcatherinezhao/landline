@@ -35,6 +35,7 @@
     factsLoading: false,
     selectedId: null,
     detail: null,
+    detailSummary: null,
     detailLoading: false,
     detailError: null,
     activePanel: "", // "defer" | "drop" | "feedback" | ""
@@ -288,16 +289,50 @@
     }
 
     const plainSummary = cleanText(h.plain_summary, cleanText(c && c.title, c && c.id));
+    const whatWasDone = cleanText(h.what_was_done, "");
+    const whereWorking = cleanText(h.where_working, "");
+    const workspaceRel = String(h.workspace_rel || "").trim();
+    const deliverableFiles = Array.isArray(h.deliverable_files) ? h.deliverable_files.filter(Boolean) : [];
     const actionNeeded = cleanText(h.action_needed, rawBucket === "needs_you" ? "Review draft and approve, defer, or drop." : "");
     return {
       rawBucket,
       uiBucket,
       who,
       plainSummary,
+      whatWasDone,
+      whereWorking,
+      workspaceRel,
+      deliverableFiles,
       actionNeeded,
       preApprovalVerified: !!h.pre_approval_verified,
       lastNotified: h.last_notified || null
     };
+  }
+
+  function fmtBytes(n) {
+    const b = Number(n);
+    if (!Number.isFinite(b) || b <= 0) return "";
+    if (b < 1024) return b + " B";
+    if (b < 1048576) return (b / 1024).toFixed(1) + " KB";
+    return (b / 1048576).toFixed(1) + " MB";
+  }
+
+  function fmtCadence(sec) {
+    const s = Number(sec);
+    if (!Number.isFinite(s) || s <= 0) return "";
+    if (s < 60) return s + "s";
+    if (s < 3600) return Math.round(s / 60) + "m";
+    if (s < 86400) return (s % 3600 === 0 ? (s / 3600) : (s / 3600).toFixed(1)) + "h";
+    return (s % 86400 === 0 ? (s / 86400) : (s / 86400).toFixed(1)) + "d";
+  }
+
+  function notifSeverityBadge(sev) {
+    const k = String(sev || "").toLowerCase();
+    if (k === "p0_now" || k === "urgent") return `<span class="cs-badge p-urgent">Urgent</span>`;
+    if (k === "needs_approval" || k === "high") return `<span class="cs-badge s-warn">Approval</span>`;
+    if (k === "fyi_deliverable") return `<span class="cs-badge s-ok">Deliverable</span>`;
+    if (k === "digest") return `<span class="cs-badge m-compound">Daily Brief</span>`;
+    return "";
   }
 
   function notifStatusBadge(n, compact) {
@@ -319,10 +354,12 @@
     const title = cleanText(n.title, n.case_id ? `Alert ${n.case_id}` : "Alert");
     const body = cleanText(n.body, "");
     const cid = n.case_id || "";
+    const sevBadge = notifSeverityBadge(n.severity);
     return `<div class="cs-notif-box">
       <div class="cs-notif-top">
         <span style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap">
           ${showCaseBtn && cid ? `<button type="button" class="kill" data-cs-open="${esc(cid)}" style="padding:2px 6px">${esc(cid)}</button>` : ""}
+          ${sevBadge}
           ${notifStatusBadge(n, false)}
         </span>
         <span>${n.at ? esc(fmtDT(n.at)) : ""}</span>
@@ -481,19 +518,36 @@
     }
   }
 
+  async function fetchCaseSummary(id) {
+    try {
+      return await api("/v1/lifeline/" + encodeURIComponent(id) + "/summary");
+    } catch (_) {
+      try {
+        return await api("/v1/cases/" + encodeURIComponent(id) + "/summary");
+      } catch (__) {
+        return null;
+      }
+    }
+  }
+
   async function openCase(id, initialPanel) {
     state.notifDrawerOpen = false;
     state.selectedId = id;
     state.detail = null;
+    state.detailSummary = null;
     state.detailError = null;
     state.detailLoading = true;
     state.activePanel = initialPanel || "";
     render();
     renderDrawer();
     try {
-      const res = await api("/v1/lifeline/" + encodeURIComponent(id));
+      const [res, sum] = await Promise.all([
+        api("/v1/lifeline/" + encodeURIComponent(id)),
+        fetchCaseSummary(id)
+      ]);
       if (state.selectedId !== id) return;
       state.detail = res;
+      state.detailSummary = sum;
       state.detailLoading = false;
       renderDrawer();
     } catch (err) {
@@ -524,6 +578,7 @@
     state.selectedId = null;
     state.notifDrawerOpen = false;
     state.detail = null;
+    state.detailSummary = null;
     state.detailError = null;
     state.activePanel = "";
     if (drawerEl) {
@@ -734,6 +789,7 @@
 
     const subTabs = [
       { id: "queue", label: "Queue" },
+      { id: "agents", label: "Agents" },
       { id: "map", label: "Life Map" },
       { id: "goals", label: "Goals" },
       { id: "cost", label: "Cost & Resources" },
@@ -742,6 +798,7 @@
 
     let bodyHTML = "";
     if (state.sub === "queue") bodyHTML = renderQueueHTML();
+    else if (state.sub === "agents") bodyHTML = renderAgentsHTML(st);
     else if (state.sub === "map") bodyHTML = renderLifeMapHTML();
     else if (state.sub === "goals") bodyHTML = renderGoalsHTML(st);
     else if (state.sub === "cost") bodyHTML = renderCostHTML(st);
@@ -825,6 +882,8 @@
         const revLink = ln ? safeDeepLink(ln.deep_link) : "";
         const isExt = revLink && !revLink.startsWith("#");
         const busy = state.quickBusyId === c.id;
+        const delivCnt = h.deliverableFiles.length;
+        const showDone = h.whatWasDone && h.whatWasDone !== h.plainSummary;
         return `<div class="cs-need-item">
           <div class="cs-need-top">
             <div class="cs-need-tags">
@@ -832,6 +891,7 @@
               ${mandateBadge(c.mandate)}
               ${urgent ? `<span class="cs-badge p-urgent">P0</span>` : ""}
               ${h.preApprovalVerified ? `<span class="cs-badge s-ok">Verified</span>` : ""}
+              ${delivCnt > 0 ? `<span class="cs-badge m-create">${delivCnt} ${delivCnt === 1 ? "deliverable" : "deliverables"}</span>` : ""}
               ${Number(c.value_usd) > 0 ? `<span class="cs-val">${esc(fmtUSD(c.value_usd))}</span>` : ""}
             </div>
             <div class="cs-need-ntfy">
@@ -840,6 +900,8 @@
             </div>
           </div>
           <div class="cs-need-summary">${esc(h.plainSummary)}</div>
+          ${showDone ? `<div class="cs-what-done" style="margin-bottom:6px">${esc(h.whatWasDone)}</div>` : ""}
+          ${h.whereWorking ? `<div class="cs-where-row" style="margin-bottom:8px"><span class="cs-where-pill" title="${esc(h.whereWorking)}">${esc(h.whereWorking)}</span></div>` : ""}
           ${h.actionNeeded ? `<div class="cs-need-action">${esc(h.actionNeeded)}</div>` : ""}
           <div class="cs-need-bar">
             <div class="cs-need-acts">
@@ -861,7 +923,7 @@
       </div>`);
     }
 
-    // 2. Working Now (working_now + verifying, always displays Who + stage badge + elapsed)
+    // 2. Working Now (working_now + verifying, always displays Who + stage badge + outcome + where + elapsed)
     if (showBucket("working") && buckets.working.length) {
       const rows = buckets.working.map(({ c, h }) => {
         const sel = state.selectedId === c.id ? "selected" : "";
@@ -872,13 +934,20 @@
           ? `<span class="cs-badge s-warn">Fact-checking</span>`
           : (isRunning ? `<span class="cs-badge s-ok">Working</span>` : `<span class="cs-badge s-dim">Queued</span>`);
         const elapsed = fmtElapsed(c.updated_at || c.created_at);
+        const delivCnt = h.deliverableFiles.length;
+        const showDone = h.whatWasDone && h.whatWasDone !== h.plainSummary;
         return `<button type="button" class="cs-work-row ${sel}" data-cs-open="${esc(c.id)}">
           <span class="cs-id">${esc(c.id)}</span>
-          <span class="cs-row-main">
-            ${stageBadge}
-            ${mandateBadge(c.mandate)}
-            ${urgent ? `<span class="cs-badge p-urgent">P0</span>` : ""}
-            <span class="cs-row-title">${esc(h.plainSummary)}</span>
+          <span class="cs-row-stack">
+            <span class="cs-row-main">
+              ${stageBadge}
+              ${mandateBadge(c.mandate)}
+              ${urgent ? `<span class="cs-badge p-urgent">P0</span>` : ""}
+              ${delivCnt > 0 ? `<span class="cs-badge m-create">${delivCnt} ${delivCnt === 1 ? "deliverable" : "deliverables"}</span>` : ""}
+              <span class="cs-row-title">${esc(h.plainSummary)}</span>
+            </span>
+            ${showDone ? `<span class="cs-what-done">${esc(h.whatWasDone)}</span>` : ""}
+            ${h.whereWorking ? `<span class="cs-where-row"><span class="cs-where-pill" title="${esc(h.whereWorking)}">${esc(h.whereWorking)}</span></span>` : ""}
           </span>
           <span class="cs-who" title="${esc(h.who)}">${esc(h.who)}</span>
           <span class="cs-row-right">
@@ -900,11 +969,18 @@
     if (showBucket("scheduled") && buckets.scheduled.length) {
       const rows = buckets.scheduled.map(({ c, h }) => {
         const sel = state.selectedId === c.id ? "selected" : "";
+        const delivCnt = h.deliverableFiles.length;
+        const showDone = h.whatWasDone && h.whatWasDone !== h.plainSummary;
         return `<button type="button" class="cs-work-row ${sel}" data-cs-open="${esc(c.id)}">
           <span class="cs-id">${esc(c.id)}</span>
-          <span class="cs-row-main">
-            ${mandateBadge(c.mandate)}
-            <span class="cs-row-title">${esc(h.plainSummary)}</span>
+          <span class="cs-row-stack">
+            <span class="cs-row-main">
+              ${mandateBadge(c.mandate)}
+              ${delivCnt > 0 ? `<span class="cs-badge m-create">${delivCnt} ${delivCnt === 1 ? "deliverable" : "deliverables"}</span>` : ""}
+              <span class="cs-row-title">${esc(h.plainSummary)}</span>
+            </span>
+            ${showDone ? `<span class="cs-what-done">${esc(h.whatWasDone)}</span>` : ""}
+            ${h.whereWorking ? `<span class="cs-where-row"><span class="cs-where-pill" title="${esc(h.whereWorking)}">${esc(h.whereWorking)}</span></span>` : ""}
           </span>
           <span class="cs-who" title="${esc(h.who)}">${esc(h.who)}</span>
           <span class="cs-row-right">
@@ -928,12 +1004,19 @@
       const rows = expanded ? buckets.done.map(({ c, h }) => {
         const sel = state.selectedId === c.id ? "selected" : "";
         const dropped = h.rawBucket === "dropped" || String(c.status || "").toLowerCase() === "dropped";
+        const delivCnt = h.deliverableFiles.length;
+        const showDone = h.whatWasDone && h.whatWasDone !== h.plainSummary;
         return `<button type="button" class="cs-row ${sel}" data-cs-open="${esc(c.id)}">
           <span class="cs-id">${esc(c.id)}</span>
-          <span class="cs-row-main">
-            <span class="cs-badge ${dropped ? "s-dim" : "s-ok"}">${dropped ? "Dropped" : "Done"}</span>
-            ${mandateBadge(c.mandate)}
-            <span class="cs-row-title">${esc(h.plainSummary)}</span>
+          <span class="cs-row-stack">
+            <span class="cs-row-main">
+              <span class="cs-badge ${dropped ? "s-dim" : "s-ok"}">${dropped ? "Dropped" : "Done"}</span>
+              ${mandateBadge(c.mandate)}
+              ${delivCnt > 0 ? `<span class="cs-badge m-create">${delivCnt} ${delivCnt === 1 ? "deliverable" : "deliverables"}</span>` : ""}
+              <span class="cs-row-title">${esc(h.plainSummary)}</span>
+            </span>
+            ${showDone ? `<span class="cs-what-done">${esc(h.whatWasDone)}</span>` : ""}
+            ${h.whereWorking ? `<span class="cs-where-row"><span class="cs-where-pill" title="${esc(h.whereWorking)}">${esc(h.whereWorking)}</span></span>` : ""}
           </span>
           <span class="cs-row-right">
             ${Number(c.value_usd) > 0 ? `<span class="cs-val">${esc(fmtUSD(c.value_usd))}</span>` : ""}
@@ -961,6 +1044,53 @@
         <input type="search" class="cs-search" id="csQueueSearch" value="${esc(state.queueQuery)}" placeholder="Filter cases" aria-label="Filter cases" autocomplete="off">
       </div>
       ${parts.join("") || `<div class="cs-empty-box">${state.cases.length ? "No matching cases" : "No cases yet"}</div>`}
+    `;
+  }
+
+  function renderAgentsHTML(st) {
+    const jobs = Array.isArray(st.jobs_summary) && st.jobs_summary.length
+      ? st.jobs_summary
+      : (Array.isArray(st.jobs) ? st.jobs : []);
+    const activity = Array.isArray(st.recent_activity) ? st.recent_activity : [];
+
+    const jobRows = jobs.map((j) => {
+      const name = j.label || j.job_name || "";
+      const subName = j.label && j.job_name && j.label !== j.job_name ? ` <span class="dim">${esc(j.job_name)}</span>` : "";
+      const statusStr = j.running ? "running" : (j.last_status || "idle");
+      const errTip = j.last_error ? ` title="${esc(j.last_error)}"` : "";
+      return `<tr>
+        <td><b>${esc(name)}</b>${subName}</td>
+        <td class="num">${esc(fmtCadence(j.interval_sec))}</td>
+        <td${errTip}>${statusBadge(statusStr)}</td>
+        <td>${esc(j.updated_at ? fmtDT(j.updated_at) : "")}</td>
+        <td>${esc(j.next_run_at ? fmtDT(j.next_run_at) : "")}</td>
+      </tr>`;
+    }).join("");
+
+    const actRows = activity.map((ev) => {
+      const kind = String(ev.kind || "event").replace(/_/g, " ");
+      const sum = cleanText(ev.summary, cleanText(ev.case_title, ""));
+      return `<div class="cs-act-row">
+        <span>${ev.case_id ? `<button type="button" class="kill" data-cs-open="${esc(ev.case_id)}" style="padding:2px 6px">${esc(ev.case_id)}</button>` : ""}</span>
+        <span><span class="cs-badge s-dim">${esc(kind)}</span></span>
+        <span class="cs-act-sum" title="${esc(sum)}">${ev.actor ? `<b style="font:600 11.5px var(--mono);color:var(--ink)">${esc(ev.actor)}</b> · ` : ""}${esc(sum)}</span>
+        <span class="cs-act-time">${esc(fmtDT(ev.created_at))}</span>
+      </div>`;
+    }).join("");
+
+    return `
+      <div class="card">
+        <h2>Proactive Agents</h2>
+        ${jobs.length ? `<table class="cs-table">
+          <thead><tr><th>Agent / Job</th><th class="num">Cadence</th><th>Status</th><th>Last Run</th><th>Next Run</th></tr></thead>
+          <tbody>${jobRows}</tbody>
+        </table>` : `<div class="empty">No scheduled agents</div>`}
+      </div>
+
+      <div class="card">
+        <h2>Recent Activity</h2>
+        ${activity.length ? `<div class="cs-act-list">${actRows}</div>` : `<div class="empty">No recent activity</div>`}
+      </div>
     `;
   }
 
@@ -1521,6 +1651,7 @@
 
     const metaPairs = [
       ["Who", h.who],
+      ["Where", h.whereWorking || h.workspaceRel],
       ["Goal", c.goal_id],
       ["Due", c.due_at ? fmtDT(c.due_at) : ""],
       ["Defer Until", c.defer_until ? fmtDT(c.defer_until) : ""],
@@ -1597,6 +1728,45 @@
         <div class="cs-chk-list">${rows}</div>`;
     }
 
+    const sum = state.detailSummary || {};
+    const stateMD = String(sum.state_md || "").trim();
+    const deliverables = Array.isArray(sum.deliverables) ? sum.deliverables : [];
+    const proofs = Array.isArray(sum.proofs) ? sum.proofs : [];
+    const logs = Array.isArray(sum.logs) ? sum.logs : [];
+
+    const stateSectionHTML = stateMD ? `<details class="cs-fold" open>
+      <summary><span>Outcome (STATE.md)</span><span class="dim" style="text-transform:none;letter-spacing:0">${esc(sum.workspace_rel || h.workspaceRel || "")}</span></summary>
+      <div class="cs-fold-body">${renderMD(stateMD)}</div>
+    </details>` : "";
+
+    let delivSectionHTML = "";
+    if (deliverables.length || proofs.length) {
+      const delivItems = deliverables.map((d, idx) => {
+        const p = String(d.path || "");
+        const sz = fmtBytes(d.size_bytes);
+        const prev = String(d.preview || "");
+        const isMD = /\.md$/i.test(p);
+        const body = prev ? (isMD ? renderMD(prev) : `<pre class="cs-log-tail">${esc(prev)}</pre>`) : `<div class="empty">No preview</div>`;
+        return `<details class="cs-art-item" ${idx === 0 && deliverables.length === 1 ? "open" : ""}>
+          <summary><span>${esc(p)}</span><span class="dim">${esc(sz)}</span></summary>
+          <div class="cs-art-body">${body}</div>
+        </details>`;
+      }).join("");
+      const proofItems = proofs.length ? `<div class="cs-where-row" style="margin-top:${deliverables.length ? "8px" : "0"}">${proofs.map((pr) => `<span class="cs-where-pill">${esc(pr.path || "")}${pr.size_bytes ? ` (${esc(fmtBytes(pr.size_bytes))})` : ""}</span>`).join("")}</div>` : "";
+      delivSectionHTML = `<details class="cs-fold" ${deliverables.length ? "open" : ""}>
+        <summary><span>Deliverables &amp; Drafts</span><span>${deliverables.length + proofs.length}</span></summary>
+        <div class="cs-fold-body">${delivItems}${proofItems}</div>
+      </details>`;
+    }
+
+    const logsSectionHTML = logs.length ? `<details class="cs-fold">
+      <summary><span>Agent Log</span><span>${logs.length}</span></summary>
+      <div class="cs-fold-body">${logs.map((lg) => `<div class="cs-log-block">
+        <div class="cs-log-name">${esc(lg.name || "log")}</div>
+        <pre class="cs-log-tail">${esc(lg.tail || "")}</pre>
+      </div>`).join("")}</div>
+    </details>` : "";
+
     const effectsHTML = effects.length ? `<table class="cs-table">
       <thead><tr><th>Operation</th><th>Target</th><th>State</th><th>Ref</th></tr></thead>
       <tbody>${effects.map((ef) => `<tr>
@@ -1655,6 +1825,9 @@
         ${h.plainSummary && h.plainSummary !== cleanText(c.title) ? `<div class="cs-sec-head"><span>Summary</span></div><div class="cs-wal-note" style="margin-bottom:12px">${esc(h.plainSummary)}</div>` : ""}
         ${h.actionNeeded && h.uiBucket === "needs_you" ? `<div class="cs-sec-head"><span>Action Needed</span></div><div class="cs-need-action">${esc(h.actionNeeded)}</div>` : ""}
         ${detNotifs.length ? `<div class="cs-sec-head"><span>Notifications</span><span>${detNotifs.length}</span></div>${detNotifs.map((n) => renderNotifCardHTML(n, false)).join("")}` : ""}
+        ${stateSectionHTML}
+        ${delivSectionHTML}
+        ${logsSectionHTML}
         ${c.done_criteria ? `<div class="cs-sec-head"><span>Done Criteria</span></div><div class="cs-wal-note" style="margin-bottom:12px">${esc(c.done_criteria)}</div>` : ""}
         ${checklistHTML}
         <div class="cs-sec-head"><span>Effects</span><span>${effects.length}</span></div>

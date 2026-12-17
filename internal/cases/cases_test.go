@@ -1294,3 +1294,119 @@ func TestCLIStylePreApprovalRetryActionCapAndVerifierName(t *testing.T) {
 		t.Fatalf("expected human retry to reset attempts=0 -> queued, got %+v err=%v", human, err)
 	}
 }
+
+func TestVerifyCloseWithFYIAndDigestAndWorkspaceSummary(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "life-rev34")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	notifyScript := filepath.Join(dir, "notify_stub.sh")
+	if err := os.WriteFile(notifyScript, []byte("#!/bin/sh\nprintf '{\"ok\":true,\"delivered\":true,\"channel\":\"landline_notify_user\"}\\n'\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cfgYAML := fmt.Sprintf("attention_budget:\n  max_non_p0_per_day: 1\nhooks:\n  notify_cmd: %q\n", notifyScript)
+	if err := os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(cfgYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	st, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	clock := time.Date(2026, 12, 17, 15, 0, 0, 0, time.Local)
+	st.SetClock(func() time.Time { return clock })
+
+	// 1. Open, dispatch, create workspace STATE.md + draft + proof + log, exit completed, VerifyCloseWithFYI.
+	c, _, err := st.OpenCase(Case{Title: "Curate weekend shortlist", Mandate: MandateCreate})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wsDir := filepath.Join(dir, "cases", c.ID)
+	_ = os.MkdirAll(filepath.Join(wsDir, "drafts"), 0o700)
+	_ = os.MkdirAll(filepath.Join(wsDir, "proof"), 0o700)
+	_ = os.WriteFile(filepath.Join(wsDir, "STATE.md"), []byte("# Shortlist\n\n## Summary\n- Checked calendar availability and ranked **5 free-cancel options**.\n- Top choice saved in `drafts/options.md`.\n"), 0o600)
+	_ = os.WriteFile(filepath.Join(wsDir, "drafts", "options.md"), []byte("# Options\n1. Option A\n2. Option B\n"), 0o600)
+	_ = os.WriteFile(filepath.Join(wsDir, "proof", "calendar.txt"), []byte("free slots verified\n"), 0o600)
+	_ = os.WriteFile(filepath.Join(wsDir, "actor.log"), []byte("step 1 checked\nstep 2 done\n"), 0o600)
+
+	_, _ = st.DispatchCase(c.ID, "claude-code-headless", "th-fyi1", "", 3, DefaultLeaseTTL)
+	gotRunning, _ := st.GetCase(c.ID)
+	hvRun := st.BuildCaseHumanView(*gotRunning)
+	if hvRun.WhereWorking != fmt.Sprintf("Claude Code (headless) · cases/%s/actor.log", c.ID) {
+		t.Fatalf("unexpected running where_working: %q", hvRun.WhereWorking)
+	}
+	if !strings.Contains(hvRun.WhatWasDone, "Checked calendar availability") || len(hvRun.DeliverableFiles) != 2 {
+		t.Fatalf("unexpected running human view: what=%q files=%v", hvRun.WhatWasDone, hvRun.DeliverableFiles)
+	}
+
+	_, _ = st.HandleActorExit(ActorExitInput{CaseID: c.ID, Harness: "claude-code-headless", ExitStatus: ExitCompleted, ProofRef: "proof/calendar.txt"})
+	if _, err := st.VerifyCloseWithFYI(c.ID, "codex-headless", "proof/calendar.txt", "Five free-cancel options are ready for your pick."); err != nil {
+		t.Fatalf("VerifyCloseWithFYI failed: %v", err)
+	}
+
+	// Verify fyi_deliverable row queued cleanly.
+	var sev, title, body, hash string
+	_ = st.DB.QueryRow(`SELECT severity, title, body, story_hash FROM notifications WHERE case_id=?`, c.ID).Scan(&sev, &title, &body, &hash)
+	if sev != "fyi_deliverable" || title != "Ready for you: Curate weekend shortlist" || body != "Five free-cancel options are ready for your pick." || hash != "fyi:"+c.ID {
+		t.Fatalf("unexpected fyi_deliverable row: sev=%q title=%q body=%q hash=%q", sev, title, body, hash)
+	}
+
+	// Also queue a second non-p0 notification (should be capped by max_non_p0_per_day=1) AND a daily digest (MUST NOT be blocked by max_non_p0_per_day!).
+	_, _, _ = st.RecordNotification(Notification{
+		CaseID:    c.ID,
+		Severity:  "fyi_deliverable",
+		Title:     "Second FYI",
+		Body:      "Should defer under max_non_p0_per_day=1",
+		StoryHash: "fyi:second",
+	})
+	_, _, _ = st.RecordNotification(Notification{
+		Severity:  "digest",
+		Title:     "Daily Lifeline Brief",
+		Body:      "1 deliverable ready, 0 blocked.",
+		StoryHash: "digest:2026-12-17",
+	})
+
+	sh := NewShepherd(st)
+	rep, err := sh.Tick(context.Background())
+	if err != nil || rep.NotificationsSent != 2 {
+		t.Fatalf("expected 2 notifications delivered (1st fyi_deliverable + 1 digest; 2nd fyi capped), got rep=%+v err=%v", rep, err)
+	}
+	var chSecond, chDigest string
+	_ = st.DB.QueryRow(`SELECT delivered_channel FROM notifications WHERE story_hash='fyi:second'`).Scan(&chSecond)
+	_ = st.DB.QueryRow(`SELECT delivered_channel FROM notifications WHERE story_hash='digest:2026-12-17'`).Scan(&chDigest)
+	if chSecond != "" || chDigest != "landline_notify_user" {
+		t.Fatalf("expected second fyi deferred and digest delivered, got second=%q digest=%q", chSecond, chDigest)
+	}
+
+	// Digest MUST still respect quiet hours (23:00 local).
+	clock = time.Date(2026, 12, 17, 23, 0, 0, 0, time.Local)
+	_, _, _ = st.RecordNotification(Notification{
+		Severity:  "digest",
+		Title:     "Late Night Digest",
+		Body:      "Should wait for daytime",
+		StoryHash: "digest:2026-12-17-night",
+	})
+	repNight, err := sh.Tick(context.Background())
+	if err != nil || repNight.NotificationsSent != 0 {
+		t.Fatalf("expected digest deferred during quiet hours, got rep=%+v err=%v", repNight, err)
+	}
+
+	// 2. Verify ReadCaseSummary + traversal rejection + BuildJobsSummary + ListRecentActivity.
+	if _, err := st.ReadCaseSummary("../etc"); err == nil {
+		t.Fatalf("expected ReadCaseSummary to reject path traversal")
+	}
+	sum, err := st.ReadCaseSummary(c.ID)
+	if err != nil || !strings.Contains(sum.StateMD, "5 free-cancel options") || len(sum.Deliverables) != 1 || len(sum.Proofs) != 1 || len(sum.Logs) != 1 {
+		t.Fatalf("unexpected ReadCaseSummary: %+v err=%v", sum, err)
+	}
+	_ = st.UpsertJob(Job{JobName: "collector:daily_digest", IntervalSec: 3600, LastStatus: "ok"})
+	jobsSum := st.BuildJobsSummary()
+	if len(jobsSum) < 1 || jobsSum[0].Label == "" {
+		t.Fatalf("expected non-empty BuildJobsSummary, got %+v", jobsSum)
+	}
+	act := st.ListRecentActivity(15)
+	if len(act) == 0 || act[0].CaseID != c.ID {
+		t.Fatalf("expected ListRecentActivity with case %s, got %+v", c.ID, act)
+	}
+}

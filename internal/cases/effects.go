@@ -572,6 +572,12 @@ func (s *Store) HandleActorExit(in ActorExitInput) (*ActorExitOutcome, error) {
 
 // VerifyClose marks a waiting Case as done when verified by an independent (different) harness with proof.
 func (s *Store) VerifyClose(caseID, verifierHarness, proofRef string) (*Case, error) {
+	return s.VerifyCloseWithFYI(caseID, verifierHarness, proofRef, "")
+}
+
+// VerifyCloseWithFYI marks a waiting Case as done when verified by an independent (different) harness
+// with proof, and optionally queues ONE fyi_deliverable notification when fyiSummary is non-empty.
+func (s *Store) VerifyCloseWithFYI(caseID, verifierHarness, proofRef, fyiSummary string) (*Case, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c, err := s.getCaseLocked(caseID)
@@ -605,9 +611,21 @@ func (s *Store) VerifyClose(caseID, verifierHarness, proofRef string) (*Case, er
 		ModelTier:  "tier3",
 		ExitStatus: ExitCompleted,
 	})
+	detail := map[string]any{"proof_ref": proofRef, "verifier_harness": verifierHarness}
+	if cleanFYI := strings.TrimSpace(fyiSummary); cleanFYI != "" && !isRawInternalToken(cleanFYI) {
+		detail["fyi_summary"] = cleanFYI
+		_, _, _ = s.recordNotificationLocked(Notification{
+			CaseID:    c.ID,
+			Severity:  "fyi_deliverable",
+			Title:     fmt.Sprintf("Ready for you: %s", strings.TrimSpace(c.Title)),
+			Body:      cleanFYI,
+			DeepLink:  fmt.Sprintf("#lifeline/%s", c.ID),
+			StoryHash: "fyi:" + c.ID,
+		})
+	}
 	_ = s.appendEventLocked(c.ID, "verify", firstNonEmpty(verifierHarness, "verifier"),
 		"Independent close verifier confirmed proof: "+proofRef,
-		map[string]any{"proof_ref": proofRef, "verifier_harness": verifierHarness})
+		detail)
 	_ = s.renderQueueMDLocked()
 	return c, nil
 }

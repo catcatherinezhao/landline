@@ -94,7 +94,7 @@ func TestCasesCLIEndToEndAndReplayFixtures(t *testing.T) {
 	}
 	run("", "cases", "check", "--dir", lifeDir, "--item", "s1", "--status", "pass", "--evidence", "verified", "--json", opened.Case.ID)
 	run("", "cases", "exit", "--dir", lifeDir, "--status", "completed", "--harness", "codex", "--proof", "receipt:123", "--json", opened.Case.ID)
-	run("", "cases", "verify", "--dir", lifeDir, "--harness", "claude-code", "--proof", "receipt:123", "--json", opened.Case.ID)
+	run("", "cases", "verify", "--pass", "--dir", lifeDir, "--harness", "claude-code", "--proof", "receipt:123", "--fyi", "Vendor credit receipt verified and ready.", "--json", opened.Case.ID)
 	run("", "cases", "tick", "--dir", lifeDir, "--json")
 	run("", "cases", "jobs", "--dir", lifeDir, "--json")
 	// Rev 33: CLI status (human + JSON) and verify-approval.
@@ -109,7 +109,7 @@ func TestCasesCLIEndToEndAndReplayFixtures(t *testing.T) {
 	run("", "lifeline", "exit", "--dir", lifeDir, "--status", "policy_blocked", "--harness", "claude-code-headless", "--reason", "outbound_human_contact", "--detail", "Draft email ready", "--json", bCase.Case.ID)
 	run("", "lifeline", "verify-approval", bCase.Case.ID, "--dir", lifeDir, "--harness", "codex-headless", "--summary", "Verified vendor invoice discrepancy against ledger.", "--why", "Approve sending inquiry or drop.", "--json")
 	stOut := run("", "lifeline", "status", "--dir", lifeDir)
-	if !strings.Contains(stOut, "Waiting On You") || !strings.Contains(stOut, "Verified vendor invoice discrepancy") {
+	if !strings.Contains(stOut, "Waiting On You") || !strings.Contains(stOut, "Verified vendor invoice discrepancy") || !strings.Contains(stOut, "Proactive Agents & Schedules") {
 		t.Fatalf("unexpected lifeline status output:\n%s", stOut)
 	}
 	run("", "lifeline", "status", "--dir", lifeDir, "--json")

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -101,14 +102,64 @@ type NotificationSummary struct {
 	DeepLink string `json:"deep_link"`
 }
 
-// CaseHumanView projects a Case into plain-English ownership, stage bucket, and notification status.
+// CaseHumanView projects a Case into plain-English ownership, stage bucket, workspace location, and notification status.
 type CaseHumanView struct {
 	Bucket              string               `json:"bucket"` // needs_you | working_now | verifying | scheduled | done | dropped
 	WhoIsWorking        string               `json:"who_is_working"`
+	WhereWorking        string               `json:"where_working"`
+	WhatWasDone         string               `json:"what_was_done"`
+	WorkspaceRel        string               `json:"workspace_rel"`
+	DeliverableFiles    []string             `json:"deliverable_files,omitempty"`
 	PlainSummary        string               `json:"plain_summary"`
 	ActionNeeded        string               `json:"action_needed"`
 	PreApprovalVerified bool                 `json:"pre_approval_verified"`
 	LastNotified        *NotificationSummary `json:"last_notified,omitempty"`
+}
+
+// WorkspaceFilePreview describes one deliverable or proof file inside a Case workspace.
+type WorkspaceFilePreview struct {
+	Path      string `json:"path"`
+	SizeBytes int64  `json:"size_bytes"`
+	Preview   string `json:"preview,omitempty"`
+}
+
+// WorkspaceLogTail holds the last lines of an agent log inside a Case workspace.
+type WorkspaceLogTail struct {
+	Name string `json:"name"`
+	Tail string `json:"tail"`
+}
+
+// CaseWorkspaceSummary is returned by GET /v1/lifeline/{id}/summary.
+type CaseWorkspaceSummary struct {
+	CaseID       string                 `json:"case_id"`
+	WorkspaceRel string                 `json:"workspace_rel"`
+	StateMD      string                 `json:"state_md"`
+	Deliverables []WorkspaceFilePreview `json:"deliverables"`
+	Proofs       []WorkspaceFilePreview `json:"proofs"`
+	Logs         []WorkspaceLogTail     `json:"logs"`
+}
+
+// JobSummary is the UI-ready schedule and status projection for a Shepherd job or collector.
+type JobSummary struct {
+	JobName     string `json:"job_name"`
+	Label       string `json:"label"`
+	IntervalSec int    `json:"interval_sec"`
+	LastStatus  string `json:"last_status"`
+	LastError   string `json:"last_error,omitempty"`
+	UpdatedAt   string `json:"updated_at"`
+	NextRunAt   string `json:"next_run_at"`
+	Running     bool   `json:"running"`
+}
+
+// RecentActivityItem is one cross-case event item returned in status.recent_activity.
+type RecentActivityItem struct {
+	ID        int64  `json:"id"`
+	CaseID    string `json:"case_id"`
+	CaseTitle string `json:"case_title"`
+	Kind      string `json:"kind"`
+	Actor     string `json:"actor"`
+	Summary   string `json:"summary"`
+	CreatedAt string `json:"created_at"`
 }
 
 // CaseEvent is an append-only WAL / feedback record for a Case.
@@ -1286,15 +1337,20 @@ func (s *Store) BuildCaseHumanView(c Case) CaseHumanView {
 
 	view := CaseHumanView{
 		PreApprovalVerified: preApprovalVerified,
+		WorkspaceRel:        "cases/" + c.ID,
+		DeliverableFiles:    listCaseDeliverableFiles(s.Dir, c.ID, 8),
 	}
 
 	switch c.Status {
 	case StatusRunning:
 		view.Bucket = "working_now"
 		view.WhoIsWorking = fmt.Sprintf("%s — working now", prettyHarness(firstNonEmpty(c.OwnerHarness, "Agent")))
+		view.WhereWorking = fmt.Sprintf("%s · cases/%s/actor.log", prettyHarnessLocation(c.OwnerHarness), c.ID)
 	case StatusWaiting:
 		view.Bucket = "verifying"
-		view.WhoIsWorking = fmt.Sprintf("%s — verifying completion proof", prettyHarness(alternateHarness(c.OwnerHarness, "")))
+		vh := alternateHarness(c.OwnerHarness, "")
+		view.WhoIsWorking = fmt.Sprintf("%s — verifying completion proof", prettyHarness(vh))
+		view.WhereWorking = fmt.Sprintf("%s · cases/%s/verify.log", prettyHarnessLocation(vh), c.ID)
 	case StatusBlocked:
 		if latestExitStatus == ExitPolicyBlocked &&
 			!strings.EqualFold(strings.TrimSpace(latestReasonCode), "harness_refusal") &&
@@ -1308,33 +1364,42 @@ func (s *Store) BuildCaseHumanView(c Case) CaseHumanView {
 				vh = dispatchedVerifierHarness
 			}
 			view.WhoIsWorking = fmt.Sprintf("%s — fact-checking draft before asking you", prettyHarness(vh))
+			view.WhereWorking = fmt.Sprintf("%s · cases/%s/pre_approval_verify.log", prettyHarnessLocation(vh), c.ID)
 		} else {
 			view.Bucket = "needs_you"
 			view.WhoIsWorking = "Paused — waiting on YOU"
+			view.WhereWorking = fmt.Sprintf("cases/%s/", c.ID)
 		}
 	case StatusQueued:
 		if c.DeferUntil != "" && c.DeferUntil > nowStr {
 			view.Bucket = "scheduled"
 			view.WhoIsWorking = fmt.Sprintf("Scheduled — wakes %s", formatShortDate(c.DeferUntil))
+			view.WhereWorking = fmt.Sprintf("cases/%s/", c.ID)
 		} else if c.NextCheckAt != "" && c.NextCheckAt > nowStr && latestSkipOwnedRef != "" {
 			view.Bucket = "scheduled"
 			view.WhoIsWorking = fmt.Sprintf("Handled by existing thread (%s)", latestSkipOwnedRef)
+			view.WhereWorking = fmt.Sprintf("External thread · %s", latestSkipOwnedRef)
 		} else {
 			view.Bucket = "working_now"
 			view.WhoIsWorking = "Queued — starting on next tick"
+			view.WhereWorking = fmt.Sprintf("cases/%s/", c.ID)
 		}
 	case StatusProposed:
 		view.Bucket = "needs_you"
 		view.WhoIsWorking = "Proposed — waiting on YOU"
+		view.WhereWorking = fmt.Sprintf("cases/%s/", c.ID)
 	case StatusDone:
 		view.Bucket = "done"
 		view.WhoIsWorking = "Completed (verified)"
+		view.WhereWorking = fmt.Sprintf("cases/%s/", c.ID)
 	case StatusDropped:
 		view.Bucket = "dropped"
 		view.WhoIsWorking = "Closed / dropped"
+		view.WhereWorking = fmt.Sprintf("cases/%s/", c.ID)
 	default:
 		view.Bucket = "working_now"
 		view.WhoIsWorking = prettyHarness(c.OwnerHarness)
+		view.WhereWorking = fmt.Sprintf("cases/%s/", c.ID)
 	}
 
 	// Plain-English summary: approval_verified.summary -> verify summary -> exit.detail -> cleaned title.
@@ -1348,6 +1413,13 @@ func (s *Store) BuildCaseHumanView(c Case) CaseHumanView {
 		view.PlainSummary = strings.TrimSpace(stripRawTokenPrefix(latestExitDetail))
 	default:
 		view.PlainSummary = strings.TrimSpace(c.Title)
+	}
+
+	// WhatWasDone: prefer concise plain-English summary from cases/<id>/STATE.md, falling back to PlainSummary.
+	if stateSummary := extractCaseStateSummary(s.Dir, c.ID); stateSummary != "" && !isRawInternalToken(stateSummary) {
+		view.WhatWasDone = stateSummary
+	} else {
+		view.WhatWasDone = view.PlainSummary
 	}
 
 	// Action needed (only when human action is required).
@@ -1417,6 +1489,378 @@ func (s *Store) BuildCasesOverview(limit int) ([]Case, map[string]int) {
 		return list[i].UpdatedAt > list[j].UpdatedAt
 	})
 	return list, counts
+}
+
+// IsValidCaseID strictly validates a Case ID for safe filesystem path construction (no traversal).
+func IsValidCaseID(id string) bool {
+	id = strings.TrimSpace(id)
+	if id == "" || len(id) > 64 {
+		return false
+	}
+	for i, r := range id {
+		ok := (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || (i > 0 && (r == '-' || r == '_'))
+		if !ok {
+			return false
+		}
+	}
+	return true
+}
+
+func prettyHarnessLocation(h string) string {
+	low := strings.ToLower(strings.TrimSpace(h))
+	switch low {
+	case "claude-code-headless":
+		return "Claude Code (headless)"
+	case "claude-code", "claude", "claude-desktop":
+		return "Claude Code"
+	case "codex-headless":
+		return "Codex (headless)"
+	case "codex":
+		return "Codex"
+	case "antigravity-headless":
+		return "Antigravity (headless)"
+	case "antigravity", "antigravity-app", "antigravity-cli", "agy":
+		return "Antigravity"
+	case "":
+		return "Agent"
+	default:
+		return prettyHarness(h)
+	}
+}
+
+func listCaseDeliverableFiles(dir, caseID string, maxFiles int) []string {
+	if !IsValidCaseID(caseID) || maxFiles <= 0 {
+		return nil
+	}
+	base := filepath.Join(ExpandDir(dir), "cases", caseID)
+	var out []string
+	for _, sub := range []string{"drafts", "proof"} {
+		entries, err := os.ReadDir(filepath.Join(base, sub))
+		if err != nil {
+			continue
+		}
+		names := make([]string, 0, len(entries))
+		for _, e := range entries {
+			if e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+				continue
+			}
+			names = append(names, e.Name())
+		}
+		sort.Strings(names)
+		for _, n := range names {
+			out = append(out, sub+"/"+n)
+			if len(out) >= maxFiles {
+				return out
+			}
+		}
+	}
+	return out
+}
+
+func cleanMarkdownLine(s string) string {
+	s = strings.TrimSpace(s)
+	s = strings.TrimLeft(s, "-*•> ")
+	s = strings.ReplaceAll(s, "**", "")
+	s = strings.ReplaceAll(s, "__", "")
+	s = strings.ReplaceAll(s, "`", "")
+	s = strings.Join(strings.Fields(s), " ")
+	return strings.TrimSpace(s)
+}
+
+func extractCaseStateSummary(dir, caseID string) string {
+	if !IsValidCaseID(caseID) {
+		return ""
+	}
+	raw, err := os.ReadFile(filepath.Join(ExpandDir(dir), "cases", caseID, "STATE.md"))
+	if err != nil || len(raw) == 0 {
+		return ""
+	}
+	lines := strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n")
+	inFence := false
+	inFrontmatter := false
+	inPrioritySec := false
+	var priorityLines []string
+	var fallbackLines []string
+
+	for i, ln := range lines {
+		trim := strings.TrimSpace(ln)
+		if i == 0 && trim == "---" {
+			inFrontmatter = true
+			continue
+		}
+		if inFrontmatter {
+			if trim == "---" {
+				inFrontmatter = false
+			}
+			continue
+		}
+		if strings.HasPrefix(trim, "```") {
+			inFence = !inFence
+			continue
+		}
+		if inFence || trim == "" || strings.HasPrefix(trim, "<!--") || strings.HasPrefix(trim, "|---") || trim == "---" {
+			continue
+		}
+		if strings.HasPrefix(trim, "#") {
+			lowH := strings.ToLower(strings.TrimSpace(strings.TrimLeft(trim, "#")))
+			inPrioritySec = strings.Contains(lowH, "status") ||
+				strings.Contains(lowH, "summary") ||
+				strings.Contains(lowH, "outcome") ||
+				strings.Contains(lowH, "finding") ||
+				strings.Contains(lowH, "deliverable") ||
+				strings.Contains(lowH, "result")
+			continue
+		}
+		if strings.HasPrefix(trim, "|") {
+			continue
+		}
+		clean := cleanMarkdownLine(trim)
+		if clean == "" || isRawInternalToken(clean) {
+			continue
+		}
+		low := strings.ToLower(clean)
+		if strings.HasPrefix(low, "case:") || strings.HasPrefix(low, "updated:") || strings.HasPrefix(low, "mandate:") {
+			continue
+		}
+		if inPrioritySec && len(priorityLines) < 2 {
+			priorityLines = append(priorityLines, clean)
+		} else if len(fallbackLines) < 2 {
+			fallbackLines = append(fallbackLines, clean)
+		}
+	}
+
+	picked := priorityLines
+	if len(picked) == 0 {
+		picked = fallbackLines
+	}
+	if len(picked) == 0 {
+		return ""
+	}
+	joined := strings.Join(picked, " ")
+	if len(joined) > 260 {
+		joined = strings.TrimSpace(joined[:257]) + "..."
+	}
+	return joined
+}
+
+func readTailBytes(path string, maxChars int) string {
+	data, err := os.ReadFile(path)
+	if err != nil || len(data) == 0 {
+		return ""
+	}
+	s := strings.TrimSpace(string(data))
+	if len(s) > maxChars {
+		s = s[len(s)-maxChars:]
+		if nl := strings.IndexByte(s, '\n'); nl >= 0 && nl < 200 {
+			s = s[nl+1:]
+		}
+	}
+	return strings.TrimSpace(s)
+}
+
+func isPreviewableTextExt(name string) bool {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".md", ".txt", ".json", ".yaml", ".yml", ".csv", ".log":
+		return true
+	default:
+		return false
+	}
+}
+
+// ReadCaseSummary safely reads STATE.md, drafts/* previews, proof/* metadata, and recent agent log tails
+// for a single validated Case workspace under <dir>/cases/<caseID>/.
+func (s *Store) ReadCaseSummary(caseID string) (*CaseWorkspaceSummary, error) {
+	if !IsValidCaseID(caseID) {
+		return nil, fmt.Errorf("invalid case id %q", caseID)
+	}
+	casesRoot := filepath.Clean(filepath.Join(ExpandDir(s.Dir), "cases"))
+	wsDir := filepath.Clean(filepath.Join(casesRoot, caseID))
+	relCheck, err := filepath.Rel(casesRoot, wsDir)
+	if err != nil || strings.HasPrefix(relCheck, "..") || filepath.IsAbs(relCheck) {
+		return nil, fmt.Errorf("invalid workspace path for %q", caseID)
+	}
+
+	out := &CaseWorkspaceSummary{
+		CaseID:       caseID,
+		WorkspaceRel: "cases/" + caseID,
+		Deliverables: []WorkspaceFilePreview{},
+		Proofs:       []WorkspaceFilePreview{},
+		Logs:         []WorkspaceLogTail{},
+	}
+
+	if b, err := os.ReadFile(filepath.Join(wsDir, "STATE.md")); err == nil {
+		txt := string(b)
+		if len(txt) > 4000 {
+			txt = txt[:4000] + "\n...[truncated]"
+		}
+		out.StateMD = txt
+	}
+
+	if entries, err := os.ReadDir(filepath.Join(wsDir, "drafts")); err == nil {
+		names := make([]string, 0, len(entries))
+		for _, e := range entries {
+			if !e.IsDir() && !strings.HasPrefix(e.Name(), ".") {
+				names = append(names, e.Name())
+			}
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			full := filepath.Join(wsDir, "drafts", name)
+			info, serr := os.Stat(full)
+			if serr != nil {
+				continue
+			}
+			item := WorkspaceFilePreview{
+				Path:      "drafts/" + name,
+				SizeBytes: info.Size(),
+			}
+			if isPreviewableTextExt(name) {
+				if b, rerr := os.ReadFile(full); rerr == nil {
+					pv := string(b)
+					if len(pv) > 3000 {
+						pv = pv[:3000] + "\n...[truncated]"
+					}
+					item.Preview = pv
+				}
+			}
+			out.Deliverables = append(out.Deliverables, item)
+		}
+	}
+
+	if entries, err := os.ReadDir(filepath.Join(wsDir, "proof")); err == nil {
+		names := make([]string, 0, len(entries))
+		for _, e := range entries {
+			if !e.IsDir() && !strings.HasPrefix(e.Name(), ".") {
+				names = append(names, e.Name())
+			}
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			full := filepath.Join(wsDir, "proof", name)
+			info, serr := os.Stat(full)
+			if serr != nil {
+				continue
+			}
+			out.Proofs = append(out.Proofs, WorkspaceFilePreview{
+				Path:      "proof/" + name,
+				SizeBytes: info.Size(),
+			})
+		}
+	}
+
+	for _, logName := range []string{"actor.log", "verify.log", "pre_approval_verify.log", "diagnose.log"} {
+		if tail := readTailBytes(filepath.Join(wsDir, logName), 2500); tail != "" {
+			out.Logs = append(out.Logs, WorkspaceLogTail{Name: logName, Tail: tail})
+		}
+	}
+	return out, nil
+}
+
+func humanizeJobLabel(jobName string) string {
+	raw := strings.TrimSpace(jobName)
+	switch strings.ToLower(raw) {
+	case "shepherd":
+		return "Shepherd Loop"
+	case "backup":
+		return "Daily Backup"
+	case "backfill":
+		return "Historical Backfill"
+	}
+	raw = strings.TrimPrefix(raw, "collector:")
+	parts := strings.FieldsFunc(raw, func(r rune) bool { return r == '_' || r == '-' || r == ':' })
+	for i, p := range parts {
+		if p != "" {
+			parts[i] = strings.ToUpper(p[:1]) + p[1:]
+		}
+	}
+	if len(parts) == 0 {
+		return jobName
+	}
+	return strings.Join(parts, " ")
+}
+
+// BuildJobsSummary returns a clean sorted schedule and status summary of Shepherd & collector jobs.
+func (s *Store) BuildJobsSummary() []JobSummary {
+	jobs, err := s.ListJobs()
+	if err != nil {
+		return []JobSummary{}
+	}
+	out := make([]JobSummary, 0, len(jobs))
+	for _, j := range jobs {
+		running := j.LastStatus == "running" && j.LockPID > 1 && syscall.Kill(j.LockPID, 0) == nil
+		out = append(out, JobSummary{
+			JobName:     j.JobName,
+			Label:       humanizeJobLabel(j.JobName),
+			IntervalSec: j.IntervalSec,
+			LastStatus:  j.LastStatus,
+			LastError:   j.LastError,
+			UpdatedAt:   j.UpdatedAt,
+			NextRunAt:   j.NextRunAt,
+			Running:     running,
+		})
+	}
+	jobRank := func(name string) int {
+		switch {
+		case name == "shepherd":
+			return 0
+		case strings.HasPrefix(name, "collector:"):
+			return 1
+		case name == "backup":
+			return 2
+		default:
+			return 3
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		ri, rj := jobRank(out[i].JobName), jobRank(out[j].JobName)
+		if ri != rj {
+			return ri < rj
+		}
+		return out[i].Label < out[j].Label
+	})
+	return out
+}
+
+// ListRecentActivity returns the last limit meaningful cross-case events (most recent first).
+func (s *Store) ListRecentActivity(limit int) []RecentActivityItem {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if limit <= 0 || limit > 100 {
+		limit = 15
+	}
+	rows, err := s.DB.Query(`SELECT e.id, e.case_id, COALESCE(c.title, ''), e.kind, e.actor, e.summary, e.created_at
+		FROM case_events e
+		LEFT JOIN cases c ON c.id = e.case_id
+		ORDER BY e.id DESC LIMIT ?`, limit*4)
+	if err != nil {
+		return []RecentActivityItem{}
+	}
+	defer rows.Close()
+	out := make([]RecentActivityItem, 0, limit)
+	lastKey := ""
+	for rows.Next() {
+		var it RecentActivityItem
+		if err := rows.Scan(&it.ID, &it.CaseID, &it.CaseTitle, &it.Kind, &it.Actor, &it.Summary, &it.CreatedAt); err != nil {
+			continue
+		}
+		if it.Kind == "lease_nudge" {
+			continue
+		}
+		key := it.CaseID + "|" + it.Kind + "|" + it.Summary
+		if it.Kind == "dispatch_skip" && key == lastKey {
+			continue
+		}
+		lastKey = key
+		it.Summary = stripRawTokenPrefix(it.Summary)
+		if isRawInternalToken(it.Summary) {
+			it.Summary = it.CaseTitle
+		}
+		out = append(out, it)
+		if len(out) >= limit {
+			break
+		}
+	}
+	return out
 }
 
 // ---- Improvements (Dual-Track: private | landline_infra) ----

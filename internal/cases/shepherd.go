@@ -912,7 +912,7 @@ func (sh *Shepherd) deliverPendingNotifications(ctx context.Context, cfg Config,
 
 	sh.Store.mu.Lock()
 	var sentToday int
-	_ = sh.Store.DB.QueryRow(`SELECT COUNT(*) FROM notifications WHERE severity != 'p0_now' AND delivered_channel != '' AND delivered_channel NOT LIKE 'skipped%' AND created_at >= ?`, dayStart).Scan(&sentToday)
+	_ = sh.Store.DB.QueryRow(`SELECT COUNT(*) FROM notifications WHERE severity NOT IN ('p0_now','digest') AND delivered_channel != '' AND delivered_channel NOT LIKE 'skipped%' AND created_at >= ?`, dayStart).Scan(&sentToday)
 	rows, err := sh.Store.DB.Query(`SELECT id, short_id, case_id, story_hash, severity, title, body, deep_link, delivered_channel, read_at, created_at
 		FROM notifications WHERE delivered_channel = '' AND created_at >= ? ORDER BY id ASC LIMIT 20`, since24)
 	if err != nil {
@@ -933,7 +933,14 @@ func (sh *Shepherd) deliverPendingNotifications(ctx context.Context, cfg Config,
 	inQuiet := localHour >= 22 || localHour < 8
 	sent := 0
 	for _, n := range pending {
-		if n.Severity != PriorityP0Now && (sentToday >= maxNonP0 || inQuiet) {
+		if n.Severity == PriorityP0Now {
+			// p0_now always breaks through 24/7.
+		} else if n.Severity == "digest" {
+			// Daily digest has its own 1/day story_hash dedupe and respects quiet hours, without being blocked by maxNonP0.
+			if inQuiet {
+				continue
+			}
+		} else if sentToday >= maxNonP0 || inQuiet {
 			continue
 		}
 		var ch string
@@ -1005,7 +1012,7 @@ func (sh *Shepherd) deliverPendingNotifications(ctx context.Context, cfg Config,
 			sh.Store.mu.Unlock()
 			if !skipped {
 				sent++
-				if n.Severity != PriorityP0Now {
+				if n.Severity != PriorityP0Now && n.Severity != "digest" {
 					sentToday++
 				}
 			}

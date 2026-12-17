@@ -147,8 +147,10 @@ func (s *Server) buildCasesStatus() map[string]any {
 			"done":        0,
 			"dropped":     0,
 		},
-		"cases_overview": []cases.Case{},
-		"notifications":  []cases.NotificationSummary{},
+		"cases_overview":  []cases.Case{},
+		"notifications":   []cases.NotificationSummary{},
+		"jobs_summary":    []cases.JobSummary{},
+		"recent_activity": []cases.RecentActivityItem{},
 	}
 
 	if !enabled || !dbExists {
@@ -180,6 +182,8 @@ func (s *Server) buildCasesStatus() map[string]any {
 	if notifs, nerr := st.ListNotifications("", 30); nerr == nil {
 		out["notifications"] = notifs
 	}
+	out["jobs_summary"] = st.BuildJobsSummary()
+	out["recent_activity"] = st.ListRecentActivity(15)
 	if jobs, jerr := st.ListJobs(); jerr == nil {
 		out["jobs"] = jobs
 	} else {
@@ -447,6 +451,10 @@ func (s *Server) casesItem(w http.ResponseWriter, r *http.Request) {
 	}
 	parts := strings.Split(rel, "/")
 	id := parts[0]
+	if strings.Contains(r.URL.RawPath, "..") || strings.Contains(rel, "..") {
+		fail(w, 400, "invalid case id", "case id must contain only letters, digits, hyphens, and underscores")
+		return
+	}
 
 	st, err := s.openCasesStore()
 	if err != nil {
@@ -454,6 +462,29 @@ func (s *Server) casesItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer st.Close()
+
+	// GET /v1/lifeline/{id}/summary (and /v1/cases/{id}/summary)
+	if len(parts) == 2 && parts[1] == "summary" {
+		if r.Method != http.MethodGet {
+			fail(w, 405, "use GET", "")
+			return
+		}
+		if !cases.IsValidCaseID(id) {
+			fail(w, 400, "invalid case id", "case id must contain only letters, digits, hyphens, and underscores")
+			return
+		}
+		if _, gerr := st.GetCase(id); gerr != nil {
+			fail(w, 404, gerr.Error(), "")
+			return
+		}
+		sum, serr := st.ReadCaseSummary(id)
+		if serr != nil {
+			fail(w, 400, serr.Error(), "")
+			return
+		}
+		writeJSON(w, 200, sum)
+		return
+	}
 
 	// POST /v1/cases/{id}/action
 	if len(parts) == 2 && parts[1] == "action" {

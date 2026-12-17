@@ -1,6 +1,7 @@
 package api
 
 import (
+	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
@@ -251,6 +252,33 @@ func TestCasesHTTPAndMCPContract(t *testing.T) {
 	}
 	if _, ok := llStatus["cases_overview"].([]any); !ok {
 		t.Fatalf("expected cases_overview in /v1/lifeline/status, got %v", llStatus)
+	}
+	if _, ok := llStatus["jobs_summary"].([]any); !ok {
+		t.Fatalf("expected jobs_summary in /v1/lifeline/status, got %v", llStatus)
+	}
+	if _, ok := llStatus["recent_activity"].([]any); !ok {
+		t.Fatalf("expected recent_activity in /v1/lifeline/status, got %v", llStatus)
+	}
+	// Rev 34: Verify GET /v1/lifeline/{id}/summary and path traversal rejection.
+	wsDir := filepath.Join(lifeDir, "cases", caseID)
+	_ = os.MkdirAll(filepath.Join(wsDir, "drafts"), 0o700)
+	_ = os.MkdirAll(filepath.Join(wsDir, "proof"), 0o700)
+	_ = os.WriteFile(filepath.Join(wsDir, "STATE.md"), []byte("# Case\n\n## Status\nDraft renewal discount comparison complete.\n"), 0o600)
+	_ = os.WriteFile(filepath.Join(wsDir, "drafts", "renewal.md"), []byte("# Draft\nRequest 15% discount.\n"), 0o600)
+	_ = os.WriteFile(filepath.Join(wsDir, "proof", "quote.txt"), []byte("quote ref 1\n"), 0o600)
+	_ = os.WriteFile(filepath.Join(wsDir, "actor.log"), []byte("line 1\nline 2\n"), 0o600)
+
+	code, sumResp, _ := e.do("GET", "/v1/lifeline/"+caseID+"/summary", e.s.Admin, nil)
+	if code != 200 || sumResp["case_id"] != caseID || len(sumResp["deliverables"].([]any)) != 1 || len(sumResp["proofs"].([]any)) != 1 || len(sumResp["logs"].([]any)) != 1 {
+		t.Fatalf("GET /v1/lifeline/%s/summary failed: code=%d body=%v", caseID, code, sumResp)
+	}
+	code, _, _ = e.do("GET", "/v1/lifeline/..%2Fsecret/summary", e.s.Admin, nil)
+	if code != 400 {
+		t.Fatalf("expected 400 for traversal case id on /summary, got %d", code)
+	}
+	code, _, _ = e.do("GET", "/v1/lifeline/L-9999/summary", e.s.Admin, nil)
+	if code != 404 {
+		t.Fatalf("expected 404 for unknown case id on /summary, got %d", code)
 	}
 	code, llList, _ := e.do("GET", "/v1/lifeline/list", e.s.Admin, nil)
 	if code != 200 || len(llList["cases"].([]any)) == 0 {
