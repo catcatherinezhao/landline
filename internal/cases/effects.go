@@ -471,6 +471,7 @@ func (s *Store) HandleActorExit(in ActorExitInput) (*ActorExitOutcome, error) {
 			}
 		}
 		c.Status = StatusBlocked
+		c.OwnerHarness = firstNonEmpty(in.Harness, c.OwnerHarness)
 		c.LeaseExpiresAt = ""
 		out.NewStatus = c.Status
 		out.NextAction = "needs_user"
@@ -501,6 +502,7 @@ func (s *Store) HandleActorExit(in ActorExitInput) (*ActorExitOutcome, error) {
 
 	case ExitMissingFact, ExitAuthRequired:
 		c.Status = StatusBlocked
+		c.OwnerHarness = firstNonEmpty(in.Harness, c.OwnerHarness)
 		c.LeaseExpiresAt = ""
 		out.NewStatus = c.Status
 		out.NextAction = "needs_user"
@@ -542,22 +544,27 @@ func (s *Store) HandleActorExit(in ActorExitInput) (*ActorExitOutcome, error) {
 			"suggested_harness": out.SuggestedHarness,
 		})
 	if c.Status == StatusBlocked && out.NextAction == "needs_user" {
-		reason := firstNonEmpty(in.ReasonCode, in.ExitStatus)
-		body := reason
-		if detail := strings.TrimSpace(in.Detail); detail != "" {
-			if len(detail) > 240 {
-				detail = detail[:240]
+		cfg := LoadConfig(s.Dir)
+		// When a verifier hook is configured, defer needs_approval notifications for policy_blocked
+		// until Shepherd's Pre-Approval Cross-Family Verification Gate verifies the facts and draft!
+		if in.ExitStatus != ExitPolicyBlocked || strings.TrimSpace(cfg.VerifyCmd) == "" {
+			reason := firstNonEmpty(in.ReasonCode, in.ExitStatus)
+			body := reason
+			if detail := strings.TrimSpace(in.Detail); detail != "" {
+				if len(detail) > 240 {
+					detail = detail[:240]
+				}
+				body = reason + ": " + detail
 			}
-			body = reason + ": " + detail
+			_, _, _ = s.recordNotificationLocked(Notification{
+				CaseID:    c.ID,
+				Severity:  "needs_approval",
+				Title:     fmt.Sprintf("Approval needed: %s", c.Title),
+				Body:      body,
+				DeepLink:  fmt.Sprintf("#lifeline/%s", c.ID),
+				StoryHash: fmt.Sprintf("blocked:%s:%s", c.ID, reason),
+			})
 		}
-		_, _, _ = s.recordNotificationLocked(Notification{
-			CaseID:    c.ID,
-			Severity:  "needs_approval",
-			Title:     fmt.Sprintf("Approval needed: %s", c.Title),
-			Body:      body,
-			DeepLink:  fmt.Sprintf("#lifeline/%s", c.ID),
-			StoryHash: fmt.Sprintf("blocked:%s:%s", c.ID, reason),
-		})
 	}
 	_ = s.renderQueueMDLocked()
 	return out, nil
@@ -601,6 +608,117 @@ func (s *Store) VerifyClose(caseID, verifierHarness, proofRef string) (*Case, er
 	_ = s.appendEventLocked(c.ID, "verify", firstNonEmpty(verifierHarness, "verifier"),
 		"Independent close verifier confirmed proof: "+proofRef,
 		map[string]any{"proof_ref": proofRef, "verifier_harness": verifierHarness})
+	_ = s.renderQueueMDLocked()
+	return c, nil
+}
+
+// VerifyApproval records an independent cross-family Pre-Approval Verification pass on a blocked Case
+// and queues ONE verified plain-English needs_approval notification (never raw internal tokens).
+func (s *Store) VerifyApproval(caseID, verifierHarness, summary, whyNeeded, reasonCode string) (*Case, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, err := s.getCaseLocked(caseID)
+	if err != nil {
+		return nil, err
+	}
+	verifierHarness = strings.TrimSpace(verifierHarness)
+	if c.OwnerHarness != "" && verifierHarness != "" && harnessFamily(c.OwnerHarness) == harnessFamily(verifierHarness) {
+		return nil, fmt.Errorf("pre-approval verifier (%s) must be a different provider family than actor (%s)", verifierHarness, c.OwnerHarness)
+	}
+	summary = strings.TrimSpace(summary)
+	whyNeeded = strings.TrimSpace(whyNeeded)
+	reasonCode = strings.TrimSpace(reasonCode)
+	if summary == "" || isRawInternalToken(summary) {
+		summary = strings.TrimSpace(c.Title)
+	}
+	if isRawInternalToken(whyNeeded) {
+		whyNeeded = ""
+	}
+
+	var latestExitID int64
+	_ = s.DB.QueryRow(`SELECT COALESCE(MAX(id), 0) FROM case_events WHERE case_id=? AND kind='exit'`, c.ID).Scan(&latestExitID)
+
+	_ = s.appendEventLocked(c.ID, "approval_verified", firstNonEmpty(verifierHarness, "verifier"),
+		summary,
+		map[string]any{
+			"verifier":      verifierHarness,
+			"summary":       summary,
+			"why_needed":    whyNeeded,
+			"reason_code":   reasonCode,
+			"exit_event_id": latestExitID,
+		})
+
+	body := strings.TrimSpace(summary)
+	if whyNeeded != "" && !strings.Contains(strings.ToLower(body), strings.ToLower(whyNeeded)) {
+		body = strings.TrimSpace(body + " " + whyNeeded)
+	}
+	title := strings.TrimSpace(c.Title)
+	if len(title) > 90 {
+		title = strings.TrimSpace(title[:90]) + "..."
+	}
+	_, _, _ = s.recordNotificationLocked(Notification{
+		CaseID:    c.ID,
+		Severity:  "needs_approval",
+		Title:     fmt.Sprintf("Lifeline #%s: %s", c.ID, title),
+		Body:      body,
+		DeepLink:  fmt.Sprintf("#lifeline/%s", c.ID),
+		StoryHash: fmt.Sprintf("approval_verified:%s:%d", c.ID, latestExitID),
+	})
+	_ = s.renderQueueMDLocked()
+	return c, nil
+}
+
+// RejectPreApproval handles a cross-family pre-approval verifier rejection:
+// bounces the Case back to queued on an alternate harness up to a 3-attempt cap;
+// at attempt 3, keeps StatusBlocked and logs max verifier retries so Diagnosis runs once.
+func (s *Store) RejectPreApproval(caseID, verifierHarness, reason string) (*Case, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, err := s.getCaseLocked(caseID)
+	if err != nil {
+		return nil, err
+	}
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		reason = "pre-approval fact-check rejected draft"
+	}
+	actor := firstNonEmpty(strings.TrimSpace(verifierHarness), "pre-approval-verifier")
+	now := s.nowStamp()
+	c.Attempts++
+	c.DeferUntil = ""
+	c.NextCheckAt = ""
+	c.LeaseExpiresAt = ""
+	c.OwnerThreadID = ""
+
+	detail := map[string]any{
+		"action":   "retry",
+		"source":   "pre-approval-verifier",
+		"attempts": c.Attempts,
+		"note":     reason,
+	}
+	var summary string
+	if c.Attempts >= 3 {
+		c.Status = StatusBlocked
+		summary = fmt.Sprintf("Reached max verifier retries (%d); needs human review: %s", c.Attempts, reason)
+	} else {
+		c.Status = StatusQueued
+		c.OwnerHarness = alternateHarness(c.OwnerHarness, "")
+		detail["rotated_harness"] = c.OwnerHarness
+		summary = fmt.Sprintf("pre-approval-verifier retry (attempt %d/3): %s", c.Attempts, reason)
+	}
+	c.UpdatedAt = now
+	if _, err := s.DB.Exec(`UPDATE cases SET status=?, defer_until=?, owner_harness=?, owner_thread_id=?,
+		lease_expires_at=?, next_check_at=?, attempts=?, updated_at=? WHERE id=?`,
+		c.Status, c.DeferUntil, c.OwnerHarness, c.OwnerThreadID, c.LeaseExpiresAt, c.NextCheckAt, c.Attempts, c.UpdatedAt, c.ID); err != nil {
+		return nil, err
+	}
+	_ = s.appendEventLocked(c.ID, "status_change", actor, summary, detail)
+	if c.Status == StatusBlocked {
+		// Prevent triggerPendingVerifiers from re-firing pre_approval on the capped blocked Case.
+		_ = s.appendEventLocked(c.ID, "pre_approval_verify_dispatched", "shepherd",
+			"Pre-approval verifier reached max retries (3); handing off to diagnosis",
+			map[string]any{"attempts": c.Attempts, "reason": reason})
+	}
 	_ = s.renderQueueMDLocked()
 	return c, nil
 }

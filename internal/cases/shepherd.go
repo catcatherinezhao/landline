@@ -314,10 +314,11 @@ type Shepherd struct {
 	LeaseTTL       time.Duration
 	IgnoreConfig   bool // set true in deterministic replay fixtures
 	SyncCollectors bool // set true in tests to run due collectors synchronously
-	NudgeFunc      func(ctx context.Context, c Case) error
-	VerifyFunc     func(ctx context.Context, c Case, proofRef string) error
-	DiagnoseFunc   func(ctx context.Context, c Case, reason string) error
-	NotifyFunc     func(ctx context.Context, n Notification) (channel string, err error)
+	NudgeFunc             func(ctx context.Context, c Case) error
+	VerifyFunc            func(ctx context.Context, c Case, proofRef string) error
+	PreApprovalVerifyFunc func(ctx context.Context, c Case, reasonCode, detail string) (verified bool, action, summary, whyNeeded, reason, harness string, err error)
+	DiagnoseFunc          func(ctx context.Context, c Case, reason string) error
+	NotifyFunc            func(ctx context.Context, n Notification) (channel string, err error)
 	DispatchFn     func(ctx context.Context, c Case) (harness, threadID, chromeProfile string, err error)
 
 	collectorMu  sync.Mutex
@@ -437,8 +438,8 @@ func (sh *Shepherd) Tick(ctx context.Context) (TickReport, error) {
 	// 5. Evaluate active absence expectations past expected_by + tolerance_sec.
 	rep.ExpectationsFired = sh.evaluateAbsenceExpectations(now)
 
-	// 6. Trigger independent cross-harness Close Verifier on waiting cases that completed with proof.
-	if sh.VerifyFunc != nil || (!sh.IgnoreConfig && cfg.VerifyCmd != "") {
+	// 6. Trigger independent cross-harness Close Verifier (waiting) and Pre-Approval Verifier (blocked policy_blocked).
+	if sh.VerifyFunc != nil || sh.PreApprovalVerifyFunc != nil || (!sh.IgnoreConfig && cfg.VerifyCmd != "") {
 		rep.VerifiersTriggered = sh.triggerPendingVerifiers(ctx, cfg)
 	}
 
@@ -580,86 +581,222 @@ func (sh *Shepherd) runNudgeCmd(ctx context.Context, cmdStr string, c Case) erro
 }
 
 func (sh *Shepherd) triggerPendingVerifiers(ctx context.Context, cfg Config) int {
-	waiting, err := sh.Store.ListCases(CaseFilter{Status: StatusWaiting, Limit: 50})
-	if err != nil {
-		return 0
-	}
 	triggered := 0
-	for _, c := range waiting {
-		evs, _ := sh.Store.ListEvents(c.ID, 200)
-		var latestCompletedExitID int64
-		var latestVerifyID int64
-		var completedProof string
-		for _, ev := range evs {
-			if (ev.Kind == "verify" || ev.Kind == "verify_dispatched") && ev.ID > latestVerifyID {
-				latestVerifyID = ev.ID
-			}
-			if ev.Kind == "exit" {
-				var d map[string]any
-				if json.Unmarshal([]byte(ev.DetailJSON), &d) == nil && d["exit_status"] == ExitCompleted {
-					if ev.ID > latestCompletedExitID {
-						latestCompletedExitID = ev.ID
-						if pr, ok := d["proof_ref"].(string); ok && pr != "" {
-							completedProof = pr
-						} else {
-							completedProof = "completed"
+	// Pass A: Close Verification on StatusWaiting cases.
+	if sh.VerifyFunc != nil || (!sh.IgnoreConfig && cfg.VerifyCmd != "") {
+		waiting, err := sh.Store.ListCases(CaseFilter{Status: StatusWaiting, Limit: 50})
+		if err == nil {
+			for _, c := range waiting {
+				evs, _ := sh.Store.ListEvents(c.ID, 200)
+				var latestCompletedExitID int64
+				var latestVerifyID int64
+				var completedProof string
+				for _, ev := range evs {
+					if (ev.Kind == "verify" || ev.Kind == "verify_dispatched") && ev.ID > latestVerifyID {
+						latestVerifyID = ev.ID
+					}
+					if ev.Kind == "exit" {
+						var d map[string]any
+						if json.Unmarshal([]byte(ev.DetailJSON), &d) == nil && d["exit_status"] == ExitCompleted {
+							if ev.ID > latestCompletedExitID {
+								latestCompletedExitID = ev.ID
+								if pr, ok := d["proof_ref"].(string); ok && pr != "" {
+									completedProof = pr
+								} else {
+									completedProof = "completed"
+								}
+							}
 						}
 					}
 				}
+				if latestCompletedExitID == 0 || completedProof == "" || latestVerifyID > latestCompletedExitID {
+					continue
+				}
+				var verr error
+				var verifyOut bytes.Buffer
+				if sh.VerifyFunc != nil {
+					verr = sh.VerifyFunc(ctx, c, completedProof)
+				} else if cfg.VerifyCmd != "" {
+					tctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+					payload, _ := json.Marshal(map[string]any{
+						"verify_mode":       "close",
+						"case":              c,
+						"proof_ref":         completedProof,
+						"suggested_harness": alternateHarness(c.OwnerHarness, ""),
+					})
+					cmd := exec.CommandContext(tctx, "/bin/sh", "-c", cfg.VerifyCmd)
+					cmd.Dir = sh.Store.Dir
+					cmd.Stdin = bytes.NewReader(payload)
+					cmd.Stdout = &verifyOut
+					cmd.Env = append(os.Environ(),
+						"LANDLINE_LIFELINE_DIR="+sh.Store.Dir,
+						"LANDLINE_LIFE_DIR="+sh.Store.Dir,
+						"LANDLINE_CASE_ID="+c.ID,
+						"LANDLINE_VERIFY_MODE=close",
+						"LANDLINE_PROOF_REF="+completedProof,
+						"LANDLINE_VERIFIER_HARNESS="+alternateHarness(c.OwnerHarness, ""),
+					)
+					verr = cmd.Run()
+					cancel()
+				}
+				if verr == nil {
+					// Support headless/synchronous verify_cmd: if it already closed or rejected the Case via CLI,
+					// or returned {"verified": true, "harness": "...", "proof_ref": "..."}, finalize cleanly.
+					if refreshed, gerr := sh.Store.GetCase(c.ID); gerr == nil && refreshed.Status != StatusWaiting {
+						triggered++
+						continue
+					}
+					var vresp struct {
+						Verified bool   `json:"verified"`
+						Harness  string `json:"harness"`
+						ProofRef string `json:"proof_ref"`
+					}
+					if raw := bytes.TrimSpace(verifyOut.Bytes()); len(raw) > 0 && json.Unmarshal(raw, &vresp) == nil && vresp.Verified {
+						vh := firstNonEmpty(vresp.Harness, alternateHarness(c.OwnerHarness, ""))
+						vp := firstNonEmpty(vresp.ProofRef, completedProof)
+						if _, cerr := sh.Store.VerifyClose(c.ID, vh, vp); cerr == nil {
+							triggered++
+							continue
+						}
+					}
+					_ = sh.Store.AppendEvent(c.ID, "verify_dispatched", "shepherd",
+						fmt.Sprintf("Dispatched independent verifier (%s) for proof %s", alternateHarness(c.OwnerHarness, ""), completedProof),
+						map[string]any{"proof_ref": completedProof})
+					triggered++
+				}
 			}
 		}
-		if latestCompletedExitID == 0 || completedProof == "" || latestVerifyID > latestCompletedExitID {
-			continue
-		}
-		var verr error
-		var verifyOut bytes.Buffer
-		if sh.VerifyFunc != nil {
-			verr = sh.VerifyFunc(ctx, c, completedProof)
-		} else if cfg.VerifyCmd != "" {
-			tctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-			payload, _ := json.Marshal(map[string]any{
-				"case":              c,
-				"proof_ref":         completedProof,
-				"suggested_harness": alternateHarness(c.OwnerHarness, ""),
-			})
-			cmd := exec.CommandContext(tctx, "/bin/sh", "-c", cfg.VerifyCmd)
-			cmd.Dir = sh.Store.Dir
-			cmd.Stdin = bytes.NewReader(payload)
-			cmd.Stdout = &verifyOut
-			cmd.Env = append(os.Environ(),
-				"LANDLINE_LIFELINE_DIR="+sh.Store.Dir,
-				"LANDLINE_LIFE_DIR="+sh.Store.Dir,
-				"LANDLINE_CASE_ID="+c.ID,
-				"LANDLINE_PROOF_REF="+completedProof,
-				"LANDLINE_VERIFIER_HARNESS="+alternateHarness(c.OwnerHarness, ""),
-			)
-			verr = cmd.Run()
-			cancel()
-		}
-		if verr == nil {
-			// Support headless/synchronous verify_cmd: if it already closed or rejected the Case via CLI,
-			// or returned {"verified": true, "harness": "...", "proof_ref": "..."}, finalize cleanly.
-			if refreshed, gerr := sh.Store.GetCase(c.ID); gerr == nil && refreshed.Status != StatusWaiting {
-				triggered++
-				continue
-			}
-			var vresp struct {
-				Verified bool   `json:"verified"`
-				Harness  string `json:"harness"`
-				ProofRef string `json:"proof_ref"`
-			}
-			if raw := bytes.TrimSpace(verifyOut.Bytes()); len(raw) > 0 && json.Unmarshal(raw, &vresp) == nil && vresp.Verified {
-				vh := firstNonEmpty(vresp.Harness, alternateHarness(c.OwnerHarness, ""))
-				vp := firstNonEmpty(vresp.ProofRef, completedProof)
-				if _, cerr := sh.Store.VerifyClose(c.ID, vh, vp); cerr == nil {
+	}
+
+	// Pass B: Pre-Approval Cross-Family Verification Gate on StatusBlocked (policy_blocked) cases.
+	if sh.PreApprovalVerifyFunc != nil || (!sh.IgnoreConfig && cfg.VerifyCmd != "") {
+		blocked, err := sh.Store.ListCases(CaseFilter{Status: StatusBlocked, Limit: 50})
+		if err == nil {
+			for _, c := range blocked {
+				evs, _ := sh.Store.ListEvents(c.ID, 200)
+				var latestExitID int64
+				var latestExitStatus, latestReasonCode, latestDetail, latestProofRef string
+				var latestPreApprovalID int64
+				for _, ev := range evs {
+					if (ev.Kind == "approval_verified" || ev.Kind == "pre_approval_verify_dispatched") && ev.ID > latestPreApprovalID {
+						latestPreApprovalID = ev.ID
+					}
+					if ev.Kind == "exit" && ev.ID > latestExitID {
+						var d map[string]any
+						if json.Unmarshal([]byte(ev.DetailJSON), &d) == nil {
+							latestExitID = ev.ID
+							latestExitStatus, _ = d["exit_status"].(string)
+							latestReasonCode, _ = d["reason_code"].(string)
+							latestDetail, _ = d["detail"].(string)
+							latestProofRef, _ = d["proof_ref"].(string)
+						}
+					}
+				}
+				if latestExitID == 0 || latestExitStatus != ExitPolicyBlocked ||
+					strings.EqualFold(strings.TrimSpace(latestReasonCode), "harness_refusal") ||
+					latestPreApprovalID > latestExitID {
+					continue
+				}
+
+				suggested := alternateHarness(c.OwnerHarness, "")
+				var vresp struct {
+					Verified  *bool  `json:"verified"`
+					Action    string `json:"action"`
+					Reason    string `json:"reason"`
+					Summary   string `json:"summary"`
+					WhyNeeded string `json:"why_needed"`
+					Harness   string `json:"harness"`
+				}
+				var verr error
+				if sh.PreApprovalVerifyFunc != nil {
+					v, act, sum, why, rsn, h, ferr := sh.PreApprovalVerifyFunc(ctx, c, latestReasonCode, latestDetail)
+					verr = ferr
+					if ferr == nil {
+						vresp.Verified = &v
+						vresp.Action = act
+						vresp.Summary = sum
+						vresp.WhyNeeded = why
+						vresp.Reason = rsn
+						vresp.Harness = h
+					}
+				} else if cfg.VerifyCmd != "" {
+					tctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+					payload, _ := json.Marshal(map[string]any{
+						"verify_mode":       "pre_approval",
+						"case":              c,
+						"proof_ref":         latestProofRef,
+						"reason_code":       latestReasonCode,
+						"detail":            latestDetail,
+						"suggested_harness": suggested,
+					})
+					var verifyOut bytes.Buffer
+					cmd := exec.CommandContext(tctx, "/bin/sh", "-c", cfg.VerifyCmd)
+					cmd.Dir = sh.Store.Dir
+					cmd.Stdin = bytes.NewReader(payload)
+					cmd.Stdout = &verifyOut
+					cmd.Env = append(os.Environ(),
+						"LANDLINE_LIFELINE_DIR="+sh.Store.Dir,
+						"LANDLINE_LIFE_DIR="+sh.Store.Dir,
+						"LANDLINE_CASE_ID="+c.ID,
+						"LANDLINE_VERIFY_MODE=pre_approval",
+						"LANDLINE_REASON_CODE="+latestReasonCode,
+						"LANDLINE_PROOF_REF="+latestProofRef,
+						"LANDLINE_VERIFIER_HARNESS="+suggested,
+					)
+					verr = cmd.Run()
+					cancel()
+					if verr == nil {
+						if raw := bytes.TrimSpace(verifyOut.Bytes()); len(raw) > 0 {
+							_ = json.Unmarshal(raw, &vresp)
+						}
+					}
+				}
+				if verr != nil {
+					continue
+				}
+				// If verify_cmd already handled the transition directly via CLI (e.g. verify-approval, drop, retry), respect it.
+				if refreshed, gerr := sh.Store.GetCase(c.ID); gerr == nil && refreshed.Status != StatusBlocked {
 					triggered++
 					continue
 				}
+				var postApproval int
+				sh.Store.mu.Lock()
+				_ = sh.Store.DB.QueryRow(`SELECT COUNT(*) FROM case_events WHERE case_id=? AND kind='approval_verified' AND id > ?`, c.ID, latestExitID).Scan(&postApproval)
+				sh.Store.mu.Unlock()
+				if postApproval > 0 {
+					triggered++
+					continue
+				}
+
+				if vresp.Verified != nil {
+					vh := firstNonEmpty(vresp.Harness, suggested)
+					if *vresp.Verified {
+						if _, aerr := sh.Store.VerifyApproval(c.ID, vh, vresp.Summary, vresp.WhyNeeded, latestReasonCode); aerr == nil {
+							triggered++
+						}
+					} else if strings.EqualFold(strings.TrimSpace(vresp.Action), "drop") {
+						rsn := firstNonEmpty(strings.TrimSpace(vresp.Reason), "false positive / already resolved")
+						if _, derr := sh.Store.ApplyAction(c.ID, ActionInput{
+							Action: "drop",
+							Note:   "pre-approval-verifier: " + rsn,
+							Actor:  vh,
+						}); derr == nil {
+							triggered++
+						}
+					} else {
+						rsn := firstNonEmpty(strings.TrimSpace(vresp.Reason), "pre-approval fact-check failed")
+						if _, rerr := sh.Store.RejectPreApproval(c.ID, vh, rsn); rerr == nil {
+							triggered++
+						}
+					}
+					continue
+				}
+				// Async verifier dispatched without immediate verdict JSON: mark dispatched to avoid duplicate spawns.
+				_ = sh.Store.AppendEvent(c.ID, "pre_approval_verify_dispatched", "shepherd",
+					fmt.Sprintf("Dispatched independent pre-approval verifier (%s)", suggested),
+					map[string]any{"reason_code": latestReasonCode, "suggested_harness": suggested})
+				triggered++
 			}
-			_ = sh.Store.AppendEvent(c.ID, "verify_dispatched", "shepherd",
-				fmt.Sprintf("Dispatched independent verifier (%s) for proof %s", alternateHarness(c.OwnerHarness, ""), completedProof),
-				map[string]any{"proof_ref": completedProof})
-			triggered++
 		}
 	}
 	return triggered
@@ -799,6 +936,7 @@ func (sh *Shepherd) deliverPendingNotifications(ctx context.Context, cfg Config,
 		}
 		var ch string
 		var skipped bool
+		var sentTitle, sentBody, sentLink string
 		var derr error
 		if sh.NotifyFunc != nil {
 			ch, derr = sh.NotifyFunc(ctx, n)
@@ -827,6 +965,9 @@ func (sh *Shepherd) deliverPendingNotifications(ctx context.Context, cfg Config,
 					Deferred  bool   `json:"deferred"`
 					Channel   string `json:"channel"`
 					Reason    string `json:"reason"`
+					SentTitle string `json:"sent_title"`
+					SentBody  string `json:"sent_body"`
+					DeepLink  string `json:"deep_link"`
 				}
 				if len(raw) > 0 && json.Unmarshal(raw, &resp) == nil {
 					if resp.Deferred {
@@ -842,6 +983,9 @@ func (sh *Shepherd) deliverPendingNotifications(ctx context.Context, cfg Config,
 						}
 					} else {
 						ch = firstNonEmpty(resp.Channel, "notify_cmd")
+						sentTitle = strings.TrimSpace(resp.SentTitle)
+						sentBody = strings.TrimSpace(resp.SentBody)
+						sentLink = strings.TrimSpace(resp.DeepLink)
 					}
 				} else {
 					ch = "notify_cmd"
@@ -850,7 +994,12 @@ func (sh *Shepherd) deliverPendingNotifications(ctx context.Context, cfg Config,
 		}
 		if derr == nil && ch != "" {
 			sh.Store.mu.Lock()
-			_, _ = sh.Store.DB.Exec(`UPDATE notifications SET delivered_channel=? WHERE id=?`, ch, n.ID)
+			if !skipped && (sentTitle != "" || sentBody != "" || sentLink != "") {
+				_, _ = sh.Store.DB.Exec(`UPDATE notifications SET delivered_channel=?, title=?, body=?, deep_link=? WHERE id=?`,
+					ch, firstNonEmpty(sentTitle, n.Title), firstNonEmpty(sentBody, n.Body), firstNonEmpty(sentLink, n.DeepLink), n.ID)
+			} else {
+				_, _ = sh.Store.DB.Exec(`UPDATE notifications SET delivered_channel=? WHERE id=?`, ch, n.ID)
+			}
 			sh.Store.mu.Unlock()
 			if !skipped {
 				sent++

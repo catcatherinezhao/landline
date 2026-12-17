@@ -241,10 +241,28 @@ func TestCasesHTTPAndMCPContract(t *testing.T) {
 	if code != 200 || mcpMap["path"] != "INDEX.md" {
 		t.Fatalf("MCP cases_map read failed: code=%d body=%v", code, mcpMap)
 	}
-	// 9. Verify /v1/lifeline/* primary alias routes work identically.
+	// 9. Verify /v1/lifeline/* primary alias routes work identically + Rev 33 human overview & notifications.
 	code, llStatus, _ := e.do("GET", "/v1/lifeline/status", e.s.Admin, nil)
 	if code != 200 || llStatus["enabled"] != true {
 		t.Fatalf("GET /v1/lifeline/status failed: code=%d body=%v", code, llStatus)
+	}
+	if _, ok := llStatus["counts_by_bucket"].(map[string]any); !ok {
+		t.Fatalf("expected counts_by_bucket in /v1/lifeline/status, got %v", llStatus)
+	}
+	if _, ok := llStatus["cases_overview"].([]any); !ok {
+		t.Fatalf("expected cases_overview in /v1/lifeline/status, got %v", llStatus)
+	}
+	code, llList, _ := e.do("GET", "/v1/lifeline/list", e.s.Admin, nil)
+	if code != 200 || len(llList["cases"].([]any)) == 0 {
+		t.Fatalf("GET /v1/lifeline/list failed: code=%d body=%v", code, llList)
+	}
+	firstCase := llList["cases"].([]any)[0].(map[string]any)
+	if _, ok := firstCase["human"].(map[string]any); !ok {
+		t.Fatalf("expected human projection on /v1/lifeline/list item, got %v", firstCase)
+	}
+	code, llNotifs, _ := e.do("GET", "/v1/lifeline/notifications", e.s.Admin, nil)
+	if code != 200 || llNotifs["notifications"] == nil {
+		t.Fatalf("GET /v1/lifeline/notifications failed: code=%d body=%v", code, llNotifs)
 	}
 	code, llMap, _ := e.do("GET", "/v1/lifeline/map", e.s.Admin, nil)
 	if code != 200 || llMap["exists"] != true {

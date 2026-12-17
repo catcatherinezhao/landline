@@ -83,6 +83,32 @@ type Case struct {
 	Attempts       int             `json:"attempts"`
 	CreatedAt      string          `json:"created_at"`
 	UpdatedAt      string          `json:"updated_at"`
+	Human          *CaseHumanView  `json:"human,omitempty"`
+}
+
+// NotificationSummary is the human-readable projection of one notifications row.
+type NotificationSummary struct {
+	ID       int64  `json:"id"`
+	CaseID   string `json:"case_id,omitempty"`
+	Sent     bool   `json:"sent"`
+	Deferred bool   `json:"deferred,omitempty"`
+	Skipped  bool   `json:"skipped,omitempty"`
+	At       string `json:"at"`
+	Channel  string `json:"channel"`
+	Severity string `json:"severity"`
+	Title    string `json:"title"`
+	Body     string `json:"body"`
+	DeepLink string `json:"deep_link"`
+}
+
+// CaseHumanView projects a Case into plain-English ownership, stage bucket, and notification status.
+type CaseHumanView struct {
+	Bucket              string               `json:"bucket"` // needs_you | working_now | verifying | scheduled | done | dropped
+	WhoIsWorking        string               `json:"who_is_working"`
+	PlainSummary        string               `json:"plain_summary"`
+	ActionNeeded        string               `json:"action_needed"`
+	PreApprovalVerified bool                 `json:"pre_approval_verified"`
+	LastNotified        *NotificationSummary `json:"last_notified,omitempty"`
 }
 
 // CaseEvent is an append-only WAL / feedback record for a Case.
@@ -1089,6 +1115,276 @@ func (s *Store) recordNotificationLocked(n Notification) (*Notification, bool, e
 	}
 	n.ID, _ = res.LastInsertId()
 	return &n, shouldPush, nil
+}
+
+// ListNotifications returns recent notifications (optionally filtered by caseID) projected into NotificationSummary.
+func (s *Store) ListNotifications(caseID string, limit int) ([]NotificationSummary, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if limit <= 0 || limit > 200 {
+		limit = 30
+	}
+	query := `SELECT id, case_id, severity, title, body, deep_link, delivered_channel, created_at FROM notifications`
+	var args []any
+	if strings.TrimSpace(caseID) != "" {
+		query += ` WHERE case_id=?`
+		args = append(args, strings.TrimSpace(caseID))
+	}
+	query += ` ORDER BY id DESC LIMIT ?`
+	args = append(args, limit)
+	rows, err := s.DB.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []NotificationSummary{}
+	for rows.Next() {
+		var ns NotificationSummary
+		var ch string
+		if err := rows.Scan(&ns.ID, &ns.CaseID, &ns.Severity, &ns.Title, &ns.Body, &ns.DeepLink, &ch, &ns.At); err != nil {
+			return nil, err
+		}
+		ns.Channel = ch
+		ns.Skipped = strings.HasPrefix(ch, "skipped")
+		ns.Sent = ch != "" && !ns.Skipped
+		ns.Deferred = ch == ""
+		if isRawInternalToken(ns.Body) {
+			ns.Body = ns.Title
+		}
+		out = append(out, ns)
+	}
+	return out, rows.Err()
+}
+
+func isRawInternalToken(s string) bool {
+	low := strings.ToLower(strings.TrimSpace(s))
+	switch low {
+	case "", "outbound_human_contact", "ask_first", "policy_blocked", "harness_refusal",
+		"spend_limit", "missing_fact", "auth_required", "no_progress", "tool_unavailable",
+		"transient_error", "effect_unknown", "peer_payment_request", "completed":
+		return true
+	}
+	if strings.HasPrefix(low, "outbound_human_contact:") && len(low) <= len("outbound_human_contact:")+2 {
+		return true
+	}
+	return false
+}
+
+func prettyHarness(h string) string {
+	switch strings.ToLower(strings.TrimSpace(h)) {
+	case "claude-code-headless", "claude-code", "claude", "claude-desktop":
+		return "Claude"
+	case "codex-headless", "codex":
+		return "Codex"
+	case "antigravity-headless", "antigravity", "antigravity-app", "antigravity-cli", "agy":
+		return "Antigravity"
+	case "":
+		return "Agent"
+	default:
+		s := strings.TrimSpace(h)
+		return strings.ToUpper(s[:1]) + s[1:]
+	}
+}
+
+func formatShortDate(raw string) string {
+	if t, err := ParseTime(raw); err == nil {
+		return t.In(time.Local).Format("Jan 2")
+	}
+	if len(raw) >= 10 {
+		return raw[:10]
+	}
+	return raw
+}
+
+func stripRawTokenPrefix(s string) string {
+	s = strings.TrimSpace(s)
+	for _, pref := range []string{
+		"outbound_human_contact:", "ask_first:", "policy_blocked:",
+		"missing_fact:", "auth_required:", "peer_payment_request:",
+	} {
+		if strings.HasPrefix(strings.ToLower(s), pref) {
+			return strings.TrimSpace(s[len(pref):])
+		}
+	}
+	return s
+}
+
+// BuildCaseHumanView computes the plain-English bucket, ownership, summary, action needed,
+// pre-approval verification state, and latest notification summary for a Case.
+func (s *Store) BuildCaseHumanView(c Case) CaseHumanView {
+	cfg := LoadConfig(s.Dir)
+	evs, _ := s.ListEvents(c.ID, 120)
+	sort.Slice(evs, func(i, j int) bool { return evs[i].ID < evs[j].ID })
+
+	var latestExitID, latestApprovalID int64
+	var latestExitStatus, latestReasonCode, latestExitDetail string
+	var approvalSummary, approvalWhyNeeded string
+	var latestVerifySummary string
+	var latestSkipOwnedRef string
+
+	for _, ev := range evs {
+		switch ev.Kind {
+		case "exit":
+			var d map[string]any
+			if json.Unmarshal([]byte(ev.DetailJSON), &d) == nil {
+				latestExitID = ev.ID
+				latestExitStatus, _ = d["exit_status"].(string)
+				latestReasonCode, _ = d["reason_code"].(string)
+				latestExitDetail, _ = d["detail"].(string)
+			}
+		case "approval_verified":
+			var d map[string]any
+			if json.Unmarshal([]byte(ev.DetailJSON), &d) == nil {
+				latestApprovalID = ev.ID
+				approvalSummary, _ = d["summary"].(string)
+				approvalWhyNeeded, _ = d["why_needed"].(string)
+			} else {
+				latestApprovalID = ev.ID
+				approvalSummary = ev.Summary
+			}
+		case "verify":
+			latestVerifySummary = strings.TrimSpace(ev.Summary)
+		case "dispatch_skip":
+			if idx := strings.Index(ev.Summary, "owned_by_existing_thread:"); idx >= 0 {
+				rest := ev.Summary[idx+len("owned_by_existing_thread:"):]
+				if end := strings.IndexAny(rest, "); "); end > 0 {
+					rest = rest[:end]
+				}
+				latestSkipOwnedRef = strings.TrimSpace(rest)
+			}
+		}
+	}
+
+	preApprovalVerified := latestApprovalID > 0 && latestApprovalID > latestExitID
+	nowStr := s.nowStamp()
+
+	view := CaseHumanView{
+		PreApprovalVerified: preApprovalVerified,
+	}
+
+	switch c.Status {
+	case StatusRunning:
+		view.Bucket = "working_now"
+		view.WhoIsWorking = fmt.Sprintf("%s — working now", prettyHarness(firstNonEmpty(c.OwnerHarness, "Agent")))
+	case StatusWaiting:
+		view.Bucket = "verifying"
+		view.WhoIsWorking = fmt.Sprintf("%s — verifying completion proof", prettyHarness(alternateHarness(c.OwnerHarness, "")))
+	case StatusBlocked:
+		if latestExitStatus == ExitPolicyBlocked &&
+			!strings.EqualFold(strings.TrimSpace(latestReasonCode), "harness_refusal") &&
+			strings.TrimSpace(cfg.VerifyCmd) != "" &&
+			!preApprovalVerified {
+			view.Bucket = "verifying"
+			view.WhoIsWorking = fmt.Sprintf("%s — fact-checking draft before asking you", prettyHarness(alternateHarness(c.OwnerHarness, "")))
+		} else {
+			view.Bucket = "needs_you"
+			view.WhoIsWorking = "Paused — waiting on YOU"
+		}
+	case StatusQueued:
+		if c.DeferUntil != "" && c.DeferUntil > nowStr {
+			view.Bucket = "scheduled"
+			view.WhoIsWorking = fmt.Sprintf("Scheduled — wakes %s", formatShortDate(c.DeferUntil))
+		} else if c.NextCheckAt != "" && c.NextCheckAt > nowStr && latestSkipOwnedRef != "" {
+			view.Bucket = "scheduled"
+			view.WhoIsWorking = fmt.Sprintf("Handled by existing thread (%s)", latestSkipOwnedRef)
+		} else {
+			view.Bucket = "working_now"
+			view.WhoIsWorking = "Queued — starting on next tick"
+		}
+	case StatusProposed:
+		view.Bucket = "needs_you"
+		view.WhoIsWorking = "Proposed — waiting on YOU"
+	case StatusDone:
+		view.Bucket = "done"
+		view.WhoIsWorking = "Completed (verified)"
+	case StatusDropped:
+		view.Bucket = "dropped"
+		view.WhoIsWorking = "Closed / dropped"
+	default:
+		view.Bucket = "working_now"
+		view.WhoIsWorking = prettyHarness(c.OwnerHarness)
+	}
+
+	// Plain-English summary: approval_verified.summary -> verify summary -> exit.detail -> cleaned title.
+	// Never expose raw internal tokens like outbound_human_contact.
+	switch {
+	case preApprovalVerified && strings.TrimSpace(approvalSummary) != "" && !isRawInternalToken(approvalSummary):
+		view.PlainSummary = strings.TrimSpace(approvalSummary)
+	case c.Status == StatusDone && latestVerifySummary != "" && !strings.HasPrefix(latestVerifySummary, "Independent close verifier confirmed proof:"):
+		view.PlainSummary = latestVerifySummary
+	case strings.TrimSpace(stripRawTokenPrefix(latestExitDetail)) != "" && !isRawInternalToken(latestExitDetail):
+		view.PlainSummary = strings.TrimSpace(stripRawTokenPrefix(latestExitDetail))
+	default:
+		view.PlainSummary = strings.TrimSpace(c.Title)
+	}
+
+	// Action needed (only when human action is required).
+	if strings.TrimSpace(approvalWhyNeeded) != "" && !isRawInternalToken(approvalWhyNeeded) && view.Bucket == "needs_you" {
+		view.ActionNeeded = strings.TrimSpace(approvalWhyNeeded)
+	} else if view.Bucket == "needs_you" {
+		switch {
+		case c.Status == StatusProposed:
+			view.ActionNeeded = "Approve to start or drop"
+		case latestExitStatus == ExitMissingFact:
+			view.ActionNeeded = "Provide the missing information so work can continue"
+		case latestExitStatus == ExitAuthRequired:
+			view.ActionNeeded = "Complete sign-in or authorization so work can continue"
+		default:
+			view.ActionNeeded = "Review draft and approve, defer, or drop"
+		}
+	}
+
+	// Attach latest notification summary for this Case.
+	if notifs, err := s.ListNotifications(c.ID, 1); err == nil && len(notifs) > 0 {
+		ns := notifs[0]
+		ns.Body = stripRawTokenPrefix(ns.Body)
+		if isRawInternalToken(ns.Body) {
+			ns.Body = view.PlainSummary
+		}
+		view.LastNotified = &ns
+	}
+	return view
+}
+
+// BuildCasesOverview loads up to limit cases with Human views attached and computes counts_by_bucket.
+func (s *Store) BuildCasesOverview(limit int) ([]Case, map[string]int) {
+	counts := map[string]int{
+		"needs_you":   0,
+		"working_now": 0,
+		"verifying":   0,
+		"scheduled":   0,
+		"done":        0,
+		"dropped":     0,
+	}
+	if limit <= 0 {
+		limit = 200
+	}
+	list, err := s.ListCases(CaseFilter{Limit: limit})
+	if err != nil {
+		return []Case{}, counts
+	}
+	for i := range list {
+		hv := s.BuildCaseHumanView(list[i])
+		list[i].Human = &hv
+		counts[hv.Bucket]++
+	}
+	bucketRank := map[string]int{
+		"needs_you":   0,
+		"working_now": 1,
+		"verifying":   2,
+		"scheduled":   3,
+		"done":        4,
+		"dropped":     5,
+	}
+	sort.SliceStable(list, func(i, j int) bool {
+		ri := bucketRank[list[i].Human.Bucket]
+		rj := bucketRank[list[j].Human.Bucket]
+		if ri != rj {
+			return ri < rj
+		}
+		return list[i].UpdatedAt > list[j].UpdatedAt
+	})
+	return list, counts
 }
 
 // ---- Improvements (Dual-Track: private | landline_infra) ----

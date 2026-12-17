@@ -568,8 +568,8 @@ func TestPolicyBlockedNoRerouteAndHeadlessVerify(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Tick failed: %v", err)
 	}
-	if rep.VerifiersTriggered != 1 {
-		t.Fatalf("expected VerifiersTriggered=1, got %+v", rep)
+	if rep.VerifiersTriggered != 5 {
+		t.Fatalf("expected VerifiersTriggered=5 (1 close + 4 pre-approval), got %+v", rep)
 	}
 	gotCV, _ := st.GetCase(cv.ID)
 	if gotCV.Status != StatusDone {
@@ -1039,5 +1039,176 @@ fi
 	_ = st.DB.QueryRow(`SELECT delivered_channel FROM notifications WHERE story_hash='info:skip-test'`).Scan(&delivered)
 	if delivered != "skipped:unsupported_severity" {
 		t.Fatalf("expected delivered_channel='skipped:unsupported_severity', got %q", delivered)
+	}
+}
+
+func TestPreApprovalVerificationGateAndHumanView(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "life-pre-approval")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	verifyModeFile := filepath.Join(dir, "verify-mode.txt")
+	verifyScript := filepath.Join(dir, "verify_stub.sh")
+	verifyBody := fmt.Sprintf(`#!/bin/sh
+mode=$(cat %q 2>/dev/null || echo pass)
+if [ "$mode" = "pass" ]; then
+  printf '{"verified":true,"harness":"codex-headless","summary":"Verified invoice mismatch of $40 against primary checking ledger.","why_needed":"Approve sending the billing inquiry email or drop."}\n'
+elif [ "$mode" = "drop" ]; then
+  printf '{"verified":false,"action":"drop","harness":"codex-headless","reason":"Verified against 6-month ledger: charge is normal security deposit adjustment."}\n'
+else
+  printf '{"verified":false,"action":"retry","harness":"codex-headless","reason":"Actor cited card instead of checking ACH account; re-verify primary ledger."}\n'
+fi
+`, verifyModeFile)
+	if err := os.WriteFile(verifyScript, []byte(verifyBody), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	notifyScript := filepath.Join(dir, "notify_stub.sh")
+	notifyBody := `#!/bin/sh
+printf '{"ok":true,"delivered":true,"deferred":false,"channel":"landline_notify_user","sent_title":"Lifeline #L-1: Verified billing inquiry draft","sent_body":"Verified invoice mismatch against primary ledger. Open review thread to approve or drop.","deep_link":"codex://threads/01999999-0000-7000-8000-000000000001?hostId=local"}\n'
+`
+	if err := os.WriteFile(notifyScript, []byte(notifyBody), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cfgYAML := fmt.Sprintf("hooks:\n  verify_cmd: %q\n  notify_cmd: %q\n", verifyScript, notifyScript)
+	if err := os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(cfgYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	st, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	clock := time.Date(2026, 12, 17, 14, 0, 0, 0, time.Local)
+	st.SetClock(func() time.Time { return clock })
+
+	// (a) policy_blocked with verify_cmd MUST preserve owner_harness and defer notification until VerifyApproval passes!
+	c1, _, _ := st.OpenCase(Case{Title: "Resolve billing discrepancy", Mandate: MandateProtect})
+	_, _ = st.DispatchCase(c1.ID, "claude-code-headless", "th-pa1", "", 3, DefaultLeaseTTL)
+	out, err := st.HandleActorExit(ActorExitInput{
+		CaseID:     c1.ID,
+		Harness:    "claude-code-headless",
+		ExitStatus: ExitPolicyBlocked,
+		ReasonCode: "outbound_human_contact",
+		Detail:     "Drafted email to vendor",
+	})
+	if err != nil || out.NewStatus != StatusBlocked {
+		t.Fatalf("expected StatusBlocked, got out=%+v err=%v", out, err)
+	}
+	gotC1, _ := st.GetCase(c1.ID)
+	if gotC1.OwnerHarness != "claude-code-headless" {
+		t.Fatalf("expected OwnerHarness preserved on StatusBlocked, got %q", gotC1.OwnerHarness)
+	}
+	var notifCount int
+	_ = st.DB.QueryRow(`SELECT COUNT(*) FROM notifications WHERE case_id=?`, c1.ID).Scan(&notifCount)
+	if notifCount != 0 {
+		t.Fatalf("expected 0 premature notifications while verify_cmd is configured, got %d", notifCount)
+	}
+
+	// HumanView before pre-approval verification MUST show bucket=verifying and cross-family fact-checker!
+	hvPre := st.BuildCaseHumanView(*gotC1)
+	if hvPre.Bucket != "verifying" || hvPre.PreApprovalVerified || !strings.Contains(hvPre.WhoIsWorking, "Codex") {
+		t.Fatalf("unexpected pre-approval human view: %+v", hvPre)
+	}
+	if strings.Contains(strings.ToLower(hvPre.PlainSummary), "outbound_human_contact") {
+		t.Fatalf("plain_summary must never leak raw outbound_human_contact: %q", hvPre.PlainSummary)
+	}
+
+	// Cross-family enforcement on VerifyApproval: same-family claude-code MUST fail!
+	if _, err := st.VerifyApproval(c1.ID, "claude-code", "summary", "why", "outbound_human_contact"); err == nil {
+		t.Fatalf("expected VerifyApproval to reject same-family claude-code verifying claude-code-headless")
+	}
+
+	// Run Shepherd tick with verify_stub=pass -> VerifyApproval runs, queues verified notification, and notify_cmd delivers & persists sent_title/sent_body/deep_link!
+	_ = os.WriteFile(verifyModeFile, []byte("pass"), 0o600)
+	sh := NewShepherd(st)
+	rep1, err := sh.Tick(context.Background())
+	if err != nil || rep1.VerifiersTriggered != 1 || rep1.NotificationsSent != 1 {
+		t.Fatalf("expected VerifiersTriggered=1 and NotificationsSent=1, got rep=%+v err=%v", rep1, err)
+	}
+	gotC1After, _ := st.GetCase(c1.ID)
+	hvPost := st.BuildCaseHumanView(*gotC1After)
+	if hvPost.Bucket != "needs_you" || !hvPost.PreApprovalVerified || hvPost.WhoIsWorking != "Paused — waiting on YOU" {
+		t.Fatalf("unexpected post-approval human view: %+v", hvPost)
+	}
+	if !strings.Contains(hvPost.PlainSummary, "Verified invoice mismatch") || !strings.Contains(hvPost.ActionNeeded, "Approve sending") {
+		t.Fatalf("expected verified summary and action_needed in human view, got %+v", hvPost)
+	}
+	// (d) Verify deliverPendingNotifications persisted sent_title, sent_body, and deep_link into notifications!
+	if hvPost.LastNotified == nil || !hvPost.LastNotified.Sent ||
+		hvPost.LastNotified.Title != "Lifeline #L-1: Verified billing inquiry draft" ||
+		!strings.HasPrefix(hvPost.LastNotified.DeepLink, "codex://threads/") {
+		t.Fatalf("expected persisted sent_title/sent_body/deep_link in LastNotified, got %+v", hvPost.LastNotified)
+	}
+
+	// Second tick MUST NOT re-verify or re-notify c1.
+	rep1Dup, err := sh.Tick(context.Background())
+	if err != nil || rep1Dup.VerifiersTriggered != 0 || rep1Dup.NotificationsSent != 0 {
+		t.Fatalf("expected 0 duplicate verify/notify on second tick, got rep=%+v err=%v", rep1Dup, err)
+	}
+
+	// (b) pre_approval reject bounces back to queued cross-family with 3-retry cap -> blocked + max verifier retries!
+	_ = os.WriteFile(verifyModeFile, []byte("retry"), 0o600)
+	c2, _, _ := st.OpenCase(Case{Title: "Check unverified fee", Mandate: MandateProtect})
+	for attempt := 1; attempt <= 3; attempt++ {
+		_, _ = st.DispatchCase(c2.ID, "claude-code-headless", fmt.Sprintf("th-r%d", attempt), "", 3, DefaultLeaseTTL)
+		_, _ = st.HandleActorExit(ActorExitInput{CaseID: c2.ID, Harness: "claude-code-headless", ExitStatus: ExitPolicyBlocked, ReasonCode: "outbound_human_contact"})
+		if _, err := sh.Tick(context.Background()); err != nil {
+			t.Fatalf("retry attempt %d tick failed: %v", attempt, err)
+		}
+		got, _ := st.GetCase(c2.ID)
+		if attempt < 3 {
+			if got.Status != StatusQueued || got.Attempts != attempt || got.OwnerHarness != "codex-headless" {
+				t.Fatalf("attempt %d: expected queued attempts=%d owner=codex-headless, got status=%s attempts=%d owner=%q",
+					attempt, attempt, got.Status, got.Attempts, got.OwnerHarness)
+			}
+		} else {
+			if got.Status != StatusBlocked || got.Attempts != 3 {
+				t.Fatalf("attempt 3: expected capped blocked attempts=3, got status=%s attempts=%d", got.Status, got.Attempts)
+			}
+		}
+		clock = clock.Add(10 * time.Minute)
+	}
+	// Ensure 0 notifications were ever sent for rejected c2!
+	_ = st.DB.QueryRow(`SELECT COUNT(*) FROM notifications WHERE case_id=?`, c2.ID).Scan(&notifCount)
+	if notifCount != 0 {
+		t.Fatalf("expected 0 notifications for rejected case %s, got %d", c2.ID, notifCount)
+	}
+	// Explicit human retry on capped c2 MUST still reset attempts=0!
+	humanC2, err := st.ApplyAction(c2.ID, ActionInput{Action: "retry", Actor: "user"})
+	if err != nil || humanC2.Status != StatusQueued || humanC2.Attempts != 0 {
+		t.Fatalf("expected human retry to reset attempts=0, got %+v err=%v", humanC2, err)
+	}
+
+	// (c) pre_approval drop closes cleanly without notifying!
+	_ = os.WriteFile(verifyModeFile, []byte("drop"), 0o600)
+	c3, _, _ := st.OpenCase(Case{Title: "False positive charge alert", Mandate: MandateProtect})
+	_, _ = st.DispatchCase(c3.ID, "claude-code-headless", "th-d1", "", 3, DefaultLeaseTTL)
+	_, _ = st.HandleActorExit(ActorExitInput{CaseID: c3.ID, Harness: "claude-code-headless", ExitStatus: ExitPolicyBlocked, ReasonCode: "outbound_human_contact"})
+	if _, err := sh.Tick(context.Background()); err != nil {
+		t.Fatalf("drop tick failed: %v", err)
+	}
+	gotC3, _ := st.GetCase(c3.ID)
+	if gotC3.Status != StatusDropped {
+		t.Fatalf("expected false positive case %s to be dropped, got %s", c3.ID, gotC3.Status)
+	}
+	_ = st.DB.QueryRow(`SELECT COUNT(*) FROM notifications WHERE case_id=?`, c3.ID).Scan(&notifCount)
+	if notifCount != 0 {
+		t.Fatalf("expected 0 notifications for dropped false positive case %s, got %d", c3.ID, notifCount)
+	}
+
+	// (e) Verify BuildCasesOverview bucket counts & scheduled defer_until view.
+	c4, _, _ := st.OpenCase(Case{
+		Title:      "Follow up after grace period",
+		Mandate:    MandateProtect,
+		DeferUntil: Stamp(clock.Add(5 * 24 * time.Hour)),
+	})
+	overview, counts := st.BuildCasesOverview(50)
+	if len(overview) < 4 || counts["needs_you"] != 1 || counts["scheduled"] != 1 || counts["dropped"] != 1 {
+		t.Fatalf("unexpected overview counts=%+v len=%d", counts, len(overview))
+	}
+	hvC4 := st.BuildCaseHumanView(*c4)
+	if hvC4.Bucket != "scheduled" || !strings.HasPrefix(hvC4.WhoIsWorking, "Scheduled — wakes ") {
+		t.Fatalf("unexpected deferred human view: %+v", hvC4)
 	}
 }

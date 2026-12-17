@@ -97,6 +97,22 @@ func TestCasesCLIEndToEndAndReplayFixtures(t *testing.T) {
 	run("", "cases", "verify", "--dir", lifeDir, "--harness", "claude-code", "--proof", "receipt:123", "--json", opened.Case.ID)
 	run("", "cases", "tick", "--dir", lifeDir, "--json")
 	run("", "cases", "jobs", "--dir", lifeDir, "--json")
+	// Rev 33: CLI status (human + JSON) and verify-approval.
+	bOut := run("", "lifeline", "open", "--dir", lifeDir, "--title", "Review vendor inquiry", "--mandate", "protect", "--json")
+	var bCase struct {
+		Case struct {
+			ID string `json:"id"`
+		} `json:"case"`
+	}
+	_ = json.Unmarshal([]byte(bOut), &bCase)
+	run("", "lifeline", "dispatch", "--dir", lifeDir, "--harness", "claude-code-headless", "--thread-id", "th-va", "--json", bCase.Case.ID)
+	run("", "lifeline", "exit", "--dir", lifeDir, "--status", "policy_blocked", "--harness", "claude-code-headless", "--reason", "outbound_human_contact", "--detail", "Draft email ready", "--json", bCase.Case.ID)
+	run("", "lifeline", "verify-approval", bCase.Case.ID, "--dir", lifeDir, "--harness", "codex-headless", "--summary", "Verified vendor invoice discrepancy against ledger.", "--why", "Approve sending inquiry or drop.", "--json")
+	stOut := run("", "lifeline", "status", "--dir", lifeDir)
+	if !strings.Contains(stOut, "Waiting On You") || !strings.Contains(stOut, "Verified vendor invoice discrepancy") {
+		t.Fatalf("unexpected lifeline status output:\n%s", stOut)
+	}
+	run("", "lifeline", "status", "--dir", lifeDir, "--json")
 	run("", "cases", "event", "--dir", lifeDir, "--steps", "Step A;Step B", "--json", "Quarterly renewal")
 
 	// 3. ingest + recall

@@ -50,6 +50,7 @@ func (s *Server) casesRoutes(mux *http.ServeMux) {
 		mux.HandleFunc(pref+"/runs", s.admin(s.casesRuns))
 		mux.HandleFunc(pref+"/facts", s.admin(s.casesFacts))
 		mux.HandleFunc(pref+"/improvements", s.admin(s.casesImprovements))
+		mux.HandleFunc(pref+"/notifications", s.admin(s.casesNotifications))
 		mux.HandleFunc(pref+"/backfill/start", s.admin(s.casesBackfillStart))
 		mux.HandleFunc(pref+"/", s.admin(s.casesItem))
 	}
@@ -138,6 +139,16 @@ func (s *Server) buildCasesStatus() map[string]any {
 			"last_error":   "",
 			"report_path":  "",
 		},
+		"counts_by_bucket": map[string]int{
+			"needs_you":   0,
+			"working_now": 0,
+			"verifying":   0,
+			"scheduled":   0,
+			"done":        0,
+			"dropped":     0,
+		},
+		"cases_overview": []cases.Case{},
+		"notifications":  []cases.NotificationSummary{},
 	}
 
 	if !enabled || !dbExists {
@@ -163,6 +174,12 @@ func (s *Server) buildCasesStatus() map[string]any {
 	out["quota"] = st.QuotaSummary()
 	out["resources"] = st.ResourcesSummary()
 	out["onboarding"] = cases.EvaluateOnboarding(st, dir)
+	overview, bucketCounts := st.BuildCasesOverview(200)
+	out["counts_by_bucket"] = bucketCounts
+	out["cases_overview"] = overview
+	if notifs, nerr := st.ListNotifications("", 30); nerr == nil {
+		out["notifications"] = notifs
+	}
 	if jobs, jerr := st.ListJobs(); jerr == nil {
 		out["jobs"] = jobs
 	} else {
@@ -400,9 +417,18 @@ func (s *Server) casesList(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, err.Error(), "")
 		return
 	}
+	bucketCounts := map[string]int{
+		"needs_you": 0, "working_now": 0, "verifying": 0, "scheduled": 0, "done": 0, "dropped": 0,
+	}
+	for i := range list {
+		hv := st.BuildCaseHumanView(list[i])
+		list[i].Human = &hv
+		bucketCounts[hv.Bucket]++
+	}
 	writeJSON(w, 200, map[string]any{
-		"cases":  list,
-		"counts": st.CaseCounts(),
+		"cases":            list,
+		"counts":           st.CaseCounts(),
+		"counts_by_bucket": bucketCounts,
 	})
 }
 
@@ -459,16 +485,43 @@ func (s *Server) casesItem(w http.ResponseWriter, r *http.Request) {
 		fail(w, 404, err.Error(), "")
 		return
 	}
+	hv := st.BuildCaseHumanView(*c)
+	c.Human = &hv
 	events, _ := st.ListEvents(id, 200)
 	effects, _ := st.ListEffects(id)
 	runs, _ := st.ListRuns(id, "", 50)
 	children, _ := st.ListCases(cases.CaseFilter{Parent: id, Limit: 100})
+	notifs, _ := st.ListNotifications(id, 20)
 	writeJSON(w, 200, map[string]any{
-		"case":     c,
-		"events":   events,
-		"effects":  effects,
-		"runs":     runs,
-		"children": children,
+		"case":          c,
+		"events":        events,
+		"effects":       effects,
+		"runs":          runs,
+		"children":      children,
+		"notifications": notifs,
+	})
+}
+
+func (s *Server) casesNotifications(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		fail(w, 405, "use GET", "")
+		return
+	}
+	st, err := s.openCasesStore()
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	defer st.Close()
+	q := r.URL.Query()
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	list, err := st.ListNotifications(q.Get("case_id"), limit)
+	if err != nil {
+		fail(w, 500, err.Error(), "")
+		return
+	}
+	writeJSON(w, 200, map[string]any{
+		"notifications": list,
 	})
 }
 

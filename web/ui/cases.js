@@ -9,15 +9,6 @@
     { key: "cost_resources", label: "Cost & Resources" }
   ];
 
-  const STATUS_GROUPS = [
-    { key: "running", label: "Running" },
-    { key: "waiting", label: "Waiting" },
-    { key: "needs_you", label: "Needs You" },
-    { key: "queued", label: "Queued" },
-    { key: "deferred", label: "Deferred" },
-    { key: "done", label: "Done" }
-  ];
-
   const state = {
     loaded: false,
     loading: false,
@@ -25,9 +16,14 @@
     status: null,
     sub: "queue",
     mandate: "all",
+    bucketFilter: "all", // "all" | "needs_you" | "working" | "scheduled" | "done"
+    doneExpanded: null,
     queueQuery: "",
     cases: [],
     counts: {},
+    notifications: [],
+    notifDrawerOpen: false,
+    quickBusyId: "",
     goals: [],
     goalsScorecard: null,
     runs: [],
@@ -212,23 +208,129 @@
   }
 
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && state.selectedId) {
+    if (e.key === "Escape" && (state.selectedId || state.notifDrawerOpen)) {
       closeDrawer();
     }
   });
 
-  function classifyCase(c) {
-    const st = String(c.status || "").toLowerCase();
-    if (st === "running") return "running";
-    if (st === "done" || st === "dropped") return "done";
-    if (st === "deferred") return "deferred";
-    if (c.defer_until && (st === "queued" || st === "waiting" || st === "proposed")) {
-      const ts = Date.parse(c.defer_until);
-      if (Number.isNaN(ts) || ts > Date.now()) return "deferred";
+  const RAW_TOKEN_MAP = {
+    outbound_human_contact: "Needs approval before contacting someone externally",
+    policy_blocked: "Paused for your approval",
+    ask_first: "Paused for your approval",
+    spend_limit: "Needs approval for spend above limit",
+    physical_world: "Needs approval for physical action",
+    auth_required: "Needs sign-in or authorization",
+    harness_refusal: "Rerouting to another agent",
+    hard_policy_violation: "Blocked by safety rule"
+  };
+
+  function cleanText(raw, fallback) {
+    let s = String(raw ?? "").replace(/\s+/g, " ").trim();
+    if (!s) return fallback || "";
+    const low = s.toLowerCase();
+    if (RAW_TOKEN_MAP[low]) return RAW_TOKEN_MAP[low];
+    s = s.replace(/\b(outbound_human_contact|policy_blocked|ask_first|spend_limit|physical_world|auth_required|harness_refusal|hard_policy_violation)\b/gi, (tok) => {
+      return RAW_TOKEN_MAP[tok.toLowerCase()] || "";
+    });
+    s = s.replace(/\s*[—–]\s*/g, " · ").replace(/\s+/g, " ").trim();
+    return s || fallback || "";
+  }
+
+  function safeDeepLink(u) {
+    const t = String(u || "").trim();
+    if (!t) return "";
+    if (/^(https?:|codex:|claude:|antigravity:)\/\//i.test(t)) return t;
+    if (t.startsWith("#lifeline") || t.startsWith("#cases") || t.startsWith("/")) return t;
+    return "";
+  }
+
+  function fmtElapsed(iso) {
+    if (!iso) return "";
+    const ts = Date.parse(iso);
+    if (Number.isNaN(ts)) return "";
+    const sec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+    if (sec < 60) return "<1m";
+    const min = Math.floor(sec / 60);
+    if (min < 60) return min + "m";
+    const hr = Math.floor(min / 60);
+    if (hr < 48) return hr + "h";
+    return Math.floor(hr / 24) + "d";
+  }
+
+  function getHuman(c) {
+    const h = (c && c.human) || {};
+    const st = String((c && c.status) || "").toLowerCase();
+    let rawBucket = String(h.bucket || "").toLowerCase();
+    if (!rawBucket) {
+      if (st === "running") rawBucket = "working_now";
+      else if (st === "waiting") rawBucket = "verifying";
+      else if (st === "done") rawBucket = "done";
+      else if (st === "dropped") rawBucket = "dropped";
+      else if (st === "deferred" || (c && c.defer_until && (st === "queued" || st === "waiting" || st === "proposed") && (Number.isNaN(Date.parse(c.defer_until)) || Date.parse(c.defer_until) > Date.now()))) rawBucket = "scheduled";
+      else if (st === "blocked" || st === "proposed" || st === "needs_you") rawBucket = "needs_you";
+      else rawBucket = "working_now";
     }
-    if (st === "blocked" || st === "proposed" || st === "needs_you") return "needs_you";
-    if (st === "waiting") return "waiting";
-    return "queued";
+    let uiBucket = "working";
+    if (rawBucket === "needs_you") uiBucket = "needs_you";
+    else if (rawBucket === "working_now" || rawBucket === "verifying") uiBucket = "working";
+    else if (rawBucket === "scheduled") uiBucket = "scheduled";
+    else uiBucket = "done";
+
+    let who = cleanText(h.who_is_working);
+    if (!who) {
+      const owner = (c && c.owner_harness) ? String(c.owner_harness) : "Lifeline";
+      if (rawBucket === "needs_you") who = "Paused · waiting on you";
+      else if (rawBucket === "verifying") who = `${owner} · verifying`;
+      else if (rawBucket === "working_now") who = st === "running" ? `${owner} · working now` : "Queued · starting next tick";
+      else if (rawBucket === "scheduled") who = (c && c.defer_until) ? `Scheduled · wakes ${fmtD(c.defer_until)}` : "Scheduled";
+      else if (rawBucket === "done") who = "Completed (verified)";
+      else who = "Closed / dropped";
+    }
+
+    const plainSummary = cleanText(h.plain_summary, cleanText(c && c.title, c && c.id));
+    const actionNeeded = cleanText(h.action_needed, rawBucket === "needs_you" ? "Review draft and approve, defer, or drop." : "");
+    return {
+      rawBucket,
+      uiBucket,
+      who,
+      plainSummary,
+      actionNeeded,
+      preApprovalVerified: !!h.pre_approval_verified,
+      lastNotified: h.last_notified || null
+    };
+  }
+
+  function notifStatusBadge(n, compact) {
+    if (!n) return `<span class="cs-badge s-dim">Not yet notified</span>`;
+    if (n.sent) {
+      const ch = cleanText(n.channel || "ntfy");
+      if (compact) return `<span class="cs-badge s-ok">${esc(ch)} sent${n.at ? " " + esc(fmtDT(n.at)) : ""}</span>`;
+      return `<span class="cs-badge s-ok">Sent via ${esc(ch)}</span>`;
+    }
+    if (n.deferred) return `<span class="cs-badge s-warn">Deferred</span>`;
+    if (n.skipped) return `<span class="cs-badge s-dim">Skipped</span>`;
+    return `<span class="cs-badge s-warn">${compact ? "Not yet notified" : "Pending"}</span>`;
+  }
+
+  function renderNotifCardHTML(n, showCaseBtn) {
+    if (!n) return "";
+    const link = safeDeepLink(n.deep_link);
+    const isExt = link && !link.startsWith("#");
+    const title = cleanText(n.title, n.case_id ? `Alert ${n.case_id}` : "Alert");
+    const body = cleanText(n.body, "");
+    const cid = n.case_id || "";
+    return `<div class="cs-notif-box">
+      <div class="cs-notif-top">
+        <span style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap">
+          ${showCaseBtn && cid ? `<button type="button" class="kill" data-cs-open="${esc(cid)}" style="padding:2px 6px">${esc(cid)}</button>` : ""}
+          ${notifStatusBadge(n, false)}
+        </span>
+        <span>${n.at ? esc(fmtDT(n.at)) : ""}</span>
+      </div>
+      <div class="cs-notif-title">${esc(title)}</div>
+      ${body ? `<div class="cs-notif-body">${esc(body)}</div>` : ""}
+      ${link ? `<div class="cs-notif-foot"><a class="cs-link" href="${esc(link)}" ${isExt ? `target="_blank" rel="noopener"` : ""}>Open review</a></div>` : ""}
+    </div>`;
   }
 
   function mandateBadge(m) {
@@ -242,10 +344,13 @@
   function statusBadge(s) {
     const k = String(s || "").toLowerCase();
     let cls = "s-dim";
+    let lbl = k.replace(/_/g, " ");
     if (k === "done" || k === "confirmed" || k === "completed" || k === "active" || k === "verified" || k === "ok" || k === "applied") cls = "s-ok";
     else if (k === "running" || k === "dispatching" || k === "waiting" || k === "queued" || k === "proposed" || k === "pending") cls = "s-warn";
     else if (k === "blocked" || k === "unknown" || k === "failed" || k === "reverted" || k === "error" || k === "policy_blocked") cls = "s-bad";
-    return `<span class="cs-badge ${cls}">${esc(k.replace(/_/g, " "))}</span>`;
+    if (k === "policy_blocked") lbl = "needs approval";
+    else if (k === "blocked") lbl = "waiting on you";
+    return `<span class="cs-badge ${cls}">${esc(lbl)}</span>`;
   }
 
   function scopeBadge(sc) {
@@ -263,8 +368,11 @@
       render();
     }
     try {
-      const st = await api("/v1/cases/status");
+      const st = await api("/v1/lifeline/status");
       state.status = st;
+      if (Array.isArray(st.notifications)) {
+        state.notifications = st.notifications;
+      }
       state.loaded = true;
       state.error = null;
       if (!state.enableDraft.dir) {
@@ -293,29 +401,29 @@
     if (!state.status || !state.status.enabled) return;
     try {
       if (sub === "queue") {
-        const res = await api("/v1/cases/list?limit=250");
+        const res = await api("/v1/lifeline/list?limit=250");
         state.cases = Array.isArray(res.cases) ? res.cases : [];
         state.counts = res.counts || {};
       } else if (sub === "map") {
         state.mapLoading = !state.lifeMap;
-        const res = await api("/v1/cases/map");
+        const res = await api("/v1/lifeline/map");
         state.lifeMap = res || {};
         state.mapLoading = false;
         if (state.mapSel && state.mapSel !== "INDEX.md" && state.mapSel !== "decisions.md" && !state.mapDocs[state.mapSel]) {
           loadMapDoc(state.mapSel);
         }
       } else if (sub === "goals") {
-        const res = await api("/v1/cases/goals");
+        const res = await api("/v1/lifeline/goals");
         state.goals = Array.isArray(res.goals) ? res.goals : [];
         state.goalsScorecard = res.scorecard || null;
       } else if (sub === "cost") {
-        const res = await api("/v1/cases/runs?limit=30");
+        const res = await api("/v1/lifeline/runs?limit=30");
         state.runs = Array.isArray(res.runs) ? res.runs : [];
         state.runsSummary = res.summary || null;
       } else if (sub === "meta") {
         const [impRes, factsRes] = await Promise.all([
-          api("/v1/cases/improvements?limit=50"),
-          api("/v1/cases/facts?limit=30&q=" + encodeURIComponent(state.factsQuery || ""))
+          api("/v1/lifeline/improvements?limit=50"),
+          api("/v1/lifeline/facts?limit=30&q=" + encodeURIComponent(state.factsQuery || ""))
         ]);
         state.improvements = Array.isArray(impRes.improvements) ? impRes.improvements : [];
         state.facts = Array.isArray(factsRes.facts) ? factsRes.facts : [];
@@ -373,16 +481,17 @@
     }
   }
 
-  async function openCase(id) {
+  async function openCase(id, initialPanel) {
+    state.notifDrawerOpen = false;
     state.selectedId = id;
     state.detail = null;
     state.detailError = null;
     state.detailLoading = true;
-    state.activePanel = "";
+    state.activePanel = initialPanel || "";
     render();
     renderDrawer();
     try {
-      const res = await api("/v1/cases/" + encodeURIComponent(id));
+      const res = await api("/v1/lifeline/" + encodeURIComponent(id));
       if (state.selectedId !== id) return;
       state.detail = res;
       state.detailLoading = false;
@@ -395,8 +504,25 @@
     }
   }
 
+  async function openNotifDrawer() {
+    state.selectedId = null;
+    state.detail = null;
+    state.detailError = null;
+    state.activePanel = "";
+    state.notifDrawerOpen = true;
+    renderDrawer();
+    try {
+      const res = await api("/v1/lifeline/notifications");
+      if (Array.isArray(res.notifications)) {
+        state.notifications = res.notifications;
+        if (state.notifDrawerOpen) renderDrawer();
+      }
+    } catch (_) {}
+  }
+
   function closeDrawer() {
     state.selectedId = null;
+    state.notifDrawerOpen = false;
     state.detail = null;
     state.detailError = null;
     state.activePanel = "";
@@ -404,8 +530,23 @@
       drawerEl.classList.remove("open");
       drawerEl.setAttribute("aria-hidden", "true");
     }
-    const sel = document.querySelector(".cs-row.selected");
-    if (sel) sel.classList.remove("selected");
+    document.querySelectorAll(".cs-row.selected,.cs-work-row.selected").forEach((el) => el.classList.remove("selected"));
+  }
+
+  async function runQuickApprove(id) {
+    if (state.quickBusyId) return;
+    state.quickBusyId = id;
+    render();
+    try {
+      await api("/v1/lifeline/" + encodeURIComponent(id) + "/action", "POST", { action: "approve" });
+      toast("Approved");
+      state.quickBusyId = "";
+      await Promise.all([loadSubData("queue", true), loadStatus(true)]);
+    } catch (err) {
+      state.quickBusyId = "";
+      toast(err.message || "Approval failed", "fail");
+      render();
+    }
   }
 
   async function runCaseAction(id, payload, okMsg) {
@@ -606,6 +747,11 @@
     else if (state.sub === "cost") bodyHTML = renderCostHTML(st);
     else if (state.sub === "meta") bodyHTML = renderMetaHTML(st);
 
+    const notifList = Array.isArray(state.notifications) && state.notifications.length
+      ? state.notifications
+      : (Array.isArray(st.notifications) ? st.notifications : []);
+    const notifCnt = notifList.length;
+
     el.innerHTML = `
       <div class="cs-bar">
         <div class="seg" role="tablist" aria-label="Lifeline views">
@@ -618,6 +764,7 @@
             <span>${esc(healthTxt)}</span>
             <span class="dim">· ${openCount} open</span>
           </span>
+          <button type="button" class="kill ${state.notifDrawerOpen ? "active" : ""}" id="csAlertsBtn">Alerts${notifCnt ? ` (${notifCnt})` : ""}</button>
           <button type="button" class="kill" id="csRefreshBtn">Refresh</button>
         </div>
       </div>
@@ -626,7 +773,7 @@
     `;
 
     bindInspectorEvents(el);
-    if (state.selectedId) renderDrawer();
+    if (state.selectedId || state.notifDrawerOpen) renderDrawer();
   }
 
   function renderQueueHTML() {
@@ -635,60 +782,185 @@
     const filtered = state.cases.filter((c) => {
       if (state.mandate !== "all" && String(c.mandate || "").toLowerCase() !== state.mandate) return false;
       if (q) {
-        const hay = `${c.id || ""} ${c.title || ""} ${c.goal_id || ""} ${c.playbook_ref || ""}`.toLowerCase();
+        const h = getHuman(c);
+        const hay = `${c.id || ""} ${c.title || ""} ${h.plainSummary} ${h.who} ${c.goal_id || ""} ${c.playbook_ref || ""}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
 
-    const buckets = {};
-    for (const g of STATUS_GROUPS) buckets[g.key] = [];
+    const buckets = { needs_you: [], working: [], scheduled: [], done: [] };
     for (const c of filtered) {
-      const k = classifyCase(c);
-      if (!buckets[k]) buckets[k] = [];
-      buckets[k].push(c);
+      const h = getHuman(c);
+      buckets[h.uiBucket].push({ c, h });
     }
 
-    const sectionsHTML = STATUS_GROUPS.map((g) => {
-      const items = buckets[g.key] || [];
-      if (!items.length) return "";
-      const rows = items.map((c) => {
+    const totalBuckets = { needs_you: 0, working: 0, scheduled: 0, done: 0 };
+    for (const c of state.cases) {
+      totalBuckets[getHuman(c).uiBucket]++;
+    }
+
+    const bucketDefs = [
+      { key: "needs_you", label: "Waiting On You", count: totalBuckets.needs_you, cls: totalBuckets.needs_you > 0 ? "warn" : "", lamp: totalBuckets.needs_you > 0 ? "busy" : "" },
+      { key: "working", label: "Working Now", count: totalBuckets.working, cls: totalBuckets.working > 0 ? "ok" : "", lamp: totalBuckets.working > 0 ? "ok" : "" },
+      { key: "scheduled", label: "Scheduled", count: totalBuckets.scheduled, cls: "", lamp: "" },
+      { key: "done", label: "Done", count: totalBuckets.done, cls: "", lamp: "" }
+    ];
+
+    const stripHTML = `<div class="cs-bucket-strip" role="group" aria-label="Status overview">
+      ${bucketDefs.map((b) => `<button type="button" class="cs-bucket-cell ${state.bucketFilter === b.key ? "on" : ""}" data-cs-bucket="${b.key}">
+        <div class="cs-bucket-lbl">${b.lamp ? `<span class="lamp ${b.lamp}" style="width:7px;height:7px"></span>` : ""}${esc(b.label)}</div>
+        <div class="cs-bucket-num ${b.cls}">${fmtNum(b.count)}</div>
+      </button>`).join("")}
+    </div>`;
+
+    const showBucket = (k) => state.bucketFilter === "all" || state.bucketFilter === k;
+    const parts = [];
+
+    // 1. Waiting On You (prominent cards with ntfy status, review link, 1-click Approve/Defer/Drop)
+    if (showBucket("needs_you") && buckets.needs_you.length) {
+      const cards = buckets.needs_you.map(({ c, h }) => {
+        const urgent = String(c.priority || "").toLowerCase() === "p0_now";
+        const ln = h.lastNotified;
+        const revLink = ln ? safeDeepLink(ln.deep_link) : "";
+        const isExt = revLink && !revLink.startsWith("#");
+        const busy = state.quickBusyId === c.id;
+        return `<div class="cs-need-item">
+          <div class="cs-need-top">
+            <div class="cs-need-tags">
+              <span class="cs-id">${esc(c.id)}</span>
+              ${mandateBadge(c.mandate)}
+              ${urgent ? `<span class="cs-badge p-urgent">P0</span>` : ""}
+              ${h.preApprovalVerified ? `<span class="cs-badge s-ok">Verified</span>` : ""}
+              ${Number(c.value_usd) > 0 ? `<span class="cs-val">${esc(fmtUSD(c.value_usd))}</span>` : ""}
+            </div>
+            <div class="cs-need-ntfy">
+              ${notifStatusBadge(ln, true)}
+              ${revLink ? `<a class="cs-link" href="${esc(revLink)}" ${isExt ? `target="_blank" rel="noopener"` : ""}>Open review</a>` : ""}
+            </div>
+          </div>
+          <div class="cs-need-summary">${esc(h.plainSummary)}</div>
+          ${h.actionNeeded ? `<div class="cs-need-action">${esc(h.actionNeeded)}</div>` : ""}
+          <div class="cs-need-bar">
+            <div class="cs-need-acts">
+              <button type="button" class="kill primary" data-cs-quick-approve="${esc(c.id)}" ${busy ? "disabled" : ""}>${busy ? "Approving…" : "Approve"}</button>
+              <button type="button" class="kill" data-cs-open-panel="${esc(c.id)}" data-panel="defer">Defer</button>
+              <button type="button" class="kill danger" data-cs-open-panel="${esc(c.id)}" data-panel="drop">Drop</button>
+              <button type="button" class="kill" data-cs-open="${esc(c.id)}">Details</button>
+            </div>
+            <span class="cs-elapsed">${esc(fmtElapsed(c.updated_at || c.created_at))}</span>
+          </div>
+        </div>`;
+      }).join("");
+      parts.push(`<div class="cs-group">
+        <div class="cs-group-head">
+          <span class="cs-group-title">Waiting On You</span>
+          <span class="cs-count">${buckets.needs_you.length}</span>
+        </div>
+        <div class="cs-need-list">${cards}</div>
+      </div>`);
+    }
+
+    // 2. Working Now (working_now + verifying, always displays Who + stage badge + elapsed)
+    if (showBucket("working") && buckets.working.length) {
+      const rows = buckets.working.map(({ c, h }) => {
         const sel = state.selectedId === c.id ? "selected" : "";
         const urgent = String(c.priority || "").toLowerCase() === "p0_now";
-        const dropped = String(c.status || "").toLowerCase() === "dropped";
-        const rightBits = [];
-        if (Number(c.value_usd) > 0) rightBits.push(`<span class="cs-val">${esc(fmtUSD(c.value_usd))}</span>`);
-        if (c.owner_harness && g.key === "running") rightBits.push(`<span>${esc(c.owner_harness)}</span>`);
-        if (g.key === "deferred" && c.defer_until) rightBits.push(`<span>${esc(fmtD(c.defer_until))}</span>`);
-        else if (c.due_at) rightBits.push(`<span>${esc(fmtD(c.due_at))}</span>`);
-        return `<button type="button" class="cs-row ${sel}" data-cs-open="${esc(c.id)}">
+        const isVerify = h.rawBucket === "verifying";
+        const isRunning = String(c.status || "").toLowerCase() === "running";
+        const stageBadge = isVerify
+          ? `<span class="cs-badge s-warn">Fact-checking</span>`
+          : (isRunning ? `<span class="cs-badge s-ok">Working</span>` : `<span class="cs-badge s-dim">Queued</span>`);
+        const elapsed = fmtElapsed(c.updated_at || c.created_at);
+        return `<button type="button" class="cs-work-row ${sel}" data-cs-open="${esc(c.id)}">
+          <span class="cs-id">${esc(c.id)}</span>
+          <span class="cs-row-main">
+            ${stageBadge}
+            ${mandateBadge(c.mandate)}
+            ${urgent ? `<span class="cs-badge p-urgent">P0</span>` : ""}
+            <span class="cs-row-title">${esc(h.plainSummary)}</span>
+          </span>
+          <span class="cs-who" title="${esc(h.who)}">${esc(h.who)}</span>
+          <span class="cs-row-right">
+            ${Number(c.value_usd) > 0 ? `<span class="cs-val">${esc(fmtUSD(c.value_usd))}</span>` : ""}
+            ${elapsed ? `<span class="cs-elapsed">${esc(elapsed)}</span>` : ""}
+          </span>
+        </button>`;
+      }).join("");
+      parts.push(`<div class="cs-group">
+        <div class="cs-group-head">
+          <span class="cs-group-title">Working Now</span>
+          <span class="cs-count">${buckets.working.length}</span>
+        </div>
+        <div class="cs-list">${rows}</div>
+      </div>`);
+    }
+
+    // 3. Scheduled (deferred wake date or existing-thread owner)
+    if (showBucket("scheduled") && buckets.scheduled.length) {
+      const rows = buckets.scheduled.map(({ c, h }) => {
+        const sel = state.selectedId === c.id ? "selected" : "";
+        return `<button type="button" class="cs-work-row ${sel}" data-cs-open="${esc(c.id)}">
           <span class="cs-id">${esc(c.id)}</span>
           <span class="cs-row-main">
             ${mandateBadge(c.mandate)}
-            ${urgent ? `<span class="cs-badge p-urgent">P0</span>` : ""}
-            ${dropped ? `<span class="cs-badge s-dim">Dropped</span>` : ""}
-            <span class="cs-row-title">${esc(c.title || c.id)}</span>
+            <span class="cs-row-title">${esc(h.plainSummary)}</span>
           </span>
-          <span class="cs-row-right">${rightBits.join("")}</span>
+          <span class="cs-who" title="${esc(h.who)}">${esc(h.who)}</span>
+          <span class="cs-row-right">
+            ${Number(c.value_usd) > 0 ? `<span class="cs-val">${esc(fmtUSD(c.value_usd))}</span>` : ""}
+          </span>
         </button>`;
       }).join("");
-      return `<div class="cs-group">
+      parts.push(`<div class="cs-group">
         <div class="cs-group-head">
-          <span class="cs-group-title">${esc(g.label)}</span>
-          <span class="cs-count">${items.length}</span>
+          <span class="cs-group-title">Scheduled</span>
+          <span class="cs-count">${buckets.scheduled.length}</span>
         </div>
         <div class="cs-list">${rows}</div>
-      </div>`;
-    }).join("");
+      </div>`);
+    }
+
+    // 4. Done & Dropped (compact collapsible lower list)
+    if (showBucket("done") && buckets.done.length) {
+      const hasActive = buckets.needs_you.length + buckets.working.length + buckets.scheduled.length > 0;
+      const expanded = state.bucketFilter === "done" ? true : (state.doneExpanded !== null ? state.doneExpanded : !hasActive);
+      const rows = expanded ? buckets.done.map(({ c, h }) => {
+        const sel = state.selectedId === c.id ? "selected" : "";
+        const dropped = h.rawBucket === "dropped" || String(c.status || "").toLowerCase() === "dropped";
+        return `<button type="button" class="cs-row ${sel}" data-cs-open="${esc(c.id)}">
+          <span class="cs-id">${esc(c.id)}</span>
+          <span class="cs-row-main">
+            <span class="cs-badge ${dropped ? "s-dim" : "s-ok"}">${dropped ? "Dropped" : "Done"}</span>
+            ${mandateBadge(c.mandate)}
+            <span class="cs-row-title">${esc(h.plainSummary)}</span>
+          </span>
+          <span class="cs-row-right">
+            ${Number(c.value_usd) > 0 ? `<span class="cs-val">${esc(fmtUSD(c.value_usd))}</span>` : ""}
+          </span>
+        </button>`;
+      }).join("") : "";
+      parts.push(`<div class="cs-group">
+        <div class="cs-group-head">
+          <button type="button" class="cs-group-toggle" id="csDoneToggle" aria-expanded="${expanded}">
+            <span class="cs-group-title">Done &amp; Dropped</span>
+            <span class="cs-count">${buckets.done.length}</span>
+          </button>
+          <button type="button" class="kill" id="csDoneToggleBtn">${expanded ? "Hide" : "Show"}</button>
+        </div>
+        ${expanded ? `<div class="cs-list">${rows}</div>` : ""}
+      </div>`);
+    }
 
     return `
+      ${stripHTML}
       <div class="cs-toolbar">
         <div class="seg" role="group" aria-label="Mandate filter">
           ${mandates.map((m) => `<button type="button" class="${state.mandate === m ? "on" : ""}" data-cs-mandate="${m}">${m === "all" ? "All" : m.charAt(0).toUpperCase() + m.slice(1)}</button>`).join("")}
         </div>
         <input type="search" class="cs-search" id="csQueueSearch" value="${esc(state.queueQuery)}" placeholder="Filter cases" aria-label="Filter cases" autocomplete="off">
       </div>
-      ${sectionsHTML || `<div class="cs-empty-box">${state.cases.length ? "No matching cases" : "No cases yet"}</div>`}
+      ${parts.join("") || `<div class="cs-empty-box">${state.cases.length ? "No matching cases" : "No cases yet"}</div>`}
     `;
   }
 
@@ -1194,13 +1466,36 @@
   function renderDrawer() {
     const scrim = ensureDrawer();
     const drawer = document.getElementById("csDrawer");
-    if (!state.selectedId) {
+    if (!state.selectedId && !state.notifDrawerOpen) {
       scrim.classList.remove("open");
       scrim.setAttribute("aria-hidden", "true");
       return;
     }
     scrim.classList.add("open");
     scrim.setAttribute("aria-hidden", "false");
+
+    if (state.notifDrawerOpen) {
+      const list = Array.isArray(state.notifications) && state.notifications.length
+        ? state.notifications
+        : (Array.isArray(state.status && state.status.notifications) ? state.status.notifications : []);
+      drawer.innerHTML = `
+        <div class="cs-drawer-head">
+          <div>
+            <h3 class="cs-drawer-title" style="margin:0">Notifications</h3>
+          </div>
+          <button type="button" class="kill" id="csDrawerClose">Close</button>
+        </div>
+        <div class="cs-drawer-body">
+          ${list.length ? `<div class="cs-notif-list">${list.map((n) => renderNotifCardHTML(n, true)).join("")}</div>` : `<div class="empty">No notifications</div>`}
+        </div>
+      `;
+      const closeBtn = drawer.querySelector("#csDrawerClose");
+      if (closeBtn) closeBtn.onclick = closeDrawer;
+      drawer.querySelectorAll("[data-cs-open]").forEach((b) => {
+        b.onclick = () => openCase(b.dataset.csOpen);
+      });
+      return;
+    }
 
     if (state.detailLoading && !state.detail) {
       drawer.innerHTML = `<div class="cs-drawer-head">
@@ -1214,15 +1509,19 @@
 
     const det = state.detail || {};
     const c = det.case || {};
+    const h = getHuman(c);
     const events = Array.isArray(det.events) ? det.events : [];
     const effects = Array.isArray(det.effects) ? det.effects : [];
     const children = Array.isArray(det.children) ? det.children : [];
+    const detNotifs = Array.isArray(det.notifications) && det.notifications.length
+      ? det.notifications
+      : (h.lastNotified ? [h.lastNotified] : []);
     const stLower = String(c.status || "").toLowerCase();
     const needsApprove = stLower === "proposed" || stLower === "blocked";
 
     const metaPairs = [
+      ["Who", h.who],
       ["Goal", c.goal_id],
-      ["Owner", c.owner_harness],
       ["Due", c.due_at ? fmtDT(c.due_at) : ""],
       ["Defer Until", c.defer_until ? fmtDT(c.defer_until) : ""],
       ["Wake Entity", c.wake_entity_key],
@@ -1353,6 +1652,9 @@
         </div>
         ${panelHTML}
         ${metaPairs.length ? `<div class="cs-meta-grid">${metaPairs.map(([k, v]) => `<div><span class="cs-meta-k">${esc(k)}</span><span class="cs-meta-v">${esc(v)}</span></div>`).join("")}</div>` : ""}
+        ${h.plainSummary && h.plainSummary !== cleanText(c.title) ? `<div class="cs-sec-head"><span>Summary</span></div><div class="cs-wal-note" style="margin-bottom:12px">${esc(h.plainSummary)}</div>` : ""}
+        ${h.actionNeeded && h.uiBucket === "needs_you" ? `<div class="cs-sec-head"><span>Action Needed</span></div><div class="cs-need-action">${esc(h.actionNeeded)}</div>` : ""}
+        ${detNotifs.length ? `<div class="cs-sec-head"><span>Notifications</span><span>${detNotifs.length}</span></div>${detNotifs.map((n) => renderNotifCardHTML(n, false)).join("")}` : ""}
         ${c.done_criteria ? `<div class="cs-sec-head"><span>Done Criteria</span></div><div class="cs-wal-note" style="margin-bottom:12px">${esc(c.done_criteria)}</div>` : ""}
         ${checklistHTML}
         <div class="cs-sec-head"><span>Effects</span><span>${effects.length}</span></div>
@@ -1452,6 +1754,40 @@
         if (refBtn.isConnected) refBtn.disabled = false;
       };
     }
+
+    const alertsBtn = el.querySelector("#csAlertsBtn");
+    if (alertsBtn) {
+      alertsBtn.onclick = () => {
+        if (state.notifDrawerOpen) closeDrawer();
+        else openNotifDrawer();
+      };
+    }
+
+    el.querySelectorAll("[data-cs-bucket]").forEach((btn) => {
+      btn.onclick = () => {
+        const k = btn.dataset.csBucket;
+        state.bucketFilter = state.bucketFilter === k ? "all" : k;
+        render();
+      };
+    });
+
+    const dt1 = el.querySelector("#csDoneToggle");
+    const dt2 = el.querySelector("#csDoneToggleBtn");
+    const toggleDone = () => {
+      const cur = dt1 ? dt1.getAttribute("aria-expanded") === "true" : !!state.doneExpanded;
+      state.doneExpanded = !cur;
+      render();
+    };
+    if (dt1) dt1.onclick = toggleDone;
+    if (dt2) dt2.onclick = toggleDone;
+
+    el.querySelectorAll("[data-cs-quick-approve]").forEach((btn) => {
+      btn.onclick = () => runQuickApprove(btn.dataset.csQuickApprove);
+    });
+
+    el.querySelectorAll("[data-cs-open-panel]").forEach((btn) => {
+      btn.onclick = () => openCase(btn.dataset.csOpenPanel, btn.dataset.panel || "");
+    });
 
     el.querySelectorAll("[data-cs-mandate]").forEach((btn) => {
       btn.onclick = () => {

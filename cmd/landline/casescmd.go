@@ -17,29 +17,31 @@ import (
 
 const casesUsage = `usage: landline lifeline <command> [flags]  (alias: landline cases)
 
-  init      initialize a private Lifeline directory (default ~/lifeline, mode 0700, local-only git, life.db)
-  serve     run the separate-process Lifeline Shepherd daemon (leases, locks, wakes, collectors, dispatch)
-  tick      run one Shepherd tick immediately (--sync-collectors, --json)
-  jobs      list scheduled collector/backup/shepherd jobs (--json)
-  health    check life.db integrity, unknown effects, overdue leases, and daemon status
-  doctor    run all 11 Lifeline onboarding readiness probes (--strict exits non-zero until 11/11 pass)
-  onboard   idempotent onboarding resume: status | next | set-master <thread_id> (--dir, --json)
-  map       inspect, lint, search, or add to the living life-map: status | lint | search <q> | add
-  open      open or deduplicate a Lifeline Case
-  list      list Lifeline Cases (--status, --mandate, --goal)
-  show      inspect one Case with its events, effects, runs, and children
-  action    apply approve | skip | defer | drop | retry | feedback | complete to a Case
-  dispatch  mark a queued Case running on a harness/thread (--harness, --thread-id)
-  next      show next unchecked required checklist item for a Case
-  check     verify or update checklist items on a Case (--item, --status, --evidence)
-  exit      record a structured Actor exit (completed|tool_unavailable|transient_error|missing_fact|auth_required|policy_blocked|effect_unknown|no_progress)
-  verify    independently verify and close a completed waiting Case (--harness, --proof)
-  event     expand a multi-step life event into a dependency tree of Cases
-  recall    full-text FTS5 search over provenance-tagged facts
-  ingest    ingest collector JSONL records from stdin into life.db
-  backup    create and verify an online SQLite backup (--to <dir>)
-  rollback  revert config | db | gate | improvement <ref> (CLI-only safety guard)
-  replay    run a deterministic synthetic JSONL fixture in isolation
+  init            initialize a private Lifeline directory (default ~/lifeline, mode 0700, local-only git, life.db)
+  serve           run the separate-process Lifeline Shepherd daemon (leases, locks, wakes, collectors, dispatch)
+  status          human-readable 4-bucket overview (Waiting On You, Working Now, Scheduled, Done) (--dir, --json)
+  tick            run one Shepherd tick immediately (--sync-collectors, --json)
+  jobs            list scheduled collector/backup/shepherd jobs (--json)
+  health          check life.db integrity, unknown effects, overdue leases, and daemon status
+  doctor          run all 11 Lifeline onboarding readiness probes (--strict exits non-zero until 11/11 pass)
+  onboard         idempotent onboarding resume: status | next | set-master <thread_id> (--dir, --json)
+  map             inspect, lint, search, or add to the living life-map: status | lint | search <q> | add
+  open            open or deduplicate a Lifeline Case
+  list            list Lifeline Cases (--status, --mandate, --goal)
+  show            inspect one Case with its events, effects, runs, and children
+  action          apply approve | skip | defer | drop | retry | feedback | complete to a Case
+  dispatch        mark a queued Case running on a harness/thread (--harness, --thread-id)
+  next            show next unchecked required checklist item for a Case
+  check           verify or update checklist items on a Case (--item, --status, --evidence)
+  exit            record a structured Actor exit (completed|tool_unavailable|transient_error|missing_fact|auth_required|policy_blocked|effect_unknown|no_progress)
+  verify          independently verify and close a completed waiting Case (--harness, --proof)
+  verify-approval independently fact-check a blocked draft before alerting the user (--harness, --summary, --why)
+  event           expand a multi-step life event into a dependency tree of Cases
+  recall          full-text FTS5 search over provenance-tagged facts
+  ingest          ingest collector JSONL records from stdin into life.db
+  backup          create and verify an online SQLite backup (--to <dir>)
+  rollback        revert config | db | gate | improvement <ref> (CLI-only safety guard)
+  replay          run a deterministic synthetic JSONL fixture in isolation
 `
 
 func casesCmd(args []string) {
@@ -54,6 +56,8 @@ func casesCmd(args []string) {
 		casesInitCmd(rest)
 	case "serve":
 		casesServeCmd(rest)
+	case "status":
+		casesStatusCmd(rest)
 	case "tick":
 		casesTickCmd(rest)
 	case "jobs":
@@ -84,6 +88,8 @@ func casesCmd(args []string) {
 		casesExitCmd(rest)
 	case "verify":
 		casesVerifyCmd(rest)
+	case "verify-approval":
+		casesVerifyApprovalCmd(rest)
 	case "event":
 		casesEventCmd(rest)
 	case "recall":
@@ -432,6 +438,147 @@ func casesVerifyCmd(args []string) {
 		return
 	}
 	ok("verified and closed %s (verifier=%s)", c.ID, *harness)
+}
+
+func casesVerifyApprovalCmd(args []string) {
+	// Support both `verify-approval <id> --dir ...` and `verify-approval --dir ... <id>`.
+	dirVal := cases.DefaultDir()
+	harnessVal := ""
+	summaryVal := ""
+	whyVal := ""
+	reasonVal := ""
+	asJSON := false
+	caseID := ""
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "--dir" && i+1 < len(args):
+			dirVal = args[i+1]
+			i++
+		case strings.HasPrefix(a, "--dir="):
+			dirVal = strings.TrimPrefix(a, "--dir=")
+		case a == "--harness" && i+1 < len(args):
+			harnessVal = args[i+1]
+			i++
+		case strings.HasPrefix(a, "--harness="):
+			harnessVal = strings.TrimPrefix(a, "--harness=")
+		case a == "--summary" && i+1 < len(args):
+			summaryVal = args[i+1]
+			i++
+		case strings.HasPrefix(a, "--summary="):
+			summaryVal = strings.TrimPrefix(a, "--summary=")
+		case a == "--why" && i+1 < len(args):
+			whyVal = args[i+1]
+			i++
+		case strings.HasPrefix(a, "--why="):
+			whyVal = strings.TrimPrefix(a, "--why=")
+		case a == "--reason" && i+1 < len(args):
+			reasonVal = args[i+1]
+			i++
+		case strings.HasPrefix(a, "--reason="):
+			reasonVal = strings.TrimPrefix(a, "--reason=")
+		case a == "--json":
+			asJSON = true
+		case !strings.HasPrefix(a, "-") && caseID == "":
+			caseID = a
+		}
+	}
+	if strings.TrimSpace(caseID) == "" || strings.TrimSpace(summaryVal) == "" {
+		bad("usage: landline lifeline verify-approval <id> --dir <dir> --harness <h> --summary \"...\" --why \"...\"")
+		os.Exit(2)
+	}
+	st, err := cases.Open(dirVal)
+	if err != nil {
+		bad("%v", err)
+		os.Exit(1)
+	}
+	defer st.Close()
+	c, err := st.VerifyApproval(caseID, harnessVal, summaryVal, whyVal, reasonVal)
+	if err != nil {
+		bad("%v", err)
+		os.Exit(1)
+	}
+	hv := st.BuildCaseHumanView(*c)
+	c.Human = &hv
+	if asJSON {
+		emitJSON(map[string]any{"ok": true, "case": c})
+		return
+	}
+	ok("verified approval for %s (verifier=%s); notification queued", c.ID, harnessVal)
+}
+
+func casesStatusCmd(args []string) {
+	fs := flag.NewFlagSet("cases status", flag.ExitOnError)
+	dir := fs.String("dir", cases.DefaultDir(), "private directory")
+	asJSON := fs.Bool("json", false, "JSON output")
+	_ = fs.Parse(args)
+
+	st, err := cases.Open(*dir)
+	if err != nil {
+		bad("%v", err)
+		os.Exit(1)
+	}
+	defer st.Close()
+
+	h := st.Health()
+	d := st.CheckDaemonStatus()
+	overview, counts := st.BuildCasesOverview(200)
+	notifs, _ := st.ListNotifications("", 30)
+	if *asJSON {
+		emitJSON(map[string]any{
+			"dir":              st.Dir,
+			"health":           h,
+			"daemon":           d,
+			"counts_by_bucket": counts,
+			"cases_overview":   overview,
+			"notifications":    notifs,
+		})
+		return
+	}
+
+	sections := []struct {
+		label   string
+		buckets map[string]bool
+	}{
+		{"Waiting On You", map[string]bool{"needs_you": true}},
+		{"Working Now", map[string]bool{"working_now": true, "verifying": true}},
+		{"Scheduled", map[string]bool{"scheduled": true}},
+		{"Done", map[string]bool{"done": true, "dropped": true}},
+	}
+	head("Lifeline Status (%s | daemon running=%v pid=%d)", st.Dir, d.Running, d.PID)
+	for _, sec := range sections {
+		var items []cases.Case
+		for _, c := range overview {
+			if c.Human != nil && sec.buckets[c.Human.Bucket] {
+				items = append(items, c)
+			}
+		}
+		fmt.Printf("\n%s (%d)\n", sec.label, len(items))
+		if len(items) == 0 {
+			fmt.Println("  (none)")
+			continue
+		}
+		for _, c := range items {
+			hv := c.Human
+			ntfyStr := "not notified"
+			if hv.LastNotified != nil {
+				switch {
+				case hv.LastNotified.Sent:
+					ntfyStr = fmt.Sprintf("ntfy sent (%s via %s)", hv.LastNotified.At, hv.LastNotified.Channel)
+				case hv.LastNotified.Deferred:
+					ntfyStr = "ntfy deferred"
+				case hv.LastNotified.Skipped:
+					ntfyStr = "ntfy skipped"
+				}
+			}
+			fmt.Printf("  %-5s  %-38s  %s\n", c.ID, hv.WhoIsWorking, hv.PlainSummary)
+			if hv.ActionNeeded != "" {
+				fmt.Printf("         Action: %s | %s\n", hv.ActionNeeded, ntfyStr)
+			} else if hv.LastNotified != nil && hv.LastNotified.Sent {
+				fmt.Printf("         Alert:  %s\n", ntfyStr)
+			}
+		}
+	}
 }
 
 func casesHealthCmd(args []string) {
