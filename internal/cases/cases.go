@@ -501,13 +501,31 @@ func (s *Store) ApplyAction(id string, in ActionInput) (*Case, error) {
 		detail["wake_entity_key"] = c.WakeEntityKey
 		summary = fmt.Sprintf("Deferred (until=%s wake=%s)", c.DeferUntil, c.WakeEntityKey)
 	case "retry":
-		c.Status = StatusQueued
+		prevStatus := c.Status
 		c.DeferUntil = ""
 		c.NextCheckAt = ""
 		c.LeaseExpiresAt = ""
 		c.OwnerHarness = ""
 		c.OwnerThreadID = ""
-		summary = "Queued for retry"
+		switch prevStatus {
+		case StatusWaiting:
+			c.Attempts++
+			detail["attempts"] = c.Attempts
+			if c.Attempts >= 3 {
+				c.Status = StatusBlocked
+				summary = fmt.Sprintf("Reached max verifier retries (%d); needs human review", c.Attempts)
+			} else {
+				c.Status = StatusQueued
+				summary = fmt.Sprintf("Queued for retry (attempt %d/3)", c.Attempts)
+			}
+		case StatusBlocked, StatusDone, StatusDropped:
+			c.Attempts = 0
+			c.Status = StatusQueued
+			summary = "Queued for retry"
+		default:
+			c.Status = StatusQueued
+			summary = "Queued for retry"
+		}
 	case "complete", "done":
 		c.Status = StatusDone
 		c.LeaseExpiresAt = ""
@@ -528,9 +546,9 @@ func (s *Store) ApplyAction(id string, in ActionInput) (*Case, error) {
 	}
 	c.UpdatedAt = now
 	if _, err := s.DB.Exec(`UPDATE cases SET status=?, defer_until=?, wake_entity_key=?, wake_event_type=?,
-		owner_harness=?, owner_thread_id=?, lease_expires_at=?, next_check_at=?, updated_at=? WHERE id=?`,
+		owner_harness=?, owner_thread_id=?, lease_expires_at=?, next_check_at=?, attempts=?, updated_at=? WHERE id=?`,
 		c.Status, c.DeferUntil, c.WakeEntityKey, c.WakeEventType,
-		c.OwnerHarness, c.OwnerThreadID, c.LeaseExpiresAt, c.NextCheckAt, c.UpdatedAt, c.ID); err != nil {
+		c.OwnerHarness, c.OwnerThreadID, c.LeaseExpiresAt, c.NextCheckAt, c.Attempts, c.UpdatedAt, c.ID); err != nil {
 		return nil, err
 	}
 	if err := s.appendEventLocked(c.ID, kind, actor, summary, detail); err != nil {

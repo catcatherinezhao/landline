@@ -3,6 +3,7 @@ package cases
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -678,5 +679,71 @@ func TestRetryReverifiesAfterNewCompletedExit(t *testing.T) {
 	}
 	if err := st.CanDispatch(cw.ID, 3); err != nil {
 		t.Fatalf("expected CanDispatch to succeed immediately after chaseWaitingCases, got %v", err)
+	}
+}
+
+func TestVerifierRetryCapPreventsInfiniteLoop(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "life-retry-cap")
+	st, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	clock := time.Date(2026, 12, 16, 20, 0, 0, 0, time.UTC)
+	st.SetClock(func() time.Time { return clock })
+
+	c, _, err := st.OpenCase(Case{Title: "Repeated verifier rejection case", Mandate: MandateProtect})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate 3 verifier rejections from waiting -> 1st & 2nd requeue, 3rd transitions cleanly to blocked!
+	for attempt := 1; attempt <= 3; attempt++ {
+		if _, err := st.DispatchCase(c.ID, "claude-code", fmt.Sprintf("th-cap-%d", attempt), "", 3, DefaultLeaseTTL); err != nil {
+			t.Fatalf("attempt %d dispatch failed: %v", attempt, err)
+		}
+		if _, err := st.HandleActorExit(ActorExitInput{
+			CaseID:     c.ID,
+			Harness:    "claude-code",
+			ExitStatus: ExitCompleted,
+			ProofRef:   fmt.Sprintf("proof:%d", attempt),
+		}); err != nil {
+			t.Fatalf("attempt %d exit failed: %v", attempt, err)
+		}
+		got, err := st.ApplyAction(c.ID, ActionInput{Action: "retry", Note: fmt.Sprintf("verifier reject %d", attempt), Actor: "verifier"})
+		if err != nil {
+			t.Fatalf("attempt %d retry failed: %v", attempt, err)
+		}
+		if got.Attempts != attempt {
+			t.Fatalf("attempt %d: expected attempts=%d, got %d", attempt, attempt, got.Attempts)
+		}
+		wantStatus := StatusQueued
+		if attempt == 3 {
+			wantStatus = StatusBlocked
+		}
+		if got.Status != wantStatus {
+			t.Fatalf("attempt %d: expected status=%s, got %s", attempt, wantStatus, got.Status)
+		}
+		clock = clock.Add(10 * time.Minute)
+	}
+
+	// Verify persisted in SQLite as blocked with attempts=3.
+	persisted, err := st.GetCase(c.ID)
+	if err != nil || persisted.Status != StatusBlocked || persisted.Attempts != 3 {
+		t.Fatalf("expected persisted blocked attempts=3, got %+v err=%v", persisted, err)
+	}
+
+	// Explicit human retry from blocked MUST reset attempts=0 and re-queue cleanly!
+	humanRetry, err := st.ApplyAction(c.ID, ActionInput{Action: "retry", Note: "human unblocked", Actor: "user"})
+	if err != nil || humanRetry.Status != StatusQueued || humanRetry.Attempts != 0 {
+		t.Fatalf("expected human retry from blocked -> queued with attempts=0, got %+v err=%v", humanRetry, err)
+	}
+
+	// Explicit human retry from done / dropped MUST also reset attempts=0 and re-queue cleanly!
+	_, _ = st.ApplyAction(c.ID, ActionInput{Action: "drop", Actor: "user"})
+	droppedRetry, err := st.ApplyAction(c.ID, ActionInput{Action: "retry", Actor: "user"})
+	if err != nil || droppedRetry.Status != StatusQueued || droppedRetry.Attempts != 0 {
+		t.Fatalf("expected human retry from dropped -> queued with attempts=0, got %+v err=%v", droppedRetry, err)
 	}
 }
