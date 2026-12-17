@@ -39,9 +39,9 @@ func TestOnboardingStateMachineAllTenProbes(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(dir, "reports", "baseline-2026-12-16.md"), []byte("# Baseline Report\n"), 0o600)
 	_ = os.WriteFile(filepath.Join(dir, "telemetry", "quota.json"), []byte(`{"daily_cap_usd":2.0,"pacing_band":"normal","harnesses":[],"top_burners":[]}`), 0o600)
 	_ = os.WriteFile(filepath.Join(dir, "telemetry", "resources.json"), []byte(`{"ram_status":"ok","disk_free_gb":100}`), 0o600)
-	// Populate life-map (step 7, before historical_backfill).
+	// Populate life-map (step 7, before historical_backfill), including a future constraint date to verify clamping.
 	_ = os.WriteFile(filepath.Join(dir, "life-map", "INDEX.md"), []byte("# Life Map Index\n\nActive workspace and focus areas.\n"), 0o600)
-	_ = os.WriteFile(filepath.Join(dir, "life-map", "decisions.md"), []byte("# Decisions\n\n## 2026-12-16 — Focus on core product\nStatus: active\n"), 0o600)
+	_ = os.WriteFile(filepath.Join(dir, "life-map", "decisions.md"), []byte("# Decisions\n\n## 2026-12-16 — Focus on core product (review before 2099-05-01)\nStatus: active\n"), 0o600)
 	entityDoc := "---\nid: proj-demo\nkind: project\nname: Demo Project\nstatus: active\nupdated_at: 2026-12-16\nrelations:\n  - org:org-demo\npointers:\n  - " + dir + "\n---\nActive demonstration project.\n"
 	_ = os.WriteFile(filepath.Join(dir, "life-map", "entities", "projects", "demo.md"), []byte(entityDoc), 0o600)
 	// Point cases-serve.pid at current test process PID so CheckDaemonStatus sees a live PID cleanly.
@@ -82,6 +82,10 @@ func TestOnboardingStateMachineAllTenProbes(t *testing.T) {
 	matches := SearchLifeMap(dir, "demonstration", 10)
 	if len(matches) != 1 || matches[0].Path != "entities/projects/demo.md" {
 		t.Fatalf("SearchLifeMap unexpected matches: %+v", matches)
+	}
+	lm := InspectLifeMap(dir)
+	if lm.NewestUpdatedAt == "" || lm.NewestUpdatedAt[:4] == "2099" {
+		t.Fatalf("expected future constraint date 2099-05-01 ignored in newest_updated_at, got %q", lm.NewestUpdatedAt)
 	}
 
 	// 4. Verify inert expectation row breaks expectations_valid immediately!

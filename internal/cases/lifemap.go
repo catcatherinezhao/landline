@@ -177,9 +177,11 @@ func InspectLifeMap(dir string) LifeMapReport {
 	rep.Exists = true
 
 	var newestTime time.Time
+	nowUTC := time.Now().UTC()
 	recordTime := func(t time.Time) {
-		if !t.IsZero() && t.After(newestTime) {
-			newestTime = t.UTC()
+		tu := t.UTC()
+		if !tu.IsZero() && !tu.After(nowUTC) && tu.After(newestTime) {
+			newestTime = tu
 		}
 	}
 
