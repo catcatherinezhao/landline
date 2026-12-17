@@ -1212,3 +1212,85 @@ printf '{"ok":true,"delivered":true,"deferred":false,"channel":"landline_notify_
 		t.Fatalf("unexpected deferred human view: %+v", hvC4)
 	}
 }
+
+func TestCLIStylePreApprovalRetryActionCapAndVerifierName(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "life-cli-preapproval-cap")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// Configure an async verify_cmd returning {"verifier_harness":"codex-headless"} without immediate verdict.
+	cfgYAML := "hooks:\n  verify_cmd: 'printf \"{\\\"ok\\\":true,\\\"dispatched\\\":true,\\\"verifier_harness\\\":\\\"codex-headless\\\"}\"'\n"
+	if err := os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(cfgYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	st, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	clock := time.Date(2026, 12, 17, 15, 0, 0, 0, time.UTC)
+	st.SetClock(func() time.Time { return clock })
+
+	// 1. Legacy blocked Case with blank OwnerHarness + async verify_cmd -> HumanView MUST show Codex from pre_approval_verify_dispatched!
+	cLeg, _, _ := st.OpenCase(Case{Title: "Legacy blocked draft", Mandate: MandateProtect})
+	_, _ = st.DispatchCase(cLeg.ID, "", "th-leg", "", 3, DefaultLeaseTTL)
+	_, _ = st.HandleActorExit(ActorExitInput{CaseID: cLeg.ID, Harness: "", ExitStatus: ExitPolicyBlocked, ReasonCode: "outbound_human_contact"})
+	sh := NewShepherd(st)
+	rep, err := sh.Tick(context.Background())
+	if err != nil || rep.VerifiersTriggered != 1 {
+		t.Fatalf("expected async pre_approval dispatch, got rep=%+v err=%v", rep, err)
+	}
+	gotLeg, _ := st.GetCase(cLeg.ID)
+	hvLeg := st.BuildCaseHumanView(*gotLeg)
+	if hvLeg.Bucket != "verifying" || hvLeg.WhoIsWorking != "Codex — fact-checking draft before asking you" {
+		t.Fatalf("expected HumanView to use verifier_harness=codex-headless (Codex), got %+v", hvLeg)
+	}
+
+	// 2. CLI-style ApplyAction("retry", "pre-approval-verifier: bad facts") from StatusBlocked MUST increment attempts,
+	// rotate owner_harness cross-family, and cap at attempt 3 -> StatusBlocked with max verifier retries!
+	c, _, _ := st.OpenCase(Case{Title: "Async pre-approval retry cap", Mandate: MandateProtect})
+	harnesses := []string{"claude-code-headless", "codex-headless", "antigravity-headless"}
+	wantRot := []string{"codex-headless", "antigravity-headless"}
+	for i := 1; i <= 3; i++ {
+		h := harnesses[i-1]
+		_, _ = st.DispatchCase(c.ID, h, fmt.Sprintf("th-ca%d", i), "", 3, DefaultLeaseTTL)
+		_, _ = st.HandleActorExit(ActorExitInput{CaseID: c.ID, Harness: h, ExitStatus: ExitPolicyBlocked, ReasonCode: "outbound_human_contact"})
+		got, err := st.ApplyAction(c.ID, ActionInput{Action: "retry", Note: "pre-approval-verifier: bad facts", Actor: "verifier"})
+		if err != nil {
+			t.Fatalf("attempt %d ApplyAction retry failed: %v", i, err)
+		}
+		if got.Attempts != i {
+			t.Fatalf("attempt %d: expected attempts=%d, got %d", i, i, got.Attempts)
+		}
+		if i < 3 {
+			if got.Status != StatusQueued || got.OwnerHarness != wantRot[i-1] {
+				t.Fatalf("attempt %d: expected queued owner=%s, got status=%s owner=%q", i, wantRot[i-1], got.Status, got.OwnerHarness)
+			}
+		} else {
+			if got.Status != StatusBlocked {
+				t.Fatalf("attempt 3: expected StatusBlocked at retry cap, got %s", got.Status)
+			}
+		}
+		clock = clock.Add(10 * time.Minute)
+	}
+
+	// Verify max verifier retries summary was recorded (so Diagnosis triggers cleanly).
+	evs, _ := st.ListEvents(c.ID, 50)
+	foundCapEvent := false
+	for _, ev := range evs {
+		if ev.Kind == "status_change" && strings.Contains(strings.ToLower(ev.Summary), "max verifier retries") {
+			foundCapEvent = true
+			break
+		}
+	}
+	if !foundCapEvent {
+		t.Fatalf("expected max verifier retries status_change event on cap")
+	}
+
+	// 3. Human ApplyAction("retry", "try again") WITHOUT pre-approval-verifier prefix MUST still reset attempts=0!
+	human, err := st.ApplyAction(c.ID, ActionInput{Action: "retry", Note: "try again", Actor: "user"})
+	if err != nil || human.Status != StatusQueued || human.Attempts != 0 {
+		t.Fatalf("expected human retry to reset attempts=0 -> queued, got %+v err=%v", human, err)
+	}
+}

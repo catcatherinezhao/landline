@@ -528,23 +528,33 @@ func (s *Store) ApplyAction(id string, in ActionInput) (*Case, error) {
 		summary = fmt.Sprintf("Deferred (until=%s wake=%s)", c.DeferUntil, c.WakeEntityKey)
 	case "retry":
 		prevStatus := c.Status
+		prevOwner := c.OwnerHarness
 		c.DeferUntil = ""
 		c.NextCheckAt = ""
 		c.LeaseExpiresAt = ""
 		c.OwnerHarness = ""
 		c.OwnerThreadID = ""
-		switch prevStatus {
-		case StatusWaiting:
+		isPreApprovalReject := prevStatus == StatusBlocked &&
+			strings.HasPrefix(strings.ToLower(strings.TrimSpace(in.Note)), "pre-approval-verifier:")
+		switch {
+		case prevStatus == StatusWaiting || isPreApprovalReject:
 			c.Attempts++
 			detail["attempts"] = c.Attempts
+			if isPreApprovalReject {
+				detail["source"] = "pre-approval-verifier"
+			}
 			if c.Attempts >= 3 {
 				c.Status = StatusBlocked
 				summary = fmt.Sprintf("Reached max verifier retries (%d); needs human review", c.Attempts)
 			} else {
 				c.Status = StatusQueued
+				if isPreApprovalReject {
+					c.OwnerHarness = alternateHarness(prevOwner, "")
+					detail["rotated_harness"] = c.OwnerHarness
+				}
 				summary = fmt.Sprintf("Queued for retry (attempt %d/3)", c.Attempts)
 			}
-		case StatusBlocked, StatusDone, StatusDropped:
+		case prevStatus == StatusBlocked || prevStatus == StatusDone || prevStatus == StatusDropped:
 			c.Attempts = 0
 			c.Status = StatusQueued
 			summary = "Queued for retry"
@@ -579,6 +589,11 @@ func (s *Store) ApplyAction(id string, in ActionInput) (*Case, error) {
 	}
 	if err := s.appendEventLocked(c.ID, kind, actor, summary, detail); err != nil {
 		return nil, err
+	}
+	if act == "retry" && detail["source"] == "pre-approval-verifier" && c.Status == StatusBlocked {
+		_ = s.appendEventLocked(c.ID, "pre_approval_verify_dispatched", "shepherd",
+			"Pre-approval verifier reached max retries (3); handing off to diagnosis",
+			map[string]any{"attempts": c.Attempts, "reason": in.Note})
 	}
 	_ = s.renderQueueMDLocked()
 	return c, nil
@@ -1216,11 +1231,12 @@ func (s *Store) BuildCaseHumanView(c Case) CaseHumanView {
 	evs, _ := s.ListEvents(c.ID, 120)
 	sort.Slice(evs, func(i, j int) bool { return evs[i].ID < evs[j].ID })
 
-	var latestExitID, latestApprovalID int64
+	var latestExitID, latestApprovalID, latestPreVerifyDispatchedID int64
 	var latestExitStatus, latestReasonCode, latestExitDetail string
 	var approvalSummary, approvalWhyNeeded string
 	var latestVerifySummary string
 	var latestSkipOwnedRef string
+	var dispatchedVerifierHarness string
 
 	for _, ev := range evs {
 		switch ev.Kind {
@@ -1231,6 +1247,16 @@ func (s *Store) BuildCaseHumanView(c Case) CaseHumanView {
 				latestExitStatus, _ = d["exit_status"].(string)
 				latestReasonCode, _ = d["reason_code"].(string)
 				latestExitDetail, _ = d["detail"].(string)
+			}
+		case "pre_approval_verify_dispatched":
+			latestPreVerifyDispatchedID = ev.ID
+			var d map[string]any
+			if json.Unmarshal([]byte(ev.DetailJSON), &d) == nil {
+				vh, _ := d["verifier_harness"].(string)
+				sh, _ := d["suggested_harness"].(string)
+				if pick := firstNonEmpty(vh, sh); pick != "" {
+					dispatchedVerifierHarness = pick
+				}
 			}
 		case "approval_verified":
 			var d map[string]any
@@ -1275,7 +1301,13 @@ func (s *Store) BuildCaseHumanView(c Case) CaseHumanView {
 			strings.TrimSpace(cfg.VerifyCmd) != "" &&
 			!preApprovalVerified {
 			view.Bucket = "verifying"
-			view.WhoIsWorking = fmt.Sprintf("%s — fact-checking draft before asking you", prettyHarness(alternateHarness(c.OwnerHarness, "")))
+			vh := alternateHarness(c.OwnerHarness, "")
+			if latestPreVerifyDispatchedID > latestExitID && dispatchedVerifierHarness != "" {
+				vh = dispatchedVerifierHarness
+			} else if strings.TrimSpace(c.OwnerHarness) == "" && dispatchedVerifierHarness != "" {
+				vh = dispatchedVerifierHarness
+			}
+			view.WhoIsWorking = fmt.Sprintf("%s — fact-checking draft before asking you", prettyHarness(vh))
 		} else {
 			view.Bucket = "needs_you"
 			view.WhoIsWorking = "Paused — waiting on YOU"

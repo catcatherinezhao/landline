@@ -700,12 +700,13 @@ func (sh *Shepherd) triggerPendingVerifiers(ctx context.Context, cfg Config) int
 
 				suggested := alternateHarness(c.OwnerHarness, "")
 				var vresp struct {
-					Verified  *bool  `json:"verified"`
-					Action    string `json:"action"`
-					Reason    string `json:"reason"`
-					Summary   string `json:"summary"`
-					WhyNeeded string `json:"why_needed"`
-					Harness   string `json:"harness"`
+					Verified        *bool  `json:"verified"`
+					Action          string `json:"action"`
+					Reason          string `json:"reason"`
+					Summary         string `json:"summary"`
+					WhyNeeded       string `json:"why_needed"`
+					Harness         string `json:"harness"`
+					VerifierHarness string `json:"verifier_harness"`
 				}
 				var verr error
 				if sh.PreApprovalVerifyFunc != nil {
@@ -792,9 +793,10 @@ func (sh *Shepherd) triggerPendingVerifiers(ctx context.Context, cfg Config) int
 					continue
 				}
 				// Async verifier dispatched without immediate verdict JSON: mark dispatched to avoid duplicate spawns.
+				actualVerifier := firstNonEmpty(vresp.VerifierHarness, firstNonEmpty(vresp.Harness, suggested))
 				_ = sh.Store.AppendEvent(c.ID, "pre_approval_verify_dispatched", "shepherd",
-					fmt.Sprintf("Dispatched independent pre-approval verifier (%s)", suggested),
-					map[string]any{"reason_code": latestReasonCode, "suggested_harness": suggested})
+					fmt.Sprintf("Dispatched independent pre-approval verifier (%s)", actualVerifier),
+					map[string]any{"reason_code": latestReasonCode, "verifier_harness": actualVerifier, "suggested_harness": suggested})
 				triggered++
 			}
 		}
