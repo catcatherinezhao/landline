@@ -1,0 +1,6 @@
+// Copy this file to Local.xcconfig for a device build.
+// Set your 10-character Apple Developer team ID.
+DEVELOPMENT_TEAM = XXXXXXXXXX
+
+// A bundle ID must be unique for each team. Change it if signing reports a conflict.
+// LL_BUNDLE_ID = com.example.landline.voice

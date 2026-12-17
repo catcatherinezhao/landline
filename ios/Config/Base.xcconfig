@@ -1,0 +1,7 @@
+// Shared build settings for the app and the controls extension.
+// Local.xcconfig is optional and is not in git. It can set DEVELOPMENT_TEAM
+// and LL_BUNDLE_ID for a device build with your own Apple Developer account.
+
+LL_BUNDLE_ID = app.landline.voice
+
+#include? "Local.xcconfig"

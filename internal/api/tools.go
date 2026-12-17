@@ -653,6 +653,16 @@ func (s *Server) baseTools() []toolBase {
 				}
 				return map[string]any{"ok": true}, nil
 			}},
+		{"voice_learn", "Teach Landline Voice's self-learning vocabulary loop a new domain term or transcription correction (heard -> intended) when you spot an obvious speech-to-text error in a voice prompt or the user corrects it. Entries are inspectable, editable, and resettable by the user in Landline.",
+			obj(map[string]any{
+				"heard":       str("Optional: misheard word or short phrase produced by speech-to-text"),
+				"intended":    str("Optional: correct word or phrase the user meant (paired with heard)"),
+				"term":        str("Optional: standalone domain term or name to boost in speech-to-text"),
+				"dispatch_id": str("Optional: voice dispatch id (vdp_...) where the error occurred"),
+			}), false, "events:read",
+			func(a *store.Agent, args map[string]any) (any, error) {
+				return s.voiceLearnTool(a, args)
+			}},
 		{"batches_pending", "List the batches of new events that wait for you. Use it on a schedule when nothing wakes you. A wake notice already names its batch: go straight to batch_read.", obj(map[string]any{}), true, "events:read",
 			func(a *store.Agent, _ map[string]any) (any, error) {
 				out := []map[string]any{}

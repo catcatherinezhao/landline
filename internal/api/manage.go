@@ -168,6 +168,7 @@ func (s *Server) manageRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/v1/heal/agents", s.localAdmin(s.healAgents))
 	mux.HandleFunc("/v1/heal/prompt", s.localAdmin(s.healPrompt))
 	mux.HandleFunc("/v1/heal/start", s.localAdmin(s.healStart))
+	s.voiceRoutes(mux)
 	mux.HandleFunc("/v1/launch", s.launch)
 	mux.HandleFunc("/webhooks/gmail/", s.gmailPush)
 	s.gmailRoutes(mux)
@@ -1995,6 +1996,7 @@ POST %s/v1/tools/<name> with header "Authorization: Bearer <access token>" and a
 | Find, inspect, create, or route to a local task thread | threads_search, thread_read, thread_create, thread_send |
 | Discover or hand off a task to ANY connected agent (local or cloud: Codex, Claude, Antigravity, Dots, Grok Bot, Muse) | agents_list, agent_send |
 | Keep a note for your later wakes | learnings_add |
+| Teach Landline Voice a new vocabulary term or transcription correction | voice_learn |
 
 ## Tools
 

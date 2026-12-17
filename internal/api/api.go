@@ -27,6 +27,7 @@ import (
 	"github.com/delty/landline/internal/osx"
 	"github.com/delty/landline/internal/store"
 	"github.com/delty/landline/internal/threads"
+	"github.com/delty/landline/internal/voice"
 	"github.com/delty/landline/internal/wa"
 	"sort"
 )
@@ -76,6 +77,8 @@ type Server struct {
 	simMu         sync.Mutex
 	sim           *simState
 	simCancel     context.CancelFunc
+	voiceMu       sync.Mutex
+	voiceMgrCache *voice.Manager
 	// Quit stops the daemon after a reset was answered. bootout says that the launchd job is this instance's. Optional.
 	Quit func(bootout bool)
 }

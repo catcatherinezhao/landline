@@ -1,0 +1,145 @@
+import SwiftUI
+
+/// Voice home: idle, recording and receipt. The dock transforms; it does not stack.
+struct HomeView: View {
+    @Environment(AppState.self) private var appState
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.llMetrics) private var metrics
+    @Environment(\.openURL) private var openURL
+
+    let session: PairedSession
+    @State private var model: HomeModel
+    @State private var targets = TargetsModel()
+    @State private var showTargets = false
+    @Namespace private var dockSpace
+
+    init(session: PairedSession) {
+        self.session = session
+        _model = State(initialValue: HomeModel(session: session))
+    }
+
+    var body: some View {
+        @Bindable var model = model
+        VStack(spacing: 0) {
+            topBar
+            if let receipt = model.receipt, model.phase == .idle {
+                ReceiptCard(
+                    dispatch: receipt,
+                    learned: session.learned[receipt.id] ?? [],
+                    maxTextHeight: metrics.receiptTextMaxHeight,
+                    onCorrect: { text in await correct(receipt, text: text) },
+                    onRetry: { Task { await session.retry(receipt) } },
+                    onResend: { Task { _ = try? await session.correct(receipt, text: receipt.transcript, reRoute: true) } },
+                    onDismiss: { model.dismissReceipt() }
+                )
+                .id(receipt.id)
+                .transition(.asymmetric(insertion: .offset(y: 16).combined(with: .opacity), removal: .opacity))
+                Spacer(minLength: 0)
+            } else {
+                VStack(alignment: .leading, spacing: 12) {
+                    if let error = model.micError, model.phase == .idle {
+                        ErrorNote(error: error, actionTitle: error == .micDenied ? "Open Settings" : nil) {
+                            if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                        }
+                        .padding(.top, 10)
+                        Spacer(minLength: 0)
+                    } else {
+                        TranscriptCanvas(final: model.finalText, partial: model.partialText, isLive: model.phase != .idle)
+                    }
+                }
+                .padding(.horizontal, metrics.canvasMargin)
+                .padding(.top, 8)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
+
+            if model.phase == .idle {
+                RecentList(
+                    dispatches: recent,
+                    limit: model.receipt == nil ? metrics.recentRows : 2,
+                    onAll: { appState.path.append(AppRoute.history) },
+                    onOpen: { appState.path.append(AppRoute.dispatch($0.id)) }
+                )
+                .transition(.opacity)
+            }
+
+            RecordingDock(model: model, namespace: dockSpace)
+        }
+        .background(LLColor.paper.ignoresSafeArea())
+        .ignoresSafeArea(.keyboard, edges: .bottom)
+        .toolbar(.hidden, for: .navigationBar)
+        .animation(LLMotion.fade, value: model.phase == .idle)
+        .sheet(isPresented: $showTargets) {
+            TargetPickerSheet(session: session, model: targets)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+                .presentationBackground(LLColor.paper)
+        }
+        .confirmationDialog("Discard recording?", isPresented: $model.confirmDiscard, titleVisibility: .visible) {
+            Button("Discard", role: .destructive) { model.discardConfirmed() }
+            Button("Keep Recording", role: .cancel) {}
+        }
+        .task(id: scenePhase) {
+            // Refresh on foreground and each 30 s while visible.
+            guard scenePhase == .active else { return }
+            Haptics.shared.prepare()
+            session.audio.prewarm()
+            consumeListen()
+            while !Task.isCancelled {
+                await session.refresh()
+                try? await Task.sleep(for: .seconds(30))
+            }
+        }
+        .onChange(of: appState.pendingListen) { _, _ in consumeListen() }
+    }
+
+    private var topBar: some View {
+        HStack(spacing: 8) {
+            TargetPill(title: session.target.pillTitle, lamp: session.lamp) { showTargets = true }
+            Spacer(minLength: 8)
+            if model.phase == .idle {
+                Button {
+                    appState.path.append(AppRoute.settings)
+                } label: {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.system(size: 20, weight: .medium))
+                        .foregroundStyle(LLColor.ink2)
+                        .frame(width: LLSpace.hitTarget, height: LLSpace.hitTarget)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(PressScaleStyle())
+                .accessibilityLabel("Settings")
+                .transition(.opacity)
+            }
+        }
+        .padding(.leading, metrics.screenMargin)
+        .padding(.trailing, 12)
+        .frame(height: metrics.topBarHeight)
+    }
+
+    /// The dispatch on the receipt card is not in Recent until the card goes away.
+    private var recent: [Dispatch] {
+        let shown = model.receipt?.id
+        return session.all.filter { $0.id != shown }
+    }
+
+    private func consumeListen() {
+        guard appState.pendingListen, scenePhase == .active else { return }
+        appState.pendingListen = false
+        showTargets = false
+        model.startLatched()
+    }
+
+    private func correct(_ dispatch: Dispatch, text: String) async -> Bool {
+        do {
+            let response = try await session.correct(dispatch, text: text, reRoute: false)
+            if let first = response.learnedCorrections.first {
+                Haptics.shared.learned()
+                UIAccessibility.post(notification: .announcement, argument: "Learned \(first.intended)")
+            }
+            return true
+        } catch {
+            Haptics.shared.failed()
+            return false
+        }
+    }
+}

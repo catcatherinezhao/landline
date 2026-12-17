@@ -566,6 +566,8 @@ img.qr{width:220px;height:220px;image-rendering:pixelated;border:8px solid #fff;
       <div class="next"><button type="button" class="btn" data-go="rules">Next: Rules</button></div>
     </section>
 
+    <section id="v-voice" role="tabpanel" hidden></section>
+
     <section id="v-rules" role="tabpanel" hidden>
       <div class="card"><h2>What your agent does</h2>
         <div class="help">How far your agent goes when a message reaches it.</div>
@@ -778,7 +780,7 @@ const fmtWake=s=>{const t=String(s||"");
 // ---------- state & navigation ----------
 let st=null, cursor=null, logAfter=0, view="", prevView="dash";
 const seenEvents=new Set(), seenLogs=new Set();
-const VIEWS=["perms","sources","agents","rules","power","dash","lifeline","settings"];
+const VIEWS=["perms","sources","agents","voice","rules","power","dash","lifeline","settings"];
 let setupDone=false, restartingUntil=0, powerState=null;
 let refreshInFlight=false, mpInFlight=false, gcInFlight=false, rulesInFlight=false;
 const busyToggles=new Set();
@@ -808,6 +810,7 @@ function navItems(){
     {v:"lifeline",label:"Lifeline"},
     {v:"sources",label:"Sources"},
     {v:"agents",label:"Agents"},
+    {v:"voice",label:"iPhone"},
     {v:"rules",label:"Rules"},
     {v:"perms",label:"Permissions"},
     {v:"settings",label:"Settings"}
@@ -868,6 +871,7 @@ function show(v){
   if(v==="perms"){mpShown="";loadMP().then(()=>{drawMP();renderNav()})}
   if(v==="sources") renderSourcesTab();
   if(v==="agents"){loadDetect().then(()=>renderAgents());renderAgents()}
+  if(v==="voice"&&window.LLVoice) window.LLVoice.load();
   if(v==="rules"){loadRules();loadDM()}
   if(v==="power"){mountPowerCard("powerSlotOnboard");loadPower()}
   if(v==="dash"){loadSends();refresh()}
@@ -3488,5 +3492,6 @@ document.addEventListener("visibilitychange",()=>{
 window.LL={api,esc,toast,errOut,line,busyLine,fmtDateTime,fmtDate,fmtTime};
 </script>
 <script src="cases.js"></script>
+<script src="voice.js"></script>
 </body>
 </html>

@@ -1,0 +1,384 @@
+import SwiftUI
+
+/// One scrolling screen: Corrections, Terms, reset buttons, Speech, Shortcuts, Connection.
+struct SettingsView: View {
+    enum SheetKind: Identifiable {
+        case addCorrection
+        case editCorrection(Correction)
+        case addTerm
+
+        var id: String {
+            switch self {
+            case .addCorrection: return "add-correction"
+            case .editCorrection(let item): return "edit-" + item.id
+            case .addTerm: return "add-term"
+            }
+        }
+    }
+
+    enum ResetKind: String, Identifiable {
+        case learned, all
+        var id: String { rawValue }
+    }
+
+    @Environment(AppState.self) private var appState
+    @Environment(\.llMetrics) private var metrics
+    @Environment(\.scenePhase) private var scenePhase
+    private let model: SettingsModel
+    @State private var sheet: SheetKind?
+    @State private var reset: ResetKind?
+    @State private var confirmUnpair = false
+    @State private var openTerm: VocabTerm?
+
+    init(session: PairedSession) {
+        model = session.settings
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                if let error = model.error {
+                    ErrorNote(error: error).padding(.vertical, 8)
+                }
+                correctionsSection
+                termsSection
+                resetButtons.padding(.top, 10)
+                speechSection
+                shortcutsSection
+                connectionSection
+            }
+            .padding(.horizontal, metrics.settingsMargin)
+            .padding(.bottom, 32)
+        }
+        .llScreen("Settings")
+        .navigationDestination(for: SettingsRoute.self) { route in
+            switch route {
+            case .corrections: CorrectionsListView(model: model)
+            case .terms: TermsListView(model: model)
+            case .guide(let kind): ShortcutGuideView(kind: kind, isReady: isReady(kind))
+            }
+        }
+        .sheet(item: $sheet) { kind in
+            switch kind {
+            case .addCorrection:
+                AddCorrectionSheet(model: model, editing: nil)
+            case .editCorrection(let item):
+                AddCorrectionSheet(model: model, editing: item)
+            case .addTerm:
+                AddTermSheet(model: model)
+            }
+        }
+        .confirmationDialog(resetTitle, isPresented: resetBinding, titleVisibility: .visible, presenting: reset) { kind in
+            Button("Remove", role: .destructive) { Task { await model.reset(scope: kind.rawValue) } }
+            Button("Cancel", role: .cancel) {}
+        }
+        .confirmationDialog("Unpair this device?", isPresented: $confirmUnpair, titleVisibility: .visible) {
+            Button("Unpair", role: .destructive) {
+                Haptics.shared.destructive()
+                appState.unpair()
+            }
+            Button("Cancel", role: .cancel) {}
+        }
+        .task(id: scenePhase) {
+            guard scenePhase == .active else { return }
+            await model.load()
+        }
+    }
+
+    // MARK: Corrections
+
+    private var correctionsSection: some View {
+        VStack(spacing: 0) {
+            GroupHeader(title: "Corrections") {
+                ChevronLink(title: "All \(model.vocab.corrections.count)") {
+                    appState.path.append(SettingsRoute.corrections)
+                }
+                addButton("Add correction") { sheet = .addCorrection }
+            }
+            let top = Array(model.corrections.prefix(3))
+            if !top.isEmpty {
+                DashedRows(data: top) { item in
+                    SwipeRow(onDelete: { Task { await model.deleteCorrection(item) } }, onTap: { sheet = .editCorrection(item) }) {
+                        RuleRow(correction: item)
+                    }
+                }
+                .llGroup()
+            }
+        }
+    }
+
+    // MARK: Terms
+
+    private var termsSection: some View {
+        VStack(spacing: 0) {
+            GroupHeader(title: "Terms") {
+                ChevronLink(title: "All \(model.vocab.terms.count)") {
+                    appState.path.append(SettingsRoute.terms)
+                }
+                addButton("Add term") { sheet = .addTerm }
+            }
+            .padding(.top, 8)
+            let top = Array(model.terms.prefix(6))
+            if !top.isEmpty {
+                FlowLayout(spacing: 6, lineSpacing: 8) {
+                    ForEach(top) { term in
+                        TermChip(term: term) { openTerm = term }
+                            .popover(isPresented: termBinding(term)) {
+                                TermPopover(term: term) {
+                                    openTerm = nil
+                                    Haptics.shared.destructive()
+                                    Task { await model.deleteTerm(term) }
+                                }
+                                .presentationCompactAdaptation(.popover)
+                            }
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 9)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .llGroup()
+            }
+        }
+    }
+
+    private func termBinding(_ term: VocabTerm) -> Binding<Bool> {
+        Binding(get: { openTerm?.id == term.id }, set: { if !$0, openTerm?.id == term.id { openTerm = nil } })
+    }
+
+    // MARK: Reset
+
+    private var resetButtons: some View {
+        HStack(spacing: 10) {
+            resetButton("Reset Learned", color: LLColor.ink, border: LLColor.rule2) { reset = .learned }
+                .disabled(model.vocab.learnedCount == 0)
+            resetButton("Reset All", color: LLColor.red, border: LLColor.red.opacity(0.45)) { reset = .all }
+                .disabled(model.vocab.totalCount == 0)
+        }
+    }
+
+    private func resetButton(_ title: String, color: Color, border: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .llFont(.pill)
+                .foregroundStyle(color)
+                .frame(maxWidth: .infinity)
+                .frame(height: 44)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(LLColor.panel))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(border, lineWidth: 1))
+        }
+        .buttonStyle(PressScaleStyle(scale: 0.98))
+    }
+
+    private var resetTitle: String {
+        switch reset {
+        case .learned: return "Remove \(model.vocab.learnedCount) learned entries?"
+        case .all: return "Remove all \(model.vocab.totalCount) entries?"
+        case nil: return ""
+        }
+    }
+
+    private var resetBinding: Binding<Bool> {
+        Binding(get: { reset != nil }, set: { if !$0 { reset = nil } })
+    }
+
+    // MARK: Speech
+
+    private var speechSection: some View {
+        VStack(spacing: 0) {
+            GroupHeader("Speech").padding(.top, 8)
+            VStack(spacing: 0) {
+                SettingsRow(title: "Model") {
+                    Menu {
+                        Picker("Model", selection: providerBinding) {
+                            Text("Auto").tag("auto")
+                            ForEach(model.providers.filter { $0.configured || $0.id == model.selectedProvider }) { provider in
+                                Text(provider.label).tag(provider.id)
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Text(model.modelLabel)
+                                .font(.system(size: 15))
+                                .lineLimit(1)
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.system(size: 11, weight: .semibold))
+                        }
+                        .foregroundStyle(LLColor.dim)
+                        .frame(minHeight: LLSpace.hitTarget)
+                    }
+                }
+                DashedDivider()
+                SettingsRow(title: "Learn from corrections") {
+                    Toggle("Learn from corrections", isOn: autoLearnBinding)
+                        .labelsHidden()
+                        .tint(LLColor.green)
+                }
+            }
+            .llGroup()
+        }
+    }
+
+    private var providerBinding: Binding<String> {
+        Binding(get: { model.selectedProvider }, set: { id in Task { await model.setProvider(id) } })
+    }
+
+    private var autoLearnBinding: Binding<Bool> {
+        Binding(get: { model.autoLearn }, set: { on in Task { await model.setAutoLearn(on) } })
+    }
+
+    // MARK: Shortcuts
+
+    private var shortcutKinds: [ShortcutKind] {
+        ShortcutKind.allCases.filter { kind in
+            switch kind {
+            case .actionButton: return DeviceInfo.hasActionButton
+            case .controlCenter: return DeviceInfo.hasControls
+            default: return true
+            }
+        }
+    }
+
+    private func isReady(_ kind: ShortcutKind) -> Bool {
+        switch kind {
+        case .siri, .homeScreen: return true
+        case .actionButton: return false
+        case .controlCenter: return model.controlInstalled
+        }
+    }
+
+    private var shortcutsSection: some View {
+        VStack(spacing: 0) {
+            GroupHeader("Shortcuts").padding(.top, 8)
+            VStack(spacing: 0) {
+                ForEach(Array(shortcutKinds.enumerated()), id: \.element) { index, kind in
+                    if index > 0 { DashedDivider() }
+                    Button {
+                        appState.path.append(SettingsRoute.guide(kind))
+                    } label: {
+                        SettingsRow(title: kind.title) {
+                            if isReady(kind) {
+                                HStack(spacing: 5) {
+                                    Image(systemName: "checkmark").font(.system(size: 11, weight: .bold))
+                                    Text("Ready").font(.system(size: 15))
+                                }
+                                .foregroundStyle(LLColor.greenText)
+                            } else {
+                                HStack(spacing: 5) {
+                                    Text("Set up").font(.system(size: 15))
+                                    Image(systemName: "chevron.right").font(.system(size: 11, weight: .bold))
+                                }
+                                .foregroundStyle(LLColor.dim)
+                            }
+                        }
+                    }
+                    .buttonStyle(RowPressStyle())
+                }
+            }
+            .llGroup()
+        }
+    }
+
+    // MARK: Connection
+
+    private var connectionSection: some View {
+        VStack(spacing: 0) {
+            GroupHeader("Connection").padding(.top, 8)
+            VStack(spacing: 0) {
+                SettingsRow(title: "Server") {
+                    Text(model.session.pairing.host)
+                        .font(.system(size: 13, design: .monospaced))
+                        .foregroundStyle(LLColor.dim)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                DashedDivider()
+                SettingsRow(title: "This device") {
+                    Text(model.session.pairing.deviceName)
+                        .font(.system(size: 15))
+                        .foregroundStyle(LLColor.dim)
+                        .lineLimit(1)
+                }
+                DashedDivider()
+                Button {
+                    confirmUnpair = true
+                } label: {
+                    SettingsRow(title: "Unpair", titleColor: LLColor.red)
+                }
+                .buttonStyle(RowPressStyle())
+            }
+            .llGroup()
+        }
+    }
+
+    private func addButton(_ label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: "plus")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(LLColor.amberText)
+                .frame(width: 34, height: LLSpace.hitTarget)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PressScaleStyle())
+        .accessibilityLabel(label)
+    }
+}
+
+/// A vocabulary term with its hit count.
+struct TermChip: View {
+    let term: VocabTerm
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 7) {
+                Text(term.term)
+                    .font(.system(size: 13, weight: .medium, design: .monospaced))
+                    .foregroundStyle(LLColor.ink)
+                    .lineLimit(1)
+                Text("\(term.hits ?? 0)×")
+                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+                    .foregroundStyle(LLColor.dim)
+            }
+            .padding(.horizontal, 9)
+            .frame(height: 30)
+            .background(Capsule().fill(LLColor.paper))
+            .overlay(Capsule().strokeBorder(LLColor.rule2, lineWidth: 1))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(PressScaleStyle())
+        .accessibilityLabel("\(term.term), used \(term.hits ?? 0) times")
+    }
+}
+
+/// Category, source badge and Delete for one term.
+struct TermPopover: View {
+    let term: VocabTerm
+    let onDelete: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(term.term)
+                .font(.system(size: 15, weight: .semibold, design: .monospaced))
+                .foregroundStyle(LLColor.ink)
+            HStack(spacing: 8) {
+                if let category = term.category, !category.isEmpty {
+                    Text(category.capitalized)
+                        .llFont(.meta)
+                        .foregroundStyle(LLColor.dim)
+                }
+                SourceBadge(VocabSource(term.source))
+            }
+            Button(role: .destructive, action: onDelete) {
+                Text("Delete")
+                    .llFont(.pill)
+                    .foregroundStyle(LLColor.red)
+                    .frame(minHeight: LLSpace.hitTarget)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 14)
+        .padding(.bottom, 4)
+        .frame(minWidth: 180, alignment: .leading)
+        .background(LLColor.panel)
+    }
+}

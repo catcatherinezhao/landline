@@ -1,0 +1,96 @@
+import Foundation
+
+/// One action from a system entry point: deep link, quick action, Siri, control or widget.
+enum EntryAction: Equatable {
+    case listen
+    case pair(url: String, code: String)
+}
+
+/// Navigation destinations of the paired stack.
+enum AppRoute: Hashable {
+    case history
+    case settings
+    case dispatch(String)
+}
+
+/// Destinations below Settings. They share the settings model.
+enum SettingsRoute: Hashable {
+    case corrections
+    case terms
+    case guide(ShortcutKind)
+}
+
+enum ShortcutKind: String, Hashable, CaseIterable {
+    case siri, homeScreen, actionButton, controlCenter
+
+    var title: String {
+        switch self {
+        case .siri: return "Siri"
+        case .homeScreen: return "Home Screen"
+        case .actionButton: return "Action Button"
+        case .controlCenter: return "Control Center"
+        }
+    }
+}
+
+/// All entry points produce one `EntryAction` and call `handle(_:)`.
+/// The router waits until `RootView` is on screen, then acts.
+@MainActor
+final class AppRouter {
+    static let shared = AppRouter()
+
+    static let scheme = "landline"
+    static let listenShortcutType = "listen"
+
+    private weak var state: AppState?
+    private var ready = false
+    private var waiting: [EntryAction] = []
+
+    private init() {}
+
+    func attach(_ state: AppState) {
+        self.state = state
+    }
+
+    func rootDidAppear() {
+        ready = true
+        let actions = waiting
+        waiting = []
+        actions.forEach(handle)
+    }
+
+    func handle(_ action: EntryAction) {
+        guard ready, let state else {
+            waiting.append(action)
+            return
+        }
+        state.perform(action)
+    }
+
+    func handle(url: URL) {
+        if let action = Self.parse(url) { handle(action) }
+    }
+
+    func handle(shortcutType: String) {
+        if shortcutType == Self.listenShortcutType { handle(.listen) }
+    }
+
+    /// `landline://listen` and `landline://pair?url=<url>&code=<6 digits>`.
+    static func parse(_ url: URL) -> EntryAction? {
+        guard url.scheme?.lowercased() == scheme,
+              let parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        let command = (parts.host ?? parts.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))).lowercased()
+        switch command {
+        case "listen":
+            return .listen
+        case "pair":
+            let items = parts.queryItems ?? []
+            let server = items.first { $0.name == "url" }?.value ?? ""
+            let code = (items.first { $0.name == "code" }?.value ?? "").filter(\.isNumber)
+            guard !server.isEmpty else { return nil }
+            return .pair(url: server, code: String(code.prefix(6)))
+        default:
+            return nil
+        }
+    }
+}

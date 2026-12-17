@@ -1,0 +1,181 @@
+import SwiftUI
+import Observation
+import WidgetKit
+
+/// Vocabulary, speech settings and shortcut status for the Settings screens.
+@MainActor
+@Observable
+final class SettingsModel {
+    @ObservationIgnored unowned let session: PairedSession
+
+    private(set) var vocab = Vocab()
+    private(set) var loaded = false
+    private(set) var controlInstalled = false
+    var error: LandlineError?
+
+    init(session: PairedSession) {
+        self.session = session
+    }
+
+    // MARK: Derived
+
+    var corrections: [Correction] {
+        vocab.corrections.sorted { ($0.hits ?? 0, $0.updatedAt ?? "") > ($1.hits ?? 0, $1.updatedAt ?? "") }
+    }
+
+    var terms: [VocabTerm] {
+        vocab.terms.sorted { ($0.hits ?? 0, $0.updatedAt ?? "") > ($1.hits ?? 0, $1.updatedAt ?? "") }
+    }
+
+    var providers: [ProviderInfo] { session.status?.providers ?? [] }
+
+    /// `auto` or a provider id.
+    var selectedProvider: String {
+        let value = (session.status?.config.provider ?? "").lowercased()
+        return value.isEmpty ? "auto" : value
+    }
+
+    /// The label of the engine in use. With `auto`, this is the effective provider.
+    var modelLabel: String {
+        let id = selectedProvider == "auto" ? (session.status?.effectiveProvider ?? "") : selectedProvider
+        return providers.first { $0.id == id }?.label ?? (id.isEmpty ? "Auto" : id)
+    }
+
+    var autoLearn: Bool { session.status?.config.autoLearn ?? true }
+
+    // MARK: Load
+
+    func load() async {
+        // The control query can take some seconds. It must not delay the vocabulary.
+        Task { await refreshControl() }
+        do {
+            vocab = try await session.client.vocab()
+            loaded = true
+            error = nil
+            if session.status == nil { await session.refresh() }
+        } catch {
+            fail(error)
+        }
+    }
+
+    /// True when the Landline control is in Control Center, on the Lock Screen or on the Action Button.
+    func refreshControl() async {
+        if #available(iOS 18.0, *) {
+            let controls = (try? await ControlCenter.shared.currentControls()) ?? []
+            controlInstalled = controls.contains { $0.kind == "landline.listen" }
+        }
+    }
+
+    // MARK: Vocabulary
+
+    func saveCorrection(heard: String, intended: String, replacing old: Correction?) async -> Bool {
+        do {
+            if let old, old.heard != heard || old.intended != intended {
+                vocab = try await session.client.deleteCorrection(id: old.id)
+            }
+            vocab = try await session.client.addCorrection(heard: heard, intended: intended)
+            error = nil
+            return true
+        } catch {
+            fail(error)
+            return false
+        }
+    }
+
+    func deleteCorrection(_ item: Correction) async {
+        let before = vocab
+        vocab.corrections.removeAll { $0.id == item.id }
+        do {
+            vocab = try await session.client.deleteCorrection(id: item.id)
+        } catch {
+            vocab = before
+            fail(error)
+        }
+    }
+
+    func saveTerm(_ term: String, category: String?) async -> Bool {
+        do {
+            vocab = try await session.client.addTerm(term, category: category)
+            error = nil
+            return true
+        } catch {
+            fail(error)
+            return false
+        }
+    }
+
+    func deleteTerm(_ item: VocabTerm) async {
+        let before = vocab
+        vocab.terms.removeAll { $0.id == item.id }
+        do {
+            vocab = try await session.client.deleteTerm(id: item.id)
+        } catch {
+            vocab = before
+            fail(error)
+        }
+    }
+
+    /// `learned` keeps the manual entries. `all` removes all entries.
+    func reset(scope: String) async {
+        do {
+            vocab = try await session.client.resetVocab(scope: scope)
+            Haptics.shared.destructive()
+            error = nil
+        } catch {
+            fail(error)
+        }
+    }
+
+    // MARK: Speech
+
+    func setProvider(_ id: String) async {
+        await updateConfig { try await self.session.client.updateConfig(provider: id) }
+    }
+
+    func setAutoLearn(_ on: Bool) async {
+        session.status?.config.autoLearn = on
+        await updateConfig { try await self.session.client.updateConfig(autoLearn: on) }
+    }
+
+    private func updateConfig(_ call: () async throws -> ConfigResponse) async {
+        do {
+            let response = try await call()
+            session.status?.config = response.config
+            session.status?.effectiveProvider = response.effectiveProvider
+            if !response.providers.isEmpty { session.status?.providers = response.providers }
+            error = nil
+        } catch {
+            fail(error)
+            await session.refresh()
+        }
+    }
+
+    private func fail(_ error: Error) {
+        session.handle(error)
+        self.error = (error as? LandlineError) ?? .offline
+        Haptics.shared.failed()
+    }
+}
+
+enum DeviceInfo {
+    /// The Action Button cannot be detected with an API. iPhone 15 Pro and later models have it.
+    static var hasActionButton: Bool {
+        var identifier = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] ?? ""
+        if identifier.isEmpty {
+            var info = utsname()
+            uname(&info)
+            identifier = withUnsafeBytes(of: &info.machine) { raw in
+                String(decoding: raw.prefix { $0 != 0 }, as: UTF8.self)
+            }
+        }
+        guard identifier.hasPrefix("iPhone") else { return false }
+        let numbers = identifier.dropFirst("iPhone".count).split(separator: ",").compactMap { Int($0) }
+        guard let major = numbers.first else { return false }
+        return major >= 17 || (major == 16 && (numbers.last == 1 || numbers.last == 2))
+    }
+
+    static var hasControls: Bool {
+        if #available(iOS 18.0, *) { return true }
+        return false
+    }
+}

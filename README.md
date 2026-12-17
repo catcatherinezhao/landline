@@ -183,6 +183,28 @@ open dist/Landline.app
 
 ---
 
+## iPhone Voice Companion App (`ios/`)
+
+Talk to Landline from your iPhone and route short or long voice prompts straight to the most relevant thread on your Mac (Antigravity, Codex, Claude Code, or any connected agent).
+
+- **No VPN or Tailnet required on iPhone:** Pairs in one scan over Landline's existing public HTTPS address (Tailscale Funnel, Cloudflare Tunnel, or ngrok) using a single-use 6-digit code and QR from the **iPhone** tab in your Mac dashboard. Also works over private Tailnet or local LAN.
+- **Instant voice entry points:** Tap-to-latch or press-and-hold mic on a calm, minimal homepage, plus **Siri App Intents** (`"Send to Landline"`, `"Tell Landline"`, `"Talk to Landline"`), **Home Screen long-press quick action**, **Action Button**, and **Control Center / Lock Screen widgets**.
+- **Fast transcription + self-learning vocabulary loop:** Defaults to **Deepgram Nova-3** (live WebSocket streaming + native `keyterm` biasing; sub-second even on 60+ second prompts) with selectable fallbacks (`OpenAI GPT-4o Mini Transcribe`, `OpenAI GPT-4o Transcribe`, `Gemini 2.5 Flash`, `Apple On-Device`). Editing any misheard word teaches the loop (`heard -> intended`) immediately; agents can also call the `voice_learn` MCP tool. Inspect, delete, or reset learned entries anytime in the iOS app or the Mac **iPhone** tab.
+
+### Build for iPhone Simulator or your iPhone
+
+```bash
+cd ios
+xcodegen generate
+# Build for iPhone Simulator (no signing needed):
+xcodebuild -project LandlineVoice.xcodeproj -scheme LandlineVoice \
+  -destination 'platform=iOS Simulator,name=iPhone 17 Pro' CODE_SIGNING_ALLOWED=NO build
+# Or open in Xcode, select your Apple Developer Team under Signing & Capabilities, and run on your iPhone:
+open LandlineVoice.xcodeproj
+```
+
+---
+
 ## Security and Privacy
 
 Landline handles your most personal communications, so every boundary is enforced in code:

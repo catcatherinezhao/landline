@@ -166,8 +166,9 @@ func (s *Server) guard(next http.Handler) http.Handler {
 		}
 		if rem {
 			p := r.URL.Path
+			voiceRemote := strings.HasPrefix(p, "/v1/voice/") && p != "/v1/voice/pair/start" && !strings.HasPrefix(p, "/v1/voice/devices/")
 			open := p == "/mcp" || p == "/healthz" || p == "/skill.md" || p == "/v1/events" || p == "/v1/batches/wait" || p == "/v1/signal-token" || strings.HasPrefix(p, "/v1/tools/") ||
-				strings.HasPrefix(p, "/oauth/") || strings.HasPrefix(p, "/.well-known/") || strings.HasPrefix(p, "/webhooks/gmail/")
+				strings.HasPrefix(p, "/oauth/") || strings.HasPrefix(p, "/.well-known/") || strings.HasPrefix(p, "/webhooks/gmail/") || voiceRemote
 			if !open {
 				http.NotFound(w, r)
 				return

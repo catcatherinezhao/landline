@@ -1,0 +1,18 @@
+import AppIntents
+
+/// App Shortcuts need no setup. Each phrase contains the app name.
+struct LandlineShortcuts: AppShortcutsProvider {
+    static var appShortcuts: [AppShortcut] {
+        AppShortcut(intent: ListenIntent(),
+                    phrases: ["Talk to \(.applicationName)", "Open \(.applicationName) mic"],
+                    shortTitle: "Listen",
+                    systemImageName: "mic.fill")
+        AppShortcut(intent: SendToLandlineIntent(),
+                    phrases: ["Tell \(.applicationName)", "Send to \(.applicationName)"],
+                    shortTitle: "Send",
+                    systemImageName: "arrow.up.circle.fill")
+    }
+
+    /// The spoken phrases, shown in the Siri guide.
+    static let phrases = ["Talk to Landline", "Tell Landline", "Send to Landline"]
+}
