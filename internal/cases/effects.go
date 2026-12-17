@@ -556,8 +556,8 @@ func (s *Store) VerifyClose(caseID, verifierHarness, proofRef string) (*Case, er
 	if strings.TrimSpace(proofRef) == "" {
 		return nil, fmt.Errorf("proof_ref is required to close case %s", caseID)
 	}
-	if c.OwnerHarness != "" && verifierHarness != "" && strings.EqualFold(c.OwnerHarness, verifierHarness) {
-		return nil, fmt.Errorf("close verifier (%s) must be a different harness than actor (%s)", verifierHarness, c.OwnerHarness)
+	if c.OwnerHarness != "" && verifierHarness != "" && harnessFamily(c.OwnerHarness) == harnessFamily(verifierHarness) {
+		return nil, fmt.Errorf("close verifier (%s) must be a different provider family than actor (%s)", verifierHarness, c.OwnerHarness)
 	}
 	// Refuse closing while any effect is still unknown.
 	var unk int
@@ -587,14 +587,33 @@ func (s *Store) VerifyClose(caseID, verifierHarness, proofRef string) (*Case, er
 	return c, nil
 }
 
+func harnessFamily(h string) string {
+	switch strings.ToLower(strings.TrimSpace(h)) {
+	case "claude-code", "claude-code-headless", "claude", "claude-desktop":
+		return "anthropic"
+	case "codex", "codex-headless":
+		return "openai"
+	case "antigravity", "antigravity-app", "antigravity-cli", "antigravity-headless":
+		return "google"
+	default:
+		return strings.ToLower(strings.TrimSpace(h))
+	}
+}
+
 func alternateHarness(current, fallback string) string {
-	if strings.TrimSpace(fallback) != "" && !strings.EqualFold(fallback, current) {
+	if strings.TrimSpace(fallback) != "" && harnessFamily(fallback) != harnessFamily(current) {
 		return strings.TrimSpace(fallback)
 	}
 	switch strings.ToLower(strings.TrimSpace(current)) {
-	case "antigravity":
+	case "claude-code-headless":
+		return "codex-headless"
+	case "codex-headless":
+		return "antigravity-headless"
+	case "antigravity-headless":
+		return "claude-code-headless"
+	case "antigravity", "antigravity-app", "antigravity-cli":
 		return "claude-code"
-	case "claude-code":
+	case "claude-code", "claude", "claude-desktop":
 		return "codex"
 	case "codex":
 		return "antigravity"

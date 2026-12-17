@@ -34,6 +34,7 @@ type Config struct {
 	DispatchCmd        string            `json:"dispatch_cmd"`
 	NudgeCmd           string            `json:"nudge_cmd"`
 	VerifyCmd          string            `json:"verify_cmd"`
+	DiagnoseCmd        string            `json:"diagnose_cmd"`
 	NotifyCmd          string            `json:"notify_cmd"`
 	AutoDispatch       bool              `json:"auto_dispatch"`
 	DefaultHarness     string            `json:"default_harness"`
@@ -255,6 +256,8 @@ func applyFlatConfig(cfg *Config, baseDir, section, k, rawVal string) {
 			cfg.NudgeCmd = v
 		case "verify_cmd":
 			cfg.VerifyCmd = v
+		case "diagnose_cmd":
+			cfg.DiagnoseCmd = v
 		case "notify_cmd":
 			cfg.NotifyCmd = v
 		case "auto_dispatch":
@@ -279,6 +282,8 @@ func applyFlatConfig(cfg *Config, baseDir, section, k, rawVal string) {
 			cfg.NudgeCmd = v
 		case "verify_cmd":
 			cfg.VerifyCmd = v
+		case "diagnose_cmd":
+			cfg.DiagnoseCmd = v
 		case "notify_cmd":
 			cfg.NotifyCmd = v
 		case "auto_dispatch":

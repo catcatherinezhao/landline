@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"syscall"
@@ -297,7 +298,8 @@ type TickReport struct {
 	ExpectationsFired int             `json:"expectations_fired"`
 	WaitingChased     int             `json:"waiting_chased"`
 	VerifiersTriggered int            `json:"verifiers_triggered"`
-	NotificationsSent int             `json:"notifications_sent"`
+	DiagnosesTriggered int            `json:"diagnoses_triggered"`
+	NotificationsSent  int            `json:"notifications_sent"`
 	Dispatched        int             `json:"dispatched"`
 	CollectorsStarted int             `json:"collectors_started"`
 	BackupRan         bool            `json:"backup_ran"`
@@ -314,6 +316,7 @@ type Shepherd struct {
 	SyncCollectors bool // set true in tests to run due collectors synchronously
 	NudgeFunc      func(ctx context.Context, c Case) error
 	VerifyFunc     func(ctx context.Context, c Case, proofRef string) error
+	DiagnoseFunc   func(ctx context.Context, c Case, reason string) error
 	NotifyFunc     func(ctx context.Context, n Notification) (channel string, err error)
 	DispatchFn     func(ctx context.Context, c Case) (harness, threadID, chromeProfile string, err error)
 
@@ -437,6 +440,11 @@ func (sh *Shepherd) Tick(ctx context.Context) (TickReport, error) {
 	// 6. Trigger independent cross-harness Close Verifier on waiting cases that completed with proof.
 	if sh.VerifyFunc != nil || (!sh.IgnoreConfig && cfg.VerifyCmd != "") {
 		rep.VerifiersTriggered = sh.triggerPendingVerifiers(ctx, cfg)
+	}
+
+	// 6b. Trigger one-shot Diagnosis agent on cases blocked due to repeated failures (never on human-approval blocks).
+	if sh.DiagnoseFunc != nil || (!sh.IgnoreConfig && cfg.DiagnoseCmd != "") {
+		rep.DiagnosesTriggered = sh.triggerPendingDiagnoses(ctx, cfg)
 	}
 
 	// 7. Chase waiting cases past next_check_at.
@@ -651,6 +659,104 @@ func (sh *Shepherd) triggerPendingVerifiers(ctx context.Context, cfg Config) int
 			_ = sh.Store.AppendEvent(c.ID, "verify_dispatched", "shepherd",
 				fmt.Sprintf("Dispatched independent verifier (%s) for proof %s", alternateHarness(c.OwnerHarness, ""), completedProof),
 				map[string]any{"proof_ref": completedProof})
+			triggered++
+		}
+	}
+	return triggered
+}
+
+func (sh *Shepherd) triggerPendingDiagnoses(ctx context.Context, cfg Config) int {
+	blocked, err := sh.Store.ListCases(CaseFilter{Status: StatusBlocked, Limit: 50})
+	if err != nil {
+		return 0
+	}
+	triggered := 0
+	for _, c := range blocked {
+		evs, _ := sh.Store.ListEvents(c.ID, 200)
+		sort.Slice(evs, func(i, j int) bool { return evs[i].ID < evs[j].ID })
+
+		var latestFailureTriggerID int64
+		var latestDiagnoseID int64
+		var latestHumanBlockID int64
+		var triggerReason string
+		consecNoProgress := 0
+
+		for _, ev := range evs {
+			switch ev.Kind {
+			case "diagnose_dispatched":
+				latestDiagnoseID = ev.ID
+				consecNoProgress = 0
+			case "lease_diagnose":
+				latestFailureTriggerID = ev.ID
+				triggerReason = "lease_diagnose"
+			case "status_change":
+				var d map[string]any
+				_ = json.Unmarshal([]byte(ev.DetailJSON), &d)
+				act, _ := d["action"].(string)
+				if strings.Contains(strings.ToLower(ev.Summary), "max verifier retries") {
+					latestFailureTriggerID = ev.ID
+					triggerReason = "max_verifier_retries"
+				} else if act == "retry" || act == "approve" {
+					consecNoProgress = 0
+				}
+			case "exit":
+				var d map[string]any
+				_ = json.Unmarshal([]byte(ev.DetailJSON), &d)
+				es, _ := d["exit_status"].(string)
+				rc, _ := d["reason_code"].(string)
+				switch es {
+				case ExitNoProgress:
+					consecNoProgress++
+					if consecNoProgress >= 2 {
+						latestFailureTriggerID = ev.ID
+						triggerReason = "repeated_no_progress"
+					}
+				case ExitPolicyBlocked:
+					consecNoProgress = 0
+					if !strings.EqualFold(strings.TrimSpace(rc), "harness_refusal") {
+						latestHumanBlockID = ev.ID
+					}
+				case ExitMissingFact, ExitAuthRequired:
+					consecNoProgress = 0
+					latestHumanBlockID = ev.ID
+				default:
+					consecNoProgress = 0
+				}
+			}
+		}
+
+		if latestFailureTriggerID == 0 || latestFailureTriggerID <= latestDiagnoseID || latestFailureTriggerID <= latestHumanBlockID {
+			continue
+		}
+
+		suggested := alternateHarness(c.OwnerHarness, "")
+		var derr error
+		if sh.DiagnoseFunc != nil {
+			derr = sh.DiagnoseFunc(ctx, c, triggerReason)
+		} else if cfg.DiagnoseCmd != "" {
+			tctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+			payload, _ := json.Marshal(map[string]any{
+				"case":              c,
+				"reason":            triggerReason,
+				"suggested_harness": suggested,
+			})
+			cmd := exec.CommandContext(tctx, "/bin/sh", "-c", cfg.DiagnoseCmd)
+			cmd.Dir = sh.Store.Dir
+			cmd.Stdin = bytes.NewReader(payload)
+			cmd.Env = append(os.Environ(),
+				"LANDLINE_LIFELINE_DIR="+sh.Store.Dir,
+				"LANDLINE_LIFE_DIR="+sh.Store.Dir,
+				"LANDLINE_CASE_ID="+c.ID,
+				"LANDLINE_DIAGNOSE_REASON="+triggerReason,
+				"LANDLINE_DIAGNOSE_HARNESS="+suggested,
+			)
+			derr = cmd.Run()
+			cancel()
+		}
+		if derr == nil {
+			_ = sh.Store.AppendEvent(c.ID, "diagnose_dispatched", "shepherd",
+				fmt.Sprintf("Dispatched diagnosis agent (%s) for %s", suggested, triggerReason),
+				map[string]any{"reason": triggerReason, "suggested_harness": suggested})
 			triggered++
 		}
 	}

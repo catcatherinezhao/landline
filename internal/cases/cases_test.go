@@ -747,3 +747,172 @@ func TestVerifierRetryCapPreventsInfiniteLoop(t *testing.T) {
 		t.Fatalf("expected human retry from dropped -> queued with attempts=0, got %+v err=%v", droppedRetry, err)
 	}
 }
+
+func TestAlternateHarnessHeadlessAndFailover(t *testing.T) {
+	cases := []struct {
+		current string
+		want    string
+	}{
+		{"claude-code-headless", "codex-headless"},
+		{"codex-headless", "antigravity-headless"},
+		{"antigravity-headless", "claude-code-headless"},
+		{"antigravity", "claude-code"},
+		{"antigravity-app", "claude-code"},
+		{"claude-code", "codex"},
+		{"codex", "antigravity"},
+	}
+	for _, tc := range cases {
+		got := alternateHarness(tc.current, "")
+		if got != tc.want {
+			t.Fatalf("alternateHarness(%q) = %q, want %q", tc.current, got, tc.want)
+		}
+		if harnessFamily(tc.current) == harnessFamily(got) {
+			t.Fatalf("alternateHarness(%q) -> %q stayed in same family %q", tc.current, got, harnessFamily(got))
+		}
+	}
+
+	// Same-family explicit fallback must be ignored in favor of a different family!
+	if got := alternateHarness("claude-code-headless", "claude-code"); got != "codex-headless" {
+		t.Fatalf("expected same-family fallback to be skipped, got %q", got)
+	}
+
+	dir := filepath.Join(t.TempDir(), "life-failover")
+	st, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	clock := time.Date(2026, 12, 17, 1, 0, 0, 0, time.UTC)
+	st.SetClock(func() time.Time { return clock })
+
+	// 1. tool_unavailable rotates claude-code-headless -> codex-headless -> antigravity-headless -> claude-code-headless.
+	c1, _, _ := st.OpenCase(Case{Title: "Tool failover case", Mandate: MandateProtect})
+	_, _ = st.DispatchCase(c1.ID, "claude-code-headless", "th-1", "", 3, DefaultLeaseTTL)
+	out1, err := st.HandleActorExit(ActorExitInput{CaseID: c1.ID, Harness: "claude-code-headless", ExitStatus: ExitToolUnavailable})
+	if err != nil || out1.SuggestedHarness != "codex-headless" {
+		t.Fatalf("tool_unavailable from claude-code-headless: got %+v err=%v", out1, err)
+	}
+	_, _ = st.DispatchCase(c1.ID, "codex-headless", "th-2", "", 3, DefaultLeaseTTL)
+	out2, err := st.HandleActorExit(ActorExitInput{CaseID: c1.ID, Harness: "codex-headless", ExitStatus: ExitToolUnavailable})
+	if err != nil || out2.SuggestedHarness != "antigravity-headless" {
+		t.Fatalf("tool_unavailable from codex-headless: got %+v err=%v", out2, err)
+	}
+
+	// 2. harness_refusal rotates across headless provider family.
+	c2, _, _ := st.OpenCase(Case{Title: "Harness refusal headless", Mandate: MandateCreate})
+	_, _ = st.DispatchCase(c2.ID, "antigravity-headless", "th-r1", "", 3, DefaultLeaseTTL)
+	outRef, err := st.HandleActorExit(ActorExitInput{CaseID: c2.ID, Harness: "antigravity-headless", ExitStatus: ExitPolicyBlocked, ReasonCode: "harness_refusal"})
+	if err != nil || outRef.NewStatus != StatusQueued || outRef.SuggestedHarness != "claude-code-headless" {
+		t.Fatalf("harness_refusal from antigravity-headless: got %+v err=%v", outRef, err)
+	}
+
+	// 3. Shepherd lease_failover rotates claude-code-headless -> codex-headless.
+	c3, _, _ := st.OpenCase(Case{Title: "Lease failover headless", Mandate: MandateCompound})
+	_, _ = st.DispatchCase(c3.ID, "claude-code-headless", "th-lf1", "", 3, 15*time.Minute)
+	sh := NewShepherd(st)
+	sh.IgnoreConfig = true
+	clock = clock.Add(20 * time.Minute)
+	_, _ = sh.Tick(context.Background()) // nudge
+	clock = clock.Add(20 * time.Minute)
+	_, _ = sh.Tick(context.Background()) // failover
+	gotC3, _ := st.GetCase(c3.ID)
+	if gotC3.Status != StatusQueued || gotC3.OwnerHarness != "codex-headless" {
+		t.Fatalf("expected lease_failover to codex-headless, got status=%s owner=%q", gotC3.Status, gotC3.OwnerHarness)
+	}
+
+	// 4. VerifyClose rejects same-family verifier (claude-code vs claude-code-headless) and accepts cross-family.
+	c4, _, _ := st.OpenCase(Case{Title: "Cross-family close check", Mandate: MandateProtect})
+	_, _ = st.DispatchCase(c4.ID, "claude-code-headless", "th-v1", "", 3, DefaultLeaseTTL)
+	_, _ = st.HandleActorExit(ActorExitInput{CaseID: c4.ID, Harness: "claude-code-headless", ExitStatus: ExitCompleted, ProofRef: "proof:ok"})
+	if _, err := st.VerifyClose(c4.ID, "claude-code", "proof:ok"); err == nil {
+		t.Fatalf("expected VerifyClose to reject same-family claude-code verifying claude-code-headless")
+	}
+	if _, err := st.VerifyClose(c4.ID, "codex-headless", "proof:ok"); err != nil {
+		t.Fatalf("expected VerifyClose to accept cross-family codex-headless, got %v", err)
+	}
+}
+
+func TestShepherdTriggersDiagnoseOnceOnRepeatedFailure(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "life-diagnose")
+	diagLog := filepath.Join(dir, "diag-calls.log")
+	cfgYAML := fmt.Sprintf("hooks:\n  diagnose_cmd: 'printf \"%%s:%%s\\n\" \"$LANDLINE_CASE_ID\" \"$LANDLINE_DIAGNOSE_REASON\" >> %q'\n", diagLog)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(cfgYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	st, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	clock := time.Date(2026, 12, 17, 2, 0, 0, 0, time.UTC)
+	st.SetClock(func() time.Time { return clock })
+
+	// 1. Normal outbound_human_contact policy_blocked MUST NEVER trigger diagnose_cmd.
+	cHuman, _, _ := st.OpenCase(Case{Title: "Needs user email approval", Mandate: MandateProtect})
+	_, _ = st.DispatchCase(cHuman.ID, "claude-code-headless", "th-h1", "", 3, DefaultLeaseTTL)
+	_, _ = st.HandleActorExit(ActorExitInput{CaseID: cHuman.ID, Harness: "claude-code-headless", ExitStatus: ExitPolicyBlocked, ReasonCode: "outbound_human_contact"})
+
+	// 2. Max verifier retries (3 retries from waiting -> blocked) MUST trigger diagnose_cmd ONCE.
+	cVer, _, _ := st.OpenCase(Case{Title: "Max verifier retries case", Mandate: MandateCreate})
+	for i := 1; i <= 3; i++ {
+		_, _ = st.DispatchCase(cVer.ID, "codex-headless", fmt.Sprintf("th-vr%d", i), "", 3, DefaultLeaseTTL)
+		_, _ = st.HandleActorExit(ActorExitInput{CaseID: cVer.ID, Harness: "codex-headless", ExitStatus: ExitCompleted, ProofRef: fmt.Sprintf("p:%d", i)})
+		_, _ = st.ApplyAction(cVer.ID, ActionInput{Action: "retry", Actor: "verifier"})
+		clock = clock.Add(10 * time.Minute)
+	}
+
+	// 3. Repeated no_progress exits (>= 2 consecutive -> blocked at attempt 3) MUST trigger diagnose_cmd ONCE.
+	cNP, _, _ := st.OpenCase(Case{Title: "Repeated no_progress case", Mandate: MandateCompound})
+	for i := 1; i <= 3; i++ {
+		_, _ = st.DispatchCase(cNP.ID, "claude-code-headless", fmt.Sprintf("th-np%d", i), "", 3, DefaultLeaseTTL)
+		_, _ = st.HandleActorExit(ActorExitInput{CaseID: cNP.ID, Harness: "claude-code-headless", ExitStatus: ExitNoProgress, Detail: "stuck"})
+		clock = clock.Add(10 * time.Minute)
+	}
+
+	// 4. lease_diagnose (attempt 3 after lease expiry) MUST trigger diagnose_cmd ONCE.
+	cLease, _, _ := st.OpenCase(Case{Title: "Lease diagnose case", Mandate: MandateProtect})
+	_, _ = st.DispatchCase(cLease.ID, "claude-code-headless", "th-ld1", "", 3, 15*time.Minute)
+	_, _ = st.DB.Exec(`UPDATE cases SET attempts=2 WHERE id=?`, cLease.ID)
+	clock = clock.Add(20 * time.Minute)
+
+	sh := NewShepherd(st)
+	rep1, err := sh.Tick(context.Background())
+	if err != nil {
+		t.Fatalf("Tick 1 failed: %v", err)
+	}
+	if rep1.LeasesDiagnosed != 1 || rep1.DiagnosesTriggered != 3 {
+		t.Fatalf("expected LeasesDiagnosed=1 and DiagnosesTriggered=3 (max_verifier_retries + repeated_no_progress + lease_diagnose; NOT human block), got %+v", rep1)
+	}
+
+	// Second tick MUST NOT re-trigger any diagnosis (0 loops!).
+	clock = clock.Add(5 * time.Minute)
+	rep2, err := sh.Tick(context.Background())
+	if err != nil {
+		t.Fatalf("Tick 2 failed: %v", err)
+	}
+	if rep2.DiagnosesTriggered != 0 {
+		t.Fatalf("expected DiagnosesTriggered=0 on second tick (one-shot guard), got %+v", rep2)
+	}
+
+	rawLog, err := os.ReadFile(diagLog)
+	if err != nil {
+		t.Fatalf("expected hooks.diagnose_cmd to write %s: %v", diagLog, err)
+	}
+	logStr := string(rawLog)
+	if strings.Contains(logStr, cHuman.ID) {
+		t.Fatalf("diagnose_cmd MUST NOT run for outbound_human_contact case %s: %s", cHuman.ID, logStr)
+	}
+	for _, want := range []string{
+		cVer.ID + ":max_verifier_retries",
+		cNP.ID + ":repeated_no_progress",
+		cLease.ID + ":lease_diagnose",
+	} {
+		if !strings.Contains(logStr, want) {
+			t.Fatalf("expected %q in diagnose log, got:\n%s", want, logStr)
+		}
+	}
+}
