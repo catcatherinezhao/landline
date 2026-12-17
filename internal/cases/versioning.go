@@ -122,6 +122,9 @@ func InitDir(dir string) (*InitResult, error) {
 			}
 		}
 	}
+	if err := InitLifeMap(dir); err != nil {
+		return nil, fmt.Errorf("init life-map: %w", err)
+	}
 
 	st, err := Open(dir)
 	if err != nil {
@@ -196,7 +199,7 @@ func ensureInitialCommit(dir string) (string, error) {
 		return sha, nil
 	}
 	return CommitConfigChange(dir, "init: starter autonomous cases layout",
-		".gitignore", "config.yaml", "profile/core.md", "profile/goals.yaml", "models/RUBRIC.md", "models/active_gate.json")
+		".gitignore", "config.yaml", "profile/core.md", "profile/goals.yaml", "models/RUBRIC.md", "models/active_gate.json", "life-map")
 }
 
 // CommitConfigChange serializes git commits on the allowlisted authored files inside dir.
@@ -219,7 +222,7 @@ func CommitConfigChange(dir, message string, files ...string) (string, error) {
 		}
 	}
 	if len(addArgs) == 2 {
-		addArgs = []string{"add", ".gitignore", "config.yaml", "profile", "rules", "playbooks", "models"}
+		addArgs = []string{"add", ".gitignore", "config.yaml", "profile", "rules", "playbooks", "models", "life-map"}
 	}
 	if _, err := runGit(dir, addArgs...); err != nil {
 		return "", err

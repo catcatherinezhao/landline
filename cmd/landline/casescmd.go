@@ -22,8 +22,9 @@ const casesUsage = `usage: landline cases <command> [flags]
   tick      run one Shepherd tick immediately (--sync-collectors, --json)
   jobs      list scheduled collector/backup/shepherd jobs (--json)
   health    check life.db integrity, unknown effects, overdue leases, and daemon status
-  doctor    run all 10 onboarding readiness probes (--strict exits non-zero until 10/10 pass)
+  doctor    run all 11 onboarding readiness probes (--strict exits non-zero until 11/11 pass)
   onboard   idempotent onboarding resume: status | next (--dir, --json)
+  map       inspect, lint, or search the living entity-relationship life-map: status | lint | search <q>
   open      open or deduplicate a Case
   list      list Cases (--status, --mandate, --goal)
   show      inspect one Case with its events, effects, runs, and children
@@ -63,6 +64,8 @@ func casesCmd(args []string) {
 		casesDoctorCmd(rest)
 	case "onboard":
 		casesOnboardCmd(rest)
+	case "map":
+		casesMapCmd(rest)
 	case "open":
 		casesOpenCmd(rest)
 	case "list":
@@ -554,6 +557,76 @@ func casesOnboardCmd(args []string) {
 	}
 }
 
+func casesMapCmd(args []string) {
+	sub := "status"
+	rest := args
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		sub = args[0]
+		rest = args[1:]
+	}
+	fs := flag.NewFlagSet("cases map", flag.ExitOnError)
+	dir := fs.String("dir", cases.DefaultDir(), "private directory")
+	limit := fs.Int("limit", 25, "max search matches")
+	asJSON := fs.Bool("json", false, "JSON output")
+	_ = fs.Parse(rest)
+
+	switch sub {
+	case "status":
+		rep := cases.InspectLifeMap(*dir)
+		if *asJSON {
+			emitJSON(rep)
+			return
+		}
+		if rep.Ready {
+			ok("life-map ready (%d entities: people=%d orgs=%d projects=%d accounts=%d; %d decisions; updated %dd ago)",
+				rep.Counts["total"], rep.Counts["people"], rep.Counts["orgs"], rep.Counts["projects"], rep.Counts["accounts"], rep.DecisionsCount, rep.StaleDays)
+		} else {
+			warn("life-map incomplete (%d error(s), %d warning(s))", len(rep.Errors), len(rep.Warnings))
+			for _, e := range rep.Errors {
+				bad("%s", e)
+			}
+		}
+	case "lint":
+		rep := cases.InspectLifeMap(*dir)
+		if *asJSON {
+			emitJSON(map[string]any{
+				"ready":    rep.Ready,
+				"fresh":    rep.Fresh,
+				"counts":   rep.Counts,
+				"errors":   rep.Errors,
+				"warnings": rep.Warnings,
+			})
+		} else {
+			if len(rep.Errors) == 0 {
+				ok("life-map lint passed (%d entities, %d decisions, %d warning(s))", rep.Counts["total"], rep.DecisionsCount, len(rep.Warnings))
+			} else {
+				for _, e := range rep.Errors {
+					bad("%s", e)
+				}
+			}
+			for _, w := range rep.Warnings {
+				warn("%s", w)
+			}
+		}
+		if len(rep.Errors) > 0 {
+			os.Exit(1)
+		}
+	case "search":
+		q := strings.Join(fs.Args(), " ")
+		matches := cases.SearchLifeMap(*dir, q, *limit)
+		if *asJSON {
+			emitJSON(map[string]any{"query": q, "matches": matches})
+			return
+		}
+		for _, m := range matches {
+			fmt.Printf("%-36s %s — %s\n", m.Path, m.Title, m.Snippet)
+		}
+	default:
+		bad("usage: landline cases map <status|lint|search> [query] [--dir <dir>] [--json]")
+		os.Exit(2)
+	}
+}
+
 func casesOpenCmd(args []string) {
 	fs := flag.NewFlagSet("cases open", flag.ExitOnError)
 	dir := fs.String("dir", cases.DefaultDir(), "private directory")
@@ -610,14 +683,22 @@ func casesOpenCmd(args []string) {
 		bad("%v", err)
 		os.Exit(1)
 	}
+	hint := cases.LifeMapHint(st.Dir)
 	if *asJSON {
-		emitJSON(map[string]any{"created": created, "case": c})
+		out := map[string]any{"created": created, "case": c}
+		if hint != "" {
+			out["life_map_hint"] = hint
+		}
+		emitJSON(out)
 		return
 	}
 	if created {
 		ok("opened %s [%s/%s] %s", c.ID, c.Mandate, c.Priority, c.Title)
 	} else {
 		ok("existing open case %s matched dedupe key", c.ID)
+	}
+	if hint != "" {
+		say("  note: %s", hint)
 	}
 }
 

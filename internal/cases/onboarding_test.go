@@ -12,22 +12,22 @@ import (
 func TestOnboardingStateMachineAllTenProbes(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "life")
 
-	// 1. Uninitialized state: 0/10 pass, ready=false, next_step=init_dir.
+	// 1. Uninitialized state: 0/11 pass, ready=false, next_step=init_dir.
 	rep0 := EvaluateOnboarding(nil, dir)
-	if rep0.Ready || rep0.Total != 10 || rep0.NextStep == nil || rep0.NextStep.ID != "init_dir" {
+	if rep0.Ready || rep0.Total != 11 || rep0.NextStep == nil || rep0.NextStep.ID != "init_dir" {
 		t.Fatalf("unexpected uninitialized onboarding report: %+v", rep0)
 	}
 
-	// 2. After InitDir: init_dir passes, remaining steps fail honestly.
+	// 2. After InitDir: init_dir passes, remaining steps fail honestly (including starter life-map).
 	if _, err := InitDir(dir); err != nil {
 		t.Fatal(err)
 	}
 	rep1 := EvaluateOnboarding(nil, dir)
-	if rep1.Ready || rep1.Passed < 1 || rep1.Passed >= 10 || rep1.State != "onboarding" {
+	if rep1.Ready || rep1.Passed < 1 || rep1.Passed >= 11 || rep1.State != "onboarding" {
 		t.Fatalf("expected partial onboarding after InitDir, got %+v", rep1)
 	}
 
-	// 3. Satisfy every single one of the 10 probes genuinely!
+	// 3. Satisfy every single one of the 11 probes genuinely!
 	backupDir := filepath.Join(t.TempDir(), "backups")
 	if _, err := BackupDB(dir, backupDir); err != nil {
 		t.Fatal(err)
@@ -39,6 +39,11 @@ func TestOnboardingStateMachineAllTenProbes(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(dir, "reports", "baseline-2026-12-16.md"), []byte("# Baseline Report\n"), 0o600)
 	_ = os.WriteFile(filepath.Join(dir, "telemetry", "quota.json"), []byte(`{"daily_cap_usd":2.0,"pacing_band":"normal","harnesses":[],"top_burners":[]}`), 0o600)
 	_ = os.WriteFile(filepath.Join(dir, "telemetry", "resources.json"), []byte(`{"ram_status":"ok","disk_free_gb":100}`), 0o600)
+	// Populate life-map (step 7, before historical_backfill).
+	_ = os.WriteFile(filepath.Join(dir, "life-map", "INDEX.md"), []byte("# Life Map Index\n\nActive workspace and focus areas.\n"), 0o600)
+	_ = os.WriteFile(filepath.Join(dir, "life-map", "decisions.md"), []byte("# Decisions\n\n## 2026-12-16 — Focus on core product\nStatus: active\n"), 0o600)
+	entityDoc := "---\nid: proj-demo\nkind: project\nname: Demo Project\nstatus: active\nupdated_at: 2026-12-16\nrelations:\n  - org:org-demo\npointers:\n  - " + dir + "\n---\nActive demonstration project.\n"
+	_ = os.WriteFile(filepath.Join(dir, "life-map", "entities", "projects", "demo.md"), []byte(entityDoc), 0o600)
 	// Point cases-serve.pid at current test process PID so CheckDaemonStatus sees a live PID cleanly.
 	_ = os.WriteFile(filepath.Join(dir, "cases-serve.pid"), []byte(fmt.Sprintf("%d\n", os.Getpid())), 0o600)
 
@@ -57,13 +62,26 @@ func TestOnboardingStateMachineAllTenProbes(t *testing.T) {
 	_, _ = st.DispatchCase(c.ID, "codex", "th-1", "", 3, DefaultLeaseTTL)
 
 	repFull := EvaluateOnboarding(st, dir)
-	if !repFull.Ready || repFull.Passed != 10 || repFull.State != "steady_state" || repFull.NextStep != nil {
+	if !repFull.Ready || repFull.Passed != 11 || repFull.State != "steady_state" || repFull.NextStep != nil {
 		for _, s := range repFull.Steps {
 			if s.Status != "pass" {
 				t.Logf("FAILED STEP %d %s: %s (fix: %s)", s.Order, s.ID, s.Evidence, s.FixCmd)
 			}
 		}
-		t.Fatalf("expected 10/10 steady_state, got %d/%d state=%s", repFull.Passed, repFull.Total, repFull.State)
+		t.Fatalf("expected 11/11 steady_state, got %d/%d state=%s", repFull.Passed, repFull.Total, repFull.State)
+	}
+
+	// Verify ReadLifeMapFile security confinement & SearchLifeMap.
+	if _, err := ReadLifeMapFile(dir, "../config.yaml"); err == nil {
+		t.Fatalf("expected path traversal rejection on ../config.yaml")
+	}
+	doc, err := ReadLifeMapFile(dir, "entities/projects/demo.md")
+	if err != nil || doc.Meta.ID != "proj-demo" {
+		t.Fatalf("ReadLifeMapFile failed: doc=%+v err=%v", doc, err)
+	}
+	matches := SearchLifeMap(dir, "demonstration", 10)
+	if len(matches) != 1 || matches[0].Path != "entities/projects/demo.md" {
+		t.Fatalf("SearchLifeMap unexpected matches: %+v", matches)
 	}
 
 	// 4. Verify inert expectation row breaks expectations_valid immediately!

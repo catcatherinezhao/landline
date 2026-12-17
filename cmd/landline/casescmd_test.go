@@ -50,6 +50,14 @@ func TestCasesCLIEndToEndAndReplayFixtures(t *testing.T) {
 	run("", "cases", "doctor", "--dir", lifeDir, "--json")
 	run("", "cases", "onboard", "status", "--dir", lifeDir, "--json")
 	run("", "cases", "onboard", "next", "--dir", lifeDir, "--json")
+	run("", "cases", "map", "status", "--dir", lifeDir, "--json")
+	run("", "cases", "map", "search", "--dir", lifeDir, "--json", "Index")
+	// map lint must fail on unpopulated starter template
+	lintCmd := exec.Command(bin, "cases", "map", "lint", "--dir", lifeDir, "--json")
+	lintCmd.Env = env
+	if err := lintCmd.Run(); err == nil {
+		t.Fatalf("expected map lint to exit non-zero on starter template")
+	}
 	// doctor --strict must exit non-zero on fresh init dir (incomplete onboarding)
 	strictCmd := exec.Command(bin, "cases", "doctor", "--strict", "--dir", lifeDir, "--json")
 	strictCmd.Env = env

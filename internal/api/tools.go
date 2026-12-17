@@ -931,10 +931,31 @@ func (s *Server) baseTools() []toolBase {
 			func(a *store.Agent, args map[string]any) (any, error) {
 				return s.emailLabel(a, args)
 			}},
-		{"notify_user", "Send a quiet, high-signal alert to the user via macOS Notification Center (and optional ntfy topic if configured in Settings). Use ONLY when the user genuinely needs to decide or act right now, or for a time-sensitive operational/security risk. Keep routine replies, digests, and background updates silent. Never put credentials or private secrets in alerts.",
-			obj(map[string]any{"title": str("Short alert title (max 120 chars)"), "message": str("1-2 short sentences: what changed, consequence, and exact next action"), "priority": str("Optional: low, default, high, or urgent"), "click_url": str("Optional: deep link or URL to open on tap")}, "title", "message"), false, "events:read",
+		{"notify_user", "Send a quiet, high-signal alert to the user via macOS Notification Center (and optional ntfy topic if configured in Settings). Use ONLY when the user genuinely needs to decide or act right now, or for a time-sensitive operational/security risk. ALWAYS pass harness + thread_id (or case_id / explicit click_url) so the tap action opens the exact owning thread. Keep routine replies, digests, and background updates silent. Never put credentials or private secrets in alerts.",
+			obj(map[string]any{
+				"title":     str("Short alert title (max 120 chars)"),
+				"message":   str("1-2 short sentences: what changed, consequence, and exact next action"),
+				"priority":  str("Optional: low, default, high, or urgent"),
+				"harness":   str("Optional owning harness: antigravity, codex, or claude-code (used with thread_id to build deep link)"),
+				"thread_id": str("Optional owning thread/conversation UUID to open on tap"),
+				"case_id":   str("Optional Autonomous Case ID fallback (e.g. L-1) when no thread_id is supplied"),
+				"click_url": str("Optional explicit deep link or URL to open on tap (overrides auto-resolved harness link)"),
+			}, "title", "message"), false, "events:read",
 			func(a *store.Agent, args map[string]any) (any, error) {
-				return s.notifyUser(a.ID, asStr(args["title"]), asStr(args["message"]), asStr(args["priority"]), asStr(args["click_url"]))
+				harness := asStr(args["harness"])
+				if harness == "" && asStr(args["thread_id"]) != "" {
+					harness = a.Kind
+				}
+				return s.notifyUserReq(notifyRequest{
+					AgentID:  a.ID,
+					Title:    asStr(args["title"]),
+					Message:  asStr(args["message"]),
+					Priority: asStr(args["priority"]),
+					ClickURL: asStr(args["click_url"]),
+					Harness:  harness,
+					ThreadID: asStr(args["thread_id"]),
+					CaseID:   asStr(args["case_id"]),
+				})
 			}},
 		{"threads_search", "Search recent active coding/task threads across locally installed harnesses on this Mac (Codex, Claude Code, Antigravity App, Antigravity CLI). Returns title, match_source (title vs transcript), last_message_at, last_turn_snippet, and turn_count. Always call thread_read on candidates to verify real ownership before routing.",
 			obj(map[string]any{"query": str("Distinctive terms to find (sender name, domain, company, project, or subject); omit to list recent threads"), "days": num("Lookback window in days, default 14 (max 90)"), "harness": str("Optional filter: codex, claude-code, antigravity-app, or antigravity-cli"), "limit": num("Maximum candidates, default 20 (max 50)")}), true, "events:read",

@@ -872,8 +872,8 @@ function show(v){
   if(v==="dash"){loadSends();refresh()}
   if(v==="cases"){if(window.LLCases) window.LLCases.onShow()}
   if(v==="settings"){mountPowerCard("powerSlotSettings");loadRet();loadPower();loadNotify();loadThreadHarnesses();renderAppInfo();refresh()}
-  if(v==="cases"&&location.hash!=="#cases") history.replaceState(null,"",location.pathname+location.search+"#cases");
-  else if(v!=="cases"&&location.hash==="#cases") history.replaceState(null,"",location.pathname+location.search);
+  if(v==="cases"&&!location.hash.startsWith("#cases")) history.replaceState(null,"",location.pathname+location.search+"#cases");
+  else if(v!=="cases"&&location.hash.startsWith("#cases")) history.replaceState(null,"",location.pathname+location.search);
   window.scrollTo(0,0);
 }
 $("#settingsBtn").onclick=()=>{if(view==="settings") show(prevView||(setupDone?"dash":"sources")); else show("settings")};

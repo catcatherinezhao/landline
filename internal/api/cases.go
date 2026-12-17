@@ -40,6 +40,7 @@ func defaultCasesModules() casesModules {
 func (s *Server) casesRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/v1/cases/status", s.admin(s.casesStatus))
 	mux.HandleFunc("/v1/cases/onboarding", s.admin(s.casesOnboarding))
+	mux.HandleFunc("/v1/cases/map", s.admin(s.casesMap))
 	mux.HandleFunc("/v1/cases/enable", s.admin(s.casesEnable))
 	mux.HandleFunc("/v1/cases/list", s.admin(s.casesList))
 	mux.HandleFunc("/v1/cases/goals", s.admin(s.casesGoals))
@@ -206,6 +207,27 @@ func (s *Server) casesOnboarding(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, cases.EvaluateOnboarding(nil, s.casesDir()))
+}
+
+func (s *Server) casesMap(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		fail(w, 405, "use GET", "")
+		return
+	}
+	if rel := strings.TrimSpace(r.URL.Query().Get("path")); rel != "" {
+		doc, err := cases.ReadLifeMapFile(s.casesDir(), rel)
+		if err != nil {
+			code := 400
+			if strings.Contains(err.Error(), "not found") {
+				code = 404
+			}
+			fail(w, code, err.Error(), "pass a relative path inside life-map/ such as INDEX.md or entities/projects/<file>.md")
+			return
+		}
+		writeJSON(w, 200, doc)
+		return
+	}
+	writeJSON(w, 200, cases.InspectLifeMap(s.casesDir()))
 }
 
 func (s *Server) casesEnable(w http.ResponseWriter, r *http.Request) {
@@ -631,7 +653,44 @@ func (s *Server) casesTools() []toolBase {
 				if err != nil {
 					return nil, err
 				}
-				return map[string]any{"ok": true, "created": created, "case": c}, nil
+				resp := map[string]any{"ok": true, "created": created, "case": c}
+				if hint := cases.LifeMapHint(st.Dir); hint != "" {
+					resp["life_map_hint"] = hint
+				}
+				return resp, nil
+			},
+		},
+		{
+			Name:        "cases_map",
+			Description: "Read-only access to the living entity-relationship Life Map (INDEX.md, decisions.md, and entities/{people,orgs,projects,accounts}/*.md). Reality-check proposed Cases against life-map/ before acting.",
+			Schema: obj(map[string]any{
+				"action": str("status | read | search | lint (default status)"),
+				"path":   str("Relative path inside life-map/ when action=read (e.g. INDEX.md, decisions.md, entities/projects/foo.md)"),
+				"query":  str("Search query when action=search"),
+				"limit":  num("Max search matches (default 25)"),
+			}),
+			ReadOnly: true,
+			Scope:    "",
+			Run: func(a *store.Agent, args map[string]any) (any, error) {
+				if !s.casesEnabled() {
+					return nil, &apiErr{400, "cases_not_enabled", "Autonomous Cases is not enabled yet", "Enable it in the Cases tab or run: landline cases init", false}
+				}
+				dir := s.casesDir()
+				act := strings.ToLower(firstNonEmpty(asStr(args["action"]), "status"))
+				switch act {
+				case "status":
+					return cases.InspectLifeMap(dir), nil
+				case "lint":
+					rep := cases.InspectLifeMap(dir)
+					return map[string]any{"ready": rep.Ready, "fresh": rep.Fresh, "counts": rep.Counts, "errors": rep.Errors, "warnings": rep.Warnings}, nil
+				case "read":
+					return cases.ReadLifeMapFile(dir, asStr(args["path"]))
+				case "search":
+					q := asStr(args["query"])
+					return map[string]any{"query": q, "matches": cases.SearchLifeMap(dir, q, limitOf(args, 25, 100))}, nil
+				default:
+					return nil, fmt.Errorf("unknown cases_map action %q (use status, read, search, or lint)", act)
+				}
 			},
 		},
 		{

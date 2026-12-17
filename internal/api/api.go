@@ -263,6 +263,7 @@ func (s *Server) Handler() http.Handler {
 	s.oauthRoutes(mux)
 	s.manageRoutes(mux)
 	s.casesRoutes(mux)
+	mux.HandleFunc("/open/thread", s.openThreadRedirect)
 	if s.UI != nil {
 		mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "no-store")

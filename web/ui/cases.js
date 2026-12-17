@@ -58,7 +58,14 @@
     backfillBusy: false,
     togglingMod: "",
     onbExpanded: null,
-    onbChecking: false
+    onbChecking: false,
+    lifeMap: null,
+    mapLoading: false,
+    mapSel: "INDEX.md",
+    mapFilter: "",
+    mapDocs: {},
+    mapDocLoading: false,
+    mapDocError: null
   };
 
   let factsTimer = 0;
@@ -71,7 +78,16 @@
   function toast(t, k) { if (LL().toast) LL().toast(t, k); }
   function errOut(e, c) { return LL().errOut ? LL().errOut(e, c) : `<div class="err">${esc(e && e.message || e)}</div>`; }
   function fmtDT(iso) { return LL().fmtDateTime ? LL().fmtDateTime(iso) : String(iso || ""); }
-  function fmtD(iso) { return LL().fmtDate ? LL().fmtDate(iso) : String(iso || ""); }
+  function fmtD(iso) {
+    if (!iso) return "";
+    const s = String(iso).trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+      const d = new Date(s + "T12:00:00");
+      if (!isNaN(d.getTime())) return d.toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" });
+      return s;
+    }
+    return LL().fmtDate ? LL().fmtDate(s) : s;
+  }
 
   function fmtUSD(v) {
     const n = Number(v);
@@ -85,6 +101,98 @@
     const n = Number(v);
     if (!Number.isFinite(n)) return "0";
     return n.toLocaleString();
+  }
+
+  function stripFrontmatter(md) {
+    const s = String(md || "");
+    if (!s.startsWith("---\n") && !s.startsWith("---\r\n")) return s;
+    const end = s.indexOf("\n---", 3);
+    if (end < 0) return s;
+    const nl = s.indexOf("\n", end + 4);
+    return nl < 0 ? "" : s.slice(nl + 1).replace(/^\s*\n/, "");
+  }
+
+  function renderInlineMD(line) {
+    let s = esc(line);
+    s = s.replace(/`([^`]+)`/g, "<code>$1</code>");
+    s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+    s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a target="_blank" rel="noopener" href="$2">$1</a>');
+    return s;
+  }
+
+  function renderMD(raw) {
+    const text = stripFrontmatter(raw).replace(/\r\n/g, "\n");
+    if (!text.trim()) return `<div class="empty">Empty document</div>`;
+    const lines = text.split("\n");
+    const out = [];
+    let i = 0;
+    while (i < lines.length) {
+      const ln = lines[i];
+      const trim = ln.trim();
+      if (!trim) { i++; continue; }
+      if (trim.startsWith("```")) {
+        const code = [];
+        i++;
+        while (i < lines.length && !lines[i].trim().startsWith("```")) {
+          code.push(lines[i]);
+          i++;
+        }
+        i++;
+        out.push(`<pre><code>${esc(code.join("\n"))}</code></pre>`);
+        continue;
+      }
+      const hm = trim.match(/^(#{1,3})\s+(.*)$/);
+      if (hm) {
+        const lvl = hm[1].length;
+        out.push(`<h${lvl}>${renderInlineMD(hm[2])}</h${lvl}>`);
+        i++;
+        continue;
+      }
+      if (/^[-*]{3,}$/.test(trim)) {
+        out.push(`<hr style="border:0;border-top:1px solid var(--rule);margin:12px 0">`);
+        i++;
+        continue;
+      }
+      if (trim.startsWith("|") && i + 1 < lines.length && /^\|[\s:|-]+\|?$/.test(lines[i + 1].trim())) {
+        const splitRow = (r) => r.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
+        const head = splitRow(trim);
+        i += 2;
+        const rows = [];
+        while (i < lines.length && lines[i].trim().startsWith("|")) {
+          rows.push(splitRow(lines[i]));
+          i++;
+        }
+        out.push(`<table><thead><tr>${head.map((c) => `<th>${renderInlineMD(c)}</th>`).join("")}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${renderInlineMD(c)}</td>`).join("")}</tr>`).join("")}</tbody></table>`);
+        continue;
+      }
+      if (/^[-*]\s+/.test(trim)) {
+        const items = [];
+        while (i < lines.length && /^[-*]\s+/.test(lines[i].trim())) {
+          items.push(`<li>${renderInlineMD(lines[i].trim().replace(/^[-*]\s+/, ""))}</li>`);
+          i++;
+        }
+        out.push(`<ul>${items.join("")}</ul>`);
+        continue;
+      }
+      if (/^\d+\.\s+/.test(trim)) {
+        const items = [];
+        while (i < lines.length && /^\d+\.\s+/.test(lines[i].trim())) {
+          items.push(`<li>${renderInlineMD(lines[i].trim().replace(/^\d+\.\s+/, ""))}</li>`);
+          i++;
+        }
+        out.push(`<ol>${items.join("")}</ol>`);
+        continue;
+      }
+      const para = [];
+      while (i < lines.length) {
+        const t = lines[i].trim();
+        if (!t || t.startsWith("#") || t.startsWith("```") || /^[-*]\s+/.test(t) || /^\d+\.\s+/.test(t) || t.startsWith("|")) break;
+        para.push(renderInlineMD(t));
+        i++;
+      }
+      out.push(`<p>${para.join(" ")}</p>`);
+    }
+    return `<div class="cs-md">${out.join("")}</div>`;
   }
 
   function rootEl() { return document.getElementById("v-cases"); }
@@ -188,6 +296,14 @@
         const res = await api("/v1/cases/list?limit=250");
         state.cases = Array.isArray(res.cases) ? res.cases : [];
         state.counts = res.counts || {};
+      } else if (sub === "map") {
+        state.mapLoading = !state.lifeMap;
+        const res = await api("/v1/cases/map");
+        state.lifeMap = res || {};
+        state.mapLoading = false;
+        if (state.mapSel && state.mapSel !== "INDEX.md" && state.mapSel !== "decisions.md" && !state.mapDocs[state.mapSel]) {
+          loadMapDoc(state.mapSel);
+        }
       } else if (sub === "goals") {
         const res = await api("/v1/cases/goals");
         state.goals = Array.isArray(res.goals) ? res.goals : [];
@@ -207,6 +323,37 @@
       render();
     } catch (err) {
       if (!silent) toast(err.message || "Failed to load data", "fail");
+    }
+  }
+
+  async function loadMapDoc(relPath) {
+    if (!relPath || relPath === "INDEX.md" || relPath === "decisions.md") {
+      state.mapSel = relPath || "INDEX.md";
+      state.mapDocLoading = false;
+      state.mapDocError = null;
+      render();
+      return;
+    }
+    state.mapSel = relPath;
+    state.mapDocError = null;
+    if (state.mapDocs[relPath]) {
+      state.mapDocLoading = false;
+      render();
+      return;
+    }
+    state.mapDocLoading = true;
+    render();
+    try {
+      const doc = await api("/v1/cases/map?path=" + encodeURIComponent(relPath));
+      state.mapDocs[relPath] = doc;
+      if (state.mapSel !== relPath) return;
+      state.mapDocLoading = false;
+      render();
+    } catch (err) {
+      if (state.mapSel !== relPath) return;
+      state.mapDocLoading = false;
+      state.mapDocError = err;
+      render();
     }
   }
 
@@ -390,6 +537,7 @@
       const s = String(step.status || "fail").toLowerCase();
       const lCls = s === "pass" ? "ok" : (s === "warn" ? "busy" : "bad");
       const showBackfill = step.id === "historical_backfill" && s !== "pass";
+      const showOpenMap = step.id === "life_map" && s !== "pass";
       const showCopy = s !== "pass" && step.fix_cmd;
       const ord = step.order ? `${step.order}. ` : "";
       return `<div class="cs-onb-step">
@@ -397,6 +545,7 @@
         <span class="cs-onb-name" title="${esc(step.title || step.id)}">${esc(ord + (step.title || step.id))}</span>
         <span class="cs-onb-ev" title="${esc(step.evidence || "")}">${esc(step.evidence || "")}</span>
         <span class="cs-onb-acts">
+          ${showOpenMap ? `<button type="button" class="kill primary" data-cs-open-map>Open Life Map</button>` : ""}
           ${showBackfill ? `<button type="button" class="kill primary" data-cs-run-backfill ${bfRunning ? "disabled" : ""}>${bfRunning ? "Running…" : "Run Historical Analysis"}</button>` : ""}
           ${showCopy ? `<button type="button" class="kill" data-cs-copy="${esc(step.fix_cmd)}" title="${esc(step.fix_cmd)}">Copy Fix</button>` : ""}
         </span>
@@ -444,6 +593,7 @@
 
     const subTabs = [
       { id: "queue", label: "Queue" },
+      { id: "map", label: "Life Map" },
       { id: "goals", label: "Goals" },
       { id: "cost", label: "Cost & Resources" },
       { id: "meta", label: "Meta & Facts" }
@@ -451,6 +601,7 @@
 
     let bodyHTML = "";
     if (state.sub === "queue") bodyHTML = renderQueueHTML();
+    else if (state.sub === "map") bodyHTML = renderLifeMapHTML();
     else if (state.sub === "goals") bodyHTML = renderGoalsHTML(st);
     else if (state.sub === "cost") bodyHTML = renderCostHTML(st);
     else if (state.sub === "meta") bodyHTML = renderMetaHTML(st);
@@ -538,6 +689,163 @@
         <input type="search" class="cs-search" id="csQueueSearch" value="${esc(state.queueQuery)}" placeholder="Filter cases" aria-label="Filter cases" autocomplete="off">
       </div>
       ${sectionsHTML || `<div class="cs-empty-box">${state.cases.length ? "No matching cases" : "No cases yet"}</div>`}
+    `;
+  }
+
+  function renderLifeMapHTML() {
+    if (state.mapLoading && !state.lifeMap) {
+      return `<div class="card"><div class="cs-skel short"></div><div class="cs-skel med"></div><div class="cs-skel"></div></div>`;
+    }
+    const m = state.lifeMap || {};
+    const counts = m.counts || {};
+    const groups = m.groups || {};
+    const errs = Array.isArray(m.errors) ? m.errors : [];
+    const warns = Array.isArray(m.warnings) ? m.warnings : [];
+    const hasErr = errs.length > 0 || m.exists === false;
+    const isFresh = m.fresh === true && m.ready === true && !hasErr;
+    const freshLamp = hasErr ? "bad" : (isFresh ? "ok" : "busy");
+    let freshLabel = "Not initialized";
+    if (m.exists !== false) {
+      if (m.fresh && m.ready) freshLabel = "Fresh";
+      else if (typeof m.stale_days === "number" && m.stale_days > 30) freshLabel = `Stale (${m.stale_days}d)`;
+      else if (m.newest_updated_at) freshLabel = m.ready ? "Fresh" : "Incomplete";
+      else freshLabel = "Incomplete";
+    }
+    const updatedTxt = m.newest_updated_at ? `Updated ${fmtD(m.newest_updated_at)}` : "";
+
+    const q = (state.mapFilter || "").trim().toLowerCase();
+    const mapGroups = [
+      { key: "people", label: "People" },
+      { key: "orgs", label: "Orgs" },
+      { key: "projects", label: "Projects" },
+      { key: "accounts", label: "Accounts" }
+    ];
+
+    const entityById = {};
+    for (const g of mapGroups) {
+      const list = Array.isArray(groups[g.key]) ? groups[g.key] : [];
+      for (const ent of list) {
+        if (ent && ent.id) entityById[ent.id] = ent;
+      }
+    }
+
+    const groupHTML = mapGroups.map((g) => {
+      const all = Array.isArray(groups[g.key]) ? groups[g.key] : [];
+      const items = q ? all.filter((e) => `${e.name || ""} ${e.id || ""} ${e.status || ""} ${e.summary || ""}`.toLowerCase().includes(q)) : all;
+      const pills = items.length ? `<div class="cs-map-pills">${items.map((e) => {
+        const st = String(e.status || "").toLowerCase();
+        const dotCls = st === "active" ? "ok" : (st === "paused" ? "busy" : "");
+        const on = state.mapSel === e.path ? "on" : "";
+        return `<button type="button" class="cs-map-pill ${on}" data-map-path="${esc(e.path || "")}" title="${esc(e.summary || e.name || e.id)}">
+          ${dotCls ? `<span class="lamp ${dotCls}" style="width:7px;height:7px"></span>` : ""}
+          <span>${esc(e.name || e.id)}</span>
+        </button>`;
+      }).join("")}</div>` : `<div class="empty" style="font-size:12px">None</div>`;
+      return `<div class="cs-map-sec">
+        <div class="cs-map-sec-head"><span>${esc(g.label)}</span><span>${items.length}</span></div>
+        ${pills}
+      </div>`;
+    }).join("");
+
+    // Determine reader content
+    let readerTitle = "INDEX.md";
+    let readerPath = "INDEX.md";
+    let readerTags = "";
+    let readerMetaBar = "";
+    let readerBody = "";
+
+    if (state.mapSel === "INDEX.md") {
+      readerTitle = "Index";
+      readerPath = "life-map/INDEX.md";
+      readerBody = m.index_md ? renderMD(m.index_md) : `<div class="empty">No INDEX.md yet</div>`;
+    } else if (state.mapSel === "decisions.md") {
+      readerTitle = "Decisions";
+      readerPath = "life-map/decisions.md";
+      if (m.decisions_count) readerTags = `<span class="cs-badge s-dim">${fmtNum(m.decisions_count)} entries</span>`;
+      readerBody = m.decisions_md ? renderMD(m.decisions_md) : `<div class="empty">No decisions.md yet</div>`;
+    } else if (state.mapDocLoading) {
+      readerTitle = state.mapSel.split("/").pop() || state.mapSel;
+      readerPath = "life-map/" + state.mapSel;
+      readerBody = `<div class="cs-skel short"></div><div class="cs-skel med"></div><div class="cs-skel"></div>`;
+    } else if (state.mapDocError) {
+      readerTitle = state.mapSel;
+      readerPath = "life-map/" + state.mapSel;
+      readerBody = `<div class="out">${errOut(state.mapDocError, { area: "cases", action: "map" })}</div>`;
+    } else {
+      const doc = state.mapDocs[state.mapSel] || {};
+      const meta = doc.meta || {};
+      readerTitle = doc.title || meta.name || state.mapSel;
+      readerPath = "life-map/" + (doc.path || state.mapSel);
+      const tags = [];
+      if (meta.kind) tags.push(`<span class="cs-badge m-compound">${esc(meta.kind)}</span>`);
+      if (meta.status) tags.push(statusBadge(meta.status));
+      if (meta.updated_at) tags.push(`<span class="cs-badge s-dim">${esc(fmtD(meta.updated_at))}</span>`);
+      readerTags = tags.join("");
+
+      const rels = Array.isArray(meta.relations) ? meta.relations : [];
+      const ptrs = Array.isArray(meta.pointers) ? meta.pointers : [];
+      if (rels.length || ptrs.length) {
+        const chips = [];
+        for (const rel of rels) {
+          const targetId = String(rel).includes(":") ? String(rel).split(":").slice(1).join(":") : String(rel);
+          const ent = entityById[targetId];
+          if (ent && ent.path) {
+            chips.push(`<button type="button" class="cs-map-pill" data-map-path="${esc(ent.path)}" style="padding:2px 7px;font-size:11px"><span>${esc(rel)}</span></button>`);
+          } else {
+            chips.push(`<span class="cs-badge s-dim">${esc(rel)}</span>`);
+          }
+        }
+        for (const p of ptrs) {
+          chips.push(`<span class="cs-badge s-dim" style="text-transform:none;letter-spacing:0" title="${esc(p)}">${esc(p)}</span>`);
+        }
+        readerMetaBar = `<div class="cs-map-rel">${chips.join("")}</div>`;
+      }
+      readerBody = renderMD(doc.body || doc.content || "");
+    }
+
+    const lintLines = errs.concat(warns);
+    const lintHTML = lintLines.length ? `<div class="cs-map-warns">${lintLines.map((w) => `<div>${esc(w)}</div>`).join("")}</div>` : "";
+
+    return `
+      <div class="cs-map-bar">
+        <div class="cs-map-bar-l">
+          <span class="lamp ${freshLamp}"></span>
+          <b>${esc(freshLabel)}</b>
+          ${updatedTxt ? `<span class="dim">· ${esc(updatedTxt)}</span>` : ""}
+          <span class="dim">· ${fmtNum(counts.total || 0)} entities</span>
+          ${errs.length ? `<span class="cs-badge s-bad">${errs.length} errors</span>` : ""}
+          ${warns.length ? `<span class="cs-badge s-warn">${warns.length} warnings</span>` : ""}
+        </div>
+        <div class="cs-map-bar-r">
+          <button type="button" class="kill ${state.mapSel === "INDEX.md" ? "active" : ""}" data-map-path="INDEX.md">INDEX.md</button>
+          <button type="button" class="kill ${state.mapSel === "decisions.md" ? "active" : ""}" data-map-path="decisions.md">decisions.md</button>
+        </div>
+      </div>
+      <div class="cs-map-grid">
+        <div class="cs-map-nav">
+          <input type="search" class="cs-map-filter" id="csMapFilter" value="${esc(state.mapFilter)}" placeholder="Filter map" aria-label="Filter life map" autocomplete="off">
+          <div class="cs-map-sec">
+            <div class="cs-map-sec-head"><span>Core</span><span>2</span></div>
+            <div class="cs-map-pills">
+              <button type="button" class="cs-map-pill ${state.mapSel === "INDEX.md" ? "on" : ""}" data-map-path="INDEX.md"><span>INDEX.md</span></button>
+              <button type="button" class="cs-map-pill ${state.mapSel === "decisions.md" ? "on" : ""}" data-map-path="decisions.md"><span>decisions.md</span></button>
+            </div>
+          </div>
+          ${groupHTML}
+        </div>
+        <div class="cs-map-reader">
+          ${lintHTML}
+          <div class="cs-map-rhead">
+            <div>
+              <h3 class="cs-map-rtitle">${esc(readerTitle)}</h3>
+              <div class="cs-map-rpath">${esc(readerPath)}</div>
+            </div>
+            <div class="cs-map-rtags">${readerTags}</div>
+          </div>
+          ${readerMetaBar}
+          ${readerBody}
+        </div>
+      </div>
     `;
   }
 
@@ -1191,6 +1499,29 @@
     el.querySelectorAll("[data-cs-run-backfill]").forEach((btn) => {
       btn.onclick = triggerBackfill;
     });
+    el.querySelectorAll("[data-cs-open-map]").forEach((btn) => {
+      btn.onclick = () => {
+        state.sub = "map";
+        render();
+        loadSubData("map", false);
+      };
+    });
+    el.querySelectorAll("[data-map-path]").forEach((btn) => {
+      btn.onclick = () => loadMapDoc(btn.dataset.mapPath);
+    });
+    const mapFilter = el.querySelector("#csMapFilter");
+    if (mapFilter) {
+      mapFilter.oninput = (e) => {
+        state.mapFilter = e.target.value;
+        const pos = e.target.selectionStart;
+        render();
+        const nextInp = document.getElementById("csMapFilter");
+        if (nextInp) {
+          nextInp.focus();
+          if (pos !== null) nextInp.setSelectionRange(pos, pos);
+        }
+      };
+    }
 
     const onbToggle = el.querySelector("#csOnbToggle");
     if (onbToggle) {
@@ -1304,15 +1635,28 @@
     });
   }
 
+  function maybeOpenHashCase() {
+    const m = location.hash.match(/^#cases\/([^/?#]+)/i);
+    if (m && m[1]) {
+      const id = decodeURIComponent(m[1]);
+      if (id && state.selectedId !== id) openCase(id);
+    }
+  }
+
+  window.addEventListener("hashchange", () => {
+    if (state.status && state.status.enabled) maybeOpenHashCase();
+  });
+
   window.LLCases = {
-    onShow() {
-      loadStatus(state.loaded);
+    async onShow() {
+      await loadStatus(state.loaded);
+      if (state.status && state.status.enabled) maybeOpenHashCase();
     },
     async onRefresh() {
       if (refreshBusy || state.enabling || state.busyAction) return;
       // Avoid clobbering active typing in search or drawer action panels
       const active = document.activeElement;
-      if (active && (active.id === "csFactsInput" || active.id === "csQueueSearch" || active.id === "csDirInput" || state.activePanel)) {
+      if (active && (active.id === "csFactsInput" || active.id === "csQueueSearch" || active.id === "csDirInput" || active.id === "csMapFilter" || state.activePanel)) {
         return;
       }
       refreshBusy = true;

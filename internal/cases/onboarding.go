@@ -56,6 +56,7 @@ func EvaluateOnboarding(st *Store, dir string) OnboardingReport {
 		probeDaemonAndHooks(st, dir, cfg),
 		probeCollectorsAndJobs(st, dir, cfg),
 		probeExpectationsValid(st),
+		probeLifeMap(dir),
 		probeHistoricalBackfill(st, dir),
 		probeBenchmarkAndPlaybooks(dir),
 		probeMasterThreadAndUI(st, dir),
@@ -356,6 +357,28 @@ func probeExpectationsValid(st *Store) OnboardingStep {
 	}
 	step.Status = "pass"
 	step.Evidence = fmt.Sprintf("%d active expectation(s), 0 inert rows", len(list))
+	return step
+}
+
+func probeLifeMap(dir string) OnboardingStep {
+	step := OnboardingStep{
+		ID:    "life_map",
+		Title: "Living Life Map",
+	}
+	rep := InspectLifeMap(dir)
+	if !rep.Ready {
+		step.Status = "fail"
+		if len(rep.Errors) > 0 {
+			step.Evidence = rep.Errors[0]
+		} else {
+			step.Evidence = "life-map is incomplete or stale"
+		}
+		step.FixCmd = fmt.Sprintf("landline cases map lint --dir %q", dir)
+		return step
+	}
+	step.Status = "pass"
+	step.Evidence = fmt.Sprintf("%d entities, %d dated decision(s), updated %dd ago",
+		rep.Counts["total"], rep.DecisionsCount, rep.StaleDays)
 	return step
 }
 

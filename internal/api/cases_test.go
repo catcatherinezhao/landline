@@ -61,7 +61,7 @@ func TestCasesHTTPAndMCPContract(t *testing.T) {
 		name := rt.(map[string]any)["name"].(string)
 		found[name] = true
 	}
-	for _, reqTool := range []string{"cases_open", "cases_recall", "cases_event", "cases_feedback", "cases_status"} {
+	for _, reqTool := range []string{"cases_open", "cases_map", "cases_recall", "cases_event", "cases_feedback", "cases_status"} {
 		if !found[reqTool] {
 			t.Fatalf("missing expected MCP tool %q", reqTool)
 		}
@@ -183,11 +183,29 @@ func TestCasesHTTPAndMCPContract(t *testing.T) {
 		t.Fatalf("expected jobs list in /v1/cases/status, got %v", st2["jobs"])
 	}
 	obMap, ok := st2["onboarding"].(map[string]any)
-	if !ok || int(obMap["total"].(float64)) != 10 {
-		t.Fatalf("expected 10-step onboarding in /v1/cases/status, got %v", st2["onboarding"])
+	if !ok || int(obMap["total"].(float64)) != 11 {
+		t.Fatalf("expected 11-step onboarding in /v1/cases/status, got %v", st2["onboarding"])
 	}
 	code, obResp, _ := e.do("GET", "/v1/cases/onboarding", e.s.Admin, nil)
-	if code != 200 || int(obResp["total"].(float64)) != 10 {
+	if code != 200 || int(obResp["total"].(float64)) != 11 {
 		t.Fatalf("GET /v1/cases/onboarding failed: code=%d body=%v", code, obResp)
+	}
+
+	// 8. Verify GET /v1/cases/map + safe ?path= confinement + MCP cases_map.
+	code, mapResp, _ := e.do("GET", "/v1/cases/map", e.s.Admin, nil)
+	if code != 200 || mapResp["exists"] != true {
+		t.Fatalf("GET /v1/cases/map failed: code=%d body=%v", code, mapResp)
+	}
+	code, docResp, _ := e.do("GET", "/v1/cases/map?path=INDEX.md", e.s.Admin, nil)
+	if code != 200 || docResp["path"] != "INDEX.md" {
+		t.Fatalf("GET /v1/cases/map?path=INDEX.md failed: code=%d body=%v", code, docResp)
+	}
+	code, _, _ = e.do("GET", "/v1/cases/map?path=../config.yaml", e.s.Admin, nil)
+	if code != 400 {
+		t.Fatalf("expected 400 for path traversal on /v1/cases/map, got %d", code)
+	}
+	code, mcpMap, _ := e.do("POST", "/v1/tools/cases_map", tok, map[string]any{"action": "read", "path": "INDEX.md"})
+	if code != 200 || mcpMap["path"] != "INDEX.md" {
+		t.Fatalf("MCP cases_map read failed: code=%d body=%v", code, mcpMap)
 	}
 }
