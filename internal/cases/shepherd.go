@@ -579,24 +579,28 @@ func (sh *Shepherd) triggerPendingVerifiers(ctx context.Context, cfg Config) int
 	triggered := 0
 	for _, c := range waiting {
 		evs, _ := sh.Store.ListEvents(c.ID, 200)
+		var latestCompletedExitID int64
+		var latestVerifyID int64
 		var completedProof string
-		alreadyDispatched := false
 		for _, ev := range evs {
-			if ev.Kind == "verify" || ev.Kind == "verify_dispatched" {
-				alreadyDispatched = true
+			if (ev.Kind == "verify" || ev.Kind == "verify_dispatched") && ev.ID > latestVerifyID {
+				latestVerifyID = ev.ID
 			}
 			if ev.Kind == "exit" {
 				var d map[string]any
 				if json.Unmarshal([]byte(ev.DetailJSON), &d) == nil && d["exit_status"] == ExitCompleted {
-					if pr, ok := d["proof_ref"].(string); ok && pr != "" {
-						completedProof = pr
-					} else {
-						completedProof = "completed"
+					if ev.ID > latestCompletedExitID {
+						latestCompletedExitID = ev.ID
+						if pr, ok := d["proof_ref"].(string); ok && pr != "" {
+							completedProof = pr
+						} else {
+							completedProof = "completed"
+						}
 					}
 				}
 			}
 		}
-		if completedProof == "" || alreadyDispatched {
+		if latestCompletedExitID == 0 || completedProof == "" || latestVerifyID > latestCompletedExitID {
 			continue
 		}
 		var verr error
@@ -615,6 +619,7 @@ func (sh *Shepherd) triggerPendingVerifiers(ctx context.Context, cfg Config) int
 			cmd.Stdin = bytes.NewReader(payload)
 			cmd.Stdout = &verifyOut
 			cmd.Env = append(os.Environ(),
+				"LANDLINE_LIFELINE_DIR="+sh.Store.Dir,
 				"LANDLINE_LIFE_DIR="+sh.Store.Dir,
 				"LANDLINE_CASE_ID="+c.ID,
 				"LANDLINE_PROOF_REF="+completedProof,
@@ -624,9 +629,9 @@ func (sh *Shepherd) triggerPendingVerifiers(ctx context.Context, cfg Config) int
 			cancel()
 		}
 		if verr == nil {
-			// Support headless/synchronous verify_cmd: if it already closed the Case via CLI, or returned
-			// {"verified": true, "harness": "...", "proof_ref": "..."}, finalize cleanly without extra threads.
-			if refreshed, gerr := sh.Store.GetCase(c.ID); gerr == nil && refreshed.Status == StatusDone {
+			// Support headless/synchronous verify_cmd: if it already closed or rejected the Case via CLI,
+			// or returned {"verified": true, "harness": "...", "proof_ref": "..."}, finalize cleanly.
+			if refreshed, gerr := sh.Store.GetCase(c.ID); gerr == nil && refreshed.Status != StatusWaiting {
 				triggered++
 				continue
 			}
@@ -1020,7 +1025,6 @@ func (sh *Shepherd) chaseWaitingCases(now time.Time) int {
 		}
 	}
 	rows.Close()
-	nextCheck := Stamp(now.Add(24 * time.Hour))
 	for _, p := range due {
 		// Don't requeue if case still has unknown effects.
 		var unk int
@@ -1029,7 +1033,7 @@ func (sh *Shepherd) chaseWaitingCases(now time.Time) int {
 			_, _ = sh.Store.DB.Exec(`UPDATE cases SET next_check_at=?, updated_at=? WHERE id=?`, Stamp(now.Add(15*time.Minute)), nowStr, p.id)
 			continue
 		}
-		_, _ = sh.Store.DB.Exec(`UPDATE cases SET status='queued', next_check_at=?, updated_at=? WHERE id=?`, nextCheck, nowStr, p.id)
+		_, _ = sh.Store.DB.Exec(`UPDATE cases SET status='queued', next_check_at='', updated_at=? WHERE id=?`, nowStr, p.id)
 		_ = sh.Store.appendEventLocked(p.id, "chase", "shepherd", "Waiting chase due; requeued for follow-up", nil)
 	}
 	if len(due) > 0 {

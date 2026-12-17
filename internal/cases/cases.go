@@ -467,6 +467,7 @@ func (s *Store) ApplyAction(id string, in ActionInput) (*Case, error) {
 	case "approve":
 		c.Status = StatusQueued
 		c.DeferUntil = ""
+		c.NextCheckAt = ""
 		summary = "Approved and queued"
 	case "skip":
 		c.Status = StatusDropped
@@ -502,6 +503,7 @@ func (s *Store) ApplyAction(id string, in ActionInput) (*Case, error) {
 	case "retry":
 		c.Status = StatusQueued
 		c.DeferUntil = ""
+		c.NextCheckAt = ""
 		c.LeaseExpiresAt = ""
 		c.OwnerHarness = ""
 		c.OwnerThreadID = ""
@@ -526,9 +528,9 @@ func (s *Store) ApplyAction(id string, in ActionInput) (*Case, error) {
 	}
 	c.UpdatedAt = now
 	if _, err := s.DB.Exec(`UPDATE cases SET status=?, defer_until=?, wake_entity_key=?, wake_event_type=?,
-		owner_harness=?, owner_thread_id=?, lease_expires_at=?, updated_at=? WHERE id=?`,
+		owner_harness=?, owner_thread_id=?, lease_expires_at=?, next_check_at=?, updated_at=? WHERE id=?`,
 		c.Status, c.DeferUntil, c.WakeEntityKey, c.WakeEventType,
-		c.OwnerHarness, c.OwnerThreadID, c.LeaseExpiresAt, c.UpdatedAt, c.ID); err != nil {
+		c.OwnerHarness, c.OwnerThreadID, c.LeaseExpiresAt, c.NextCheckAt, c.UpdatedAt, c.ID); err != nil {
 		return nil, err
 	}
 	if err := s.appendEventLocked(c.ID, kind, actor, summary, detail); err != nil {

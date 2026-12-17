@@ -579,3 +579,104 @@ func TestPolicyBlockedNoRerouteAndHeadlessVerify(t *testing.T) {
 		t.Fatalf("expected 24h cooldown next_check_at on skipped owned case, got %q", gotCS.NextCheckAt)
 	}
 }
+
+func TestRetryReverifiesAfterNewCompletedExit(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "life-reverify")
+	st, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	clock := time.Date(2026, 12, 16, 18, 0, 0, 0, time.UTC)
+	st.SetClock(func() time.Time { return clock })
+
+	// Attempt 1: open -> dispatch -> completed exit -> waiting.
+	c, _, err := st.OpenCase(Case{Title: "Retry re-verification case", Mandate: MandateProtect})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DispatchCase(c.ID, "codex", "th-att1", "", 3, DefaultLeaseTTL); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.HandleActorExit(ActorExitInput{
+		CaseID:     c.ID,
+		Harness:    "codex",
+		ExitStatus: ExitCompleted,
+		ProofRef:   "proof:attempt-1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var verifyProofs []string
+	sh := NewShepherd(st)
+	sh.IgnoreConfig = true
+	sh.VerifyFunc = func(ctx context.Context, cs Case, proofRef string) error {
+		verifyProofs = append(verifyProofs, proofRef)
+		return nil
+	}
+
+	// First tick triggers verifier for Attempt 1 and records verify_dispatched.
+	rep1, err := sh.Tick(context.Background())
+	if err != nil || rep1.VerifiersTriggered != 1 || len(verifyProofs) != 1 || verifyProofs[0] != "proof:attempt-1" {
+		t.Fatalf("expected 1st verify_dispatched for proof:attempt-1, got rep=%+v proofs=%v err=%v", rep1, verifyProofs, err)
+	}
+	// Repeating tick while still waiting on Attempt 1 must NOT duplicate verify_dispatched.
+	rep1Dup, err := sh.Tick(context.Background())
+	if err != nil || rep1Dup.VerifiersTriggered != 0 {
+		t.Fatalf("expected 0 duplicate verifier dispatches before new exit, got rep=%+v err=%v", rep1Dup, err)
+	}
+
+	// Verifier rejects Attempt 1 -> action retry -> must clear next_check_at so CanDispatch succeeds cleanly!
+	clock = clock.Add(10 * time.Minute)
+	if _, err := st.ApplyAction(c.ID, ActionInput{Action: "retry", Note: "missing second account proof", Actor: "verifier"}); err != nil {
+		t.Fatal(err)
+	}
+	requeued, _ := st.GetCase(c.ID)
+	if requeued.NextCheckAt != "" {
+		t.Fatalf("expected retry to clear next_check_at, got %q", requeued.NextCheckAt)
+	}
+	if err := st.CanDispatch(c.ID, 3); err != nil {
+		t.Fatalf("expected CanDispatch to succeed after retry + cooldown, got %v", err)
+	}
+
+	// Attempt 2: dispatch -> completed exit with new proof_ref -> waiting.
+	if _, err := st.DispatchCase(c.ID, "codex", "th-att2", "", 3, DefaultLeaseTTL); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.HandleActorExit(ActorExitInput{
+		CaseID:     c.ID,
+		Harness:    "codex",
+		ExitStatus: ExitCompleted,
+		ProofRef:   "proof:attempt-2",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Second tick MUST fire a fresh verify_dispatched for proof:attempt-2!
+	rep2, err := sh.Tick(context.Background())
+	if err != nil || rep2.VerifiersTriggered != 1 || len(verifyProofs) != 2 || verifyProofs[1] != "proof:attempt-2" {
+		t.Fatalf("expected 2nd verify_dispatched for proof:attempt-2 after retry, got rep=%+v proofs=%v err=%v", rep2, verifyProofs, err)
+	}
+	if _, err := st.VerifyClose(c.ID, "claude-code", "proof:attempt-2"); err != nil {
+		t.Fatalf("VerifyClose after Attempt 2 failed: %v", err)
+	}
+
+	// Bug 2 regression: chaseWaitingCases requeues waiting -> queued and MUST clear next_check_at so CanDispatch is NOT blocked for 24h!
+	cw, _, _ := st.OpenCase(Case{Title: "Waiting chase case", Mandate: MandateCreate})
+	_, _ = st.DispatchCase(cw.ID, "claude-code", "th-chase", "", 3, DefaultLeaseTTL)
+	_, _ = st.HandleActorExit(ActorExitInput{CaseID: cw.ID, Harness: "claude-code", ExitStatus: ExitCompleted, ProofRef: "proof:chase"})
+	// Advance clock past 24h so chaseWaitingCases triggers.
+	clock = clock.Add(25 * time.Hour)
+	chased := sh.chaseWaitingCases(clock)
+	if chased != 1 {
+		t.Fatalf("expected chaseWaitingCases=1, got %d", chased)
+	}
+	gotCW, _ := st.GetCase(cw.ID)
+	if gotCW.Status != StatusQueued || gotCW.NextCheckAt != "" {
+		t.Fatalf("expected chased case queued with empty next_check_at, got status=%s next_check_at=%q", gotCW.Status, gotCW.NextCheckAt)
+	}
+	if err := st.CanDispatch(cw.ID, 3); err != nil {
+		t.Fatalf("expected CanDispatch to succeed immediately after chaseWaitingCases, got %v", err)
+	}
+}
