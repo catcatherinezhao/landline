@@ -773,7 +773,7 @@ func (sh *Shepherd) deliverPendingNotifications(ctx context.Context, cfg Config,
 
 	sh.Store.mu.Lock()
 	var sentToday int
-	_ = sh.Store.DB.QueryRow(`SELECT COUNT(*) FROM notifications WHERE severity != 'p0_now' AND delivered_channel != '' AND created_at >= ?`, dayStart).Scan(&sentToday)
+	_ = sh.Store.DB.QueryRow(`SELECT COUNT(*) FROM notifications WHERE severity != 'p0_now' AND delivered_channel != '' AND delivered_channel NOT LIKE 'skipped%' AND created_at >= ?`, dayStart).Scan(&sentToday)
 	rows, err := sh.Store.DB.Query(`SELECT id, short_id, case_id, story_hash, severity, title, body, deep_link, delivered_channel, read_at, created_at
 		FROM notifications WHERE delivered_channel = '' AND created_at >= ? ORDER BY id ASC LIMIT 20`, since24)
 	if err != nil {
@@ -798,16 +798,20 @@ func (sh *Shepherd) deliverPendingNotifications(ctx context.Context, cfg Config,
 			continue
 		}
 		var ch string
+		var skipped bool
 		var derr error
 		if sh.NotifyFunc != nil {
 			ch, derr = sh.NotifyFunc(ctx, n)
 		} else if cfg.NotifyCmd != "" {
 			tctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 			payload, _ := json.Marshal(n)
+			var notifyOut bytes.Buffer
 			cmd := exec.CommandContext(tctx, "/bin/sh", "-c", cfg.NotifyCmd)
 			cmd.Dir = sh.Store.Dir
 			cmd.Stdin = bytes.NewReader(payload)
+			cmd.Stdout = &notifyOut
 			cmd.Env = append(os.Environ(),
+				"LANDLINE_LIFELINE_DIR="+sh.Store.Dir,
 				"LANDLINE_LIFE_DIR="+sh.Store.Dir,
 				"LANDLINE_CASE_ID="+n.CaseID,
 				"LANDLINE_NOTIFY_SEVERITY="+n.Severity,
@@ -816,16 +820,43 @@ func (sh *Shepherd) deliverPendingNotifications(ctx context.Context, cfg Config,
 			derr = cmd.Run()
 			cancel()
 			if derr == nil {
-				ch = "notify_cmd"
+				raw := bytes.TrimSpace(notifyOut.Bytes())
+				var resp struct {
+					OK        *bool  `json:"ok"`
+					Delivered *bool  `json:"delivered"`
+					Deferred  bool   `json:"deferred"`
+					Channel   string `json:"channel"`
+					Reason    string `json:"reason"`
+				}
+				if len(raw) > 0 && json.Unmarshal(raw, &resp) == nil {
+					if resp.Deferred {
+						// Deferred (e.g. quiet hours or daily cap): keep delivered_channel='' so Shepherd retries later.
+						ch = ""
+					} else if resp.Delivered != nil && !*resp.Delivered {
+						// Permanent non-deferred skip (e.g. unsupported severity): mark skipped without burning daily cap.
+						skipped = true
+						if strings.TrimSpace(resp.Reason) != "" {
+							ch = "skipped:" + strings.TrimSpace(resp.Reason)
+						} else {
+							ch = "skipped"
+						}
+					} else {
+						ch = firstNonEmpty(resp.Channel, "notify_cmd")
+					}
+				} else {
+					ch = "notify_cmd"
+				}
 			}
 		}
 		if derr == nil && ch != "" {
 			sh.Store.mu.Lock()
 			_, _ = sh.Store.DB.Exec(`UPDATE notifications SET delivered_channel=? WHERE id=?`, ch, n.ID)
 			sh.Store.mu.Unlock()
-			sent++
-			if n.Severity != PriorityP0Now {
-				sentToday++
+			if !skipped {
+				sent++
+				if n.Severity != PriorityP0Now {
+					sentToday++
+				}
 			}
 		}
 	}

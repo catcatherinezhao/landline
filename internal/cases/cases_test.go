@@ -916,3 +916,126 @@ func TestShepherdTriggersDiagnoseOnceOnRepeatedFailure(t *testing.T) {
 		}
 	}
 }
+
+func TestBlockedCaseQueuesApprovalNotificationAndRespectsDeferral(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "life-blocked-notify")
+	modeFile := filepath.Join(dir, "notify-mode.txt")
+	scriptPath := filepath.Join(dir, "notify_stub.sh")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	scriptBody := fmt.Sprintf(`#!/bin/sh
+mode=$(cat %q 2>/dev/null || echo deliver)
+if [ "$mode" = "defer" ]; then
+  printf '{"ok":true,"delivered":false,"deferred":true,"reason":"quiet_hours"}\n'
+elif [ "$mode" = "skip" ]; then
+  printf '{"ok":true,"delivered":false,"deferred":false,"reason":"unsupported_severity"}\n'
+else
+  printf '{"ok":true,"delivered":true,"deferred":false,"channel":"landline_notify_user"}\n'
+fi
+`, modeFile)
+	if err := os.WriteFile(scriptPath, []byte(scriptBody), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cfgYAML := fmt.Sprintf("hooks:\n  notify_cmd: %q\n", scriptPath)
+	if err := os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(cfgYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	st, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	// Use explicit daytime local time (14:00 local) so Shepherd invokes notify_cmd deterministically.
+	clock := time.Date(2026, 12, 17, 14, 0, 0, 0, time.Local)
+	st.SetClock(func() time.Time { return clock })
+
+	// 1. Policy-blocked Case queues a canonical needs_approval notification with deduped story_hash.
+	c, _, err := st.OpenCase(Case{Title: "Send vendor dispute draft", Mandate: MandateProtect})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = st.DispatchCase(c.ID, "claude-code-headless", "th-bn1", "", 3, DefaultLeaseTTL)
+	out, err := st.HandleActorExit(ActorExitInput{
+		CaseID:     c.ID,
+		Harness:    "claude-code-headless",
+		ExitStatus: ExitPolicyBlocked,
+		ReasonCode: "outbound_human_contact",
+	})
+	if err != nil || out.NewStatus != StatusBlocked {
+		t.Fatalf("expected StatusBlocked, got out=%+v err=%v", out, err)
+	}
+
+	var count int
+	var sev, title, body, hash, delivered string
+	_ = st.DB.QueryRow(`SELECT COUNT(*) FROM notifications WHERE case_id=?`, c.ID).Scan(&count)
+	if count != 1 {
+		t.Fatalf("expected 1 queued notification for blocked case %s, got %d", c.ID, count)
+	}
+	_ = st.DB.QueryRow(`SELECT severity, title, body, story_hash, delivered_channel FROM notifications WHERE case_id=?`, c.ID).
+		Scan(&sev, &title, &body, &hash, &delivered)
+	wantHash := fmt.Sprintf("blocked:%s:outbound_human_contact", c.ID)
+	if sev != "needs_approval" || title != "Approval needed: Send vendor dispute draft" || body != "outbound_human_contact" || hash != wantHash || delivered != "" {
+		t.Fatalf("unexpected notification row: sev=%q title=%q body=%q hash=%q delivered=%q", sev, title, body, hash, delivered)
+	}
+
+	// Repeating the same block within 24h MUST NOT create a duplicate notification (deduped by story_hash).
+	_, _ = st.ApplyAction(c.ID, ActionInput{Action: "retry", Actor: "user"})
+	_, _ = st.DispatchCase(c.ID, "claude-code-headless", "th-bn2", "", 3, DefaultLeaseTTL)
+	_, _ = st.HandleActorExit(ActorExitInput{
+		CaseID:     c.ID,
+		Harness:    "claude-code-headless",
+		ExitStatus: ExitPolicyBlocked,
+		ReasonCode: "outbound_human_contact",
+	})
+	_ = st.DB.QueryRow(`SELECT COUNT(*) FROM notifications WHERE case_id=?`, c.ID).Scan(&count)
+	if count != 1 {
+		t.Fatalf("expected story_hash dedupe to keep notification count=1, got %d", count)
+	}
+
+	// 2. When notify_cmd returns {"deferred": true}, delivered_channel MUST remain empty so Shepherd retries later!
+	_ = os.WriteFile(modeFile, []byte("defer"), 0o600)
+	sh := NewShepherd(st)
+	rep1, err := sh.Tick(context.Background())
+	if err != nil || rep1.NotificationsSent != 0 {
+		t.Fatalf("expected NotificationsSent=0 while deferred, got rep=%+v err=%v", rep1, err)
+	}
+	_ = st.DB.QueryRow(`SELECT delivered_channel FROM notifications WHERE case_id=?`, c.ID).Scan(&delivered)
+	if delivered != "" {
+		t.Fatalf("expected delivered_channel to stay empty when deferred, got %q", delivered)
+	}
+
+	// 3. Once notify_cmd delivers ({"delivered": true}), Shepherd marks delivered_channel and does not re-send!
+	_ = os.WriteFile(modeFile, []byte("deliver"), 0o600)
+	rep2, err := sh.Tick(context.Background())
+	if err != nil || rep2.NotificationsSent != 1 {
+		t.Fatalf("expected NotificationsSent=1 once daytime/delivery succeeds, got rep=%+v err=%v", rep2, err)
+	}
+	_ = st.DB.QueryRow(`SELECT delivered_channel FROM notifications WHERE case_id=?`, c.ID).Scan(&delivered)
+	if delivered != "landline_notify_user" {
+		t.Fatalf("expected delivered_channel='landline_notify_user', got %q", delivered)
+	}
+	rep3, err := sh.Tick(context.Background())
+	if err != nil || rep3.NotificationsSent != 0 {
+		t.Fatalf("expected NotificationsSent=0 on subsequent tick after delivery, got rep=%+v err=%v", rep3, err)
+	}
+
+	// 4. Permanent non-deferred skip marks skipped:<reason> without burning daily cap or looping.
+	_, _, _ = st.RecordNotification(Notification{
+		CaseID:    c.ID,
+		Severity:  "info",
+		Title:     "Non-urgent info",
+		Body:      "info",
+		StoryHash: "info:skip-test",
+	})
+	_ = os.WriteFile(modeFile, []byte("skip"), 0o600)
+	rep4, err := sh.Tick(context.Background())
+	if err != nil || rep4.NotificationsSent != 0 {
+		t.Fatalf("expected NotificationsSent=0 on permanent skip, got rep=%+v err=%v", rep4, err)
+	}
+	_ = st.DB.QueryRow(`SELECT delivered_channel FROM notifications WHERE story_hash='info:skip-test'`).Scan(&delivered)
+	if delivered != "skipped:unsupported_severity" {
+		t.Fatalf("expected delivered_channel='skipped:unsupported_severity', got %q", delivered)
+	}
+}

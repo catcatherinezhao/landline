@@ -541,6 +541,17 @@ func (s *Store) HandleActorExit(in ActorExitInput) (*ActorExitOutcome, error) {
 			"proof_ref":         in.ProofRef,
 			"suggested_harness": out.SuggestedHarness,
 		})
+	if c.Status == StatusBlocked && out.NextAction == "needs_user" {
+		reason := firstNonEmpty(in.ReasonCode, in.ExitStatus)
+		_, _, _ = s.recordNotificationLocked(Notification{
+			CaseID:    c.ID,
+			Severity:  "needs_approval",
+			Title:     fmt.Sprintf("Approval needed: %s", c.Title),
+			Body:      reason,
+			DeepLink:  fmt.Sprintf("#lifeline/%s", c.ID),
+			StoryHash: fmt.Sprintf("blocked:%s:%s", c.ID, reason),
+		})
+	}
 	_ = s.renderQueueMDLocked()
 	return out, nil
 }
