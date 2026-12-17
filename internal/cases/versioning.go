@@ -92,6 +92,11 @@ const defaultAgentsMD = `# Lifeline Agent Contract
 - Update relevant entity cards and dated decisions when a Case changes durable reality.
 - Run ` + "`landline lifeline map lint`" + ` after modifying ` + "`life-map/`" + `.
 
+## 3-Pillar General Discovery & Dynamic Synthesis
+- **Pillar 1 (Workspace State & Stop Rules):** Scan recently modified workspace ` + "`STATE.md`" + `, ` + "`ledger.md`" + `, and ` + "`README.md`" + ` headers to extract status (` + "`active`" + `, ` + "`closed_canceled`" + `, ` + "`stalled`" + `), owner thread IDs, schedules, and blockers. Strictly honor ` + "`CLOSED/CANCELED`" + ` stop rules and retire contradictory expectations.
+- **Pillar 2 (All-Harness & Cloud Workstreams):** Sweep active and scheduled threads across all installed harnesses plus cloud agent open worries. Mark actively owned threads ` + "`owned_externally: true`" + ` to prevent duplicates while surfacing cross-source meta-gaps and stalled unowned projects.
+- **Pillar 3 (Dynamic Stage 4 Synthesis):** During onboarding backfill and recurring Scout runs, synthesize ` + "`life_map_updates`" + `, cross-source ` + "`expectations`" + `, and unowned META ` + "`proposed_cases`" + ` dynamically from a bounded, redacted Discovery Packet against ` + "`life-map/`" + ` — never from hardcoded Case lists.
+
 ## Autonomy & ask_first Guardrails
 - Investigate, verify facts, and prepare drafts autonomously.
 - Stop before any action listed under ` + "`ask_first`" + ` in ` + "`config.yaml`" + ` (including ` + "`outbound_human_contact`" + `: unrequested external emails, texts, DMs, or calls unless explicitly authorized by a standing order).

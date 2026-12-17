@@ -12,8 +12,8 @@ This guide walks through the full lifecycle of a Landline user enabling **Lifeli
 3. Landline runs `cases.InitDir` under the hood:
    - Creates `life.db` (separate SQLite WAL database so Lifeline queries never block live Landline message wakes).
    - Initializes a local-only git repository with `pushInsteadOf` dead-URL safety + executable `pre-push` block.
-   - Scaffolds generic starter templates (`config.yaml`, `profile/`, `models/`, `playbooks/`, `life-map/{_schema.md, INDEX.md, decisions.md, entities/{people,orgs,projects,accounts}/}`).
-   - Refreshes thin-shim agent skills across detected local harnesses.
+   - Scaffolds generic starter templates (`AGENTS.md`, `config.yaml`, `profile/`, `models/`, `playbooks/starter.md`, `scripts/{quota.py,resources.py,backfill_starter.py}`, `life-map/{_schema.md, INDEX.md, decisions.md, entities/{people,orgs,projects,accounts}/}`).
+   - Refreshes thin-shim agent skills across detected local harnesses (and supports 1-click background Shepherd start via `POST /v1/lifeline/daemon/start` or `start_daemon: true`).
 
 ## 2. Guided Onboarding: Deep Living Life Map -> `doctor --strict` (`11/11`)
 
@@ -22,13 +22,15 @@ After enablement, `#lifeline` displays the collapsible **Onboarding Checklist (`
 1. **Configure Operating Contract & Hooks (`init_dir` -> `collectors_and_jobs`):**
    - Author `AGENTS.md`, concise `profile/core.md` (`<= 500` tokens), `config.yaml` (`hooks.dispatch_cmd` or `auto_dispatch`, explicit `ask_first`, `backup_dir`, and `collectors:`).
    - Start the separate-process Shepherd daemon (`landline lifeline serve --dir ~/lifeline`) and run an off-disk SQLite backup (`landline lifeline backup --to <backup-dir>`).
-2. **Build the Living Entity-Relationship Life Map BEFORE Historical Backfill (`life_map`, step 7):**
-   - Synthesize current truth across authoritative local project folders, recent conversations across all installed local harnesses (Antigravity, Codex, Claude Code), recent Landline events, and connected cloud agents.
-   - Populate `life-map/INDEX.md`, dated pivots/decisions in `life-map/decisions.md` (`## YYYY-MM-DD — <Decision>`), and pointer-first Markdown entity files under `life-map/entities/{people,orgs,projects,accounts}/*.md` (zero secrets or raw sensitive records).
+2. **Build the Living Entity-Relationship Life Map via 3-Pillar Discovery BEFORE Historical Backfill (`life_map`, step 7):**
+   - **Pillar 1 (Workspace Headers & Stop Rules):** Dynamically scan recently modified workspace `STATE.md`, `ledger.md`, and `README.md` headers to extract `active`, `closed_canceled`, or `stalled` status, owner thread IDs, schedules, and open blockers. Strictly honor `CLOSED/CANCELED` stop rules so retired initiatives are never resumed.
+   - **Pillar 2 (All-Harness & Cloud Workstreams):** Sweep active and scheduled threads across **all** installed local harnesses (Antigravity, Codex, Claude Code, etc.) plus connected cloud agent open worries. Mark actively scheduled threads `owned_externally: true` so Lifeline never duplicates them while spotting cross-source meta-gaps (such as cash settlement checks for externally tracked returns) and stalled unowned projects.
+   - Populate `life-map/INDEX.md`, dated pivots/decisions in `life-map/decisions.md` (`## YYYY-MM-DD — <Decision>`), and pointer-first Markdown entity files under `life-map/entities/{people,orgs,projects,accounts}/*.md` (zero secrets; `landline lifeline map add` can scaffold entries cleanly).
    - Validate with `landline lifeline map lint --dir ~/lifeline`.
-3. **Run Capped One-Time Historical Analysis (`historical_backfill`, step 8):**
+3. **Run Capped Historical Analysis with Dynamic Stage 4 Synthesis (`historical_backfill`, step 8):**
    - Click **Run Historical Analysis** in `#lifeline` (or run configured `backfill_cmd` under memory/worker caps with a hard USD budget).
-   - Reality-check every candidate opportunity against `life-map/INDEX.md`, `decisions.md`, and active external threads so superseded plans or externally-owned topics never become active Cases; promote only unowned high-value opportunities and stamp high-water cursors for incremental mode.
+   - **Pillar 3 (Dynamic Stage 4 Synthesis):** Assemble a bounded, redacted Discovery Packet (historical decision-model clusters, workspace states, all-harness active workstreams, cloud open worries, and quantitative anomalies) and synthesize `life_map_updates`, cross-source `expectations`, and strictly unowned or cross-source META `proposed_cases` dynamically against `life-map/INDEX.md` and `decisions.md` — never from hardcoded Case lists. Reuse the same pipeline on recurring Scout runs.
+   - Stamp high-water cursors for incremental mode and pin the Master Command Thread (`landline lifeline onboard set-master --dir ~/lifeline <thread_id>`).
 4. **Reach Verified Steady State (`11/11`):**
    - Confirm `landline lifeline doctor --strict --dir ~/lifeline` exits `0` (`ready: true`, `state: "steady_state"`).
    - The `#lifeline` header collapses the checklist into a single green clickable **`Steady State · 11/11`** pill.

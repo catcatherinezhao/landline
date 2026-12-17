@@ -32,12 +32,28 @@ Lifeline transitions through three observable states computed dynamically from `
 | 3 | `skills_and_rules` | Operating contract & profile | `AGENTS.md`, `config.yaml`, and concise `profile/core.md` (`<= 600` words) exist and are non-empty. |
 | 4 | `daemon_and_hooks` | Shepherd daemon & dispatch hook | `life.db` health `ok`, `landline lifeline serve` PID alive, and `hooks.dispatch_cmd` resolves to an executable binary (or `hooks.auto_dispatch: true`). |
 | 5 | `collectors_and_jobs` | Scheduled collectors & backup job | At least one scheduled collector or backup job configured; every enabled collector and backup job is registered in `jobs` with `0` rows in `error` state. |
-| 6 | `expectations_valid` | Expectations schema integrity | Zero active `expectations` rows with empty `entity_key`, and zero active `absence` rows with empty `expected_by`. |
+| 6 | `expectations_valid` | Expectations schema integrity | At least one active `expectations` row, zero active rows with empty `entity_key`, and zero active `absence` rows with empty `expected_by`. |
 | 7 | `life_map` | Living Entity-Relationship Life Map | Built BEFORE historical backfill: `life-map/INDEX.md` and `decisions.md` non-template, `decisions.md` has `>= 1` `YYYY-MM-DD` dated entry, `>= 1` valid entity file under `entities/{people,orgs,projects,accounts}/` with `0` lint errors, and freshness `<= 30` days. |
 | 8 | `historical_backfill` | Historical analysis & cursors | `backfill.completed_at` (or `cursor.backfill_completed_at`) set, baseline report file exists on disk, at least one source `cursor.*` stamped, and backfill not flagged truncated. |
 | 9 | `benchmark_and_playbooks` | Decision rubric & playbooks | Valid `models/active_gate.json` (`gate_version` set), non-empty `models/RUBRIC.md`, and at least one `.md` playbook under `playbooks/`. |
-| 10 | `master_thread_and_ui` | Control plane & telemetry | Non-empty `QUEUE.md`, valid JSON in `telemetry/quota.json` and `telemetry/resources.json`, and at least one active fact indexed in FTS5 `facts`. |
+| 10 | `master_thread_and_ui` | Control plane & telemetry | Non-empty `QUEUE.md`, valid JSON in `telemetry/quota.json` and `telemetry/resources.json`, at least one active fact indexed in FTS5 `facts`, and `master_thread_id` pinned (`kv` or `config.yaml`). |
 | 11 | `steady_state_active` | Proven autonomous execution | Shepherd daemon alive AND at least one Case in `running`, `waiting`, or `done` (or at least one logged `actor`/`verifier` run). |
+
+## 3-Pillar General Discovery & Dynamic Stage 4 Synthesis
+
+Lifeline discovery MUST stay domain-agnostic (zero hardcoded use-case lists or static Case tables) across both initial onboarding backfill and recurring Scout sweeps:
+
+1. **Pillar 1 — Workspace State & Stop-Rule Scanning:**
+   - Dynamically discover recently modified project workspaces containing `STATE.md`, `ledger.md`, or `README.md` (bounded line reads, redacted, under memory and worker caps).
+   - Extract structured `status` (`active`, `closed_canceled`, `stalled`), `owner_thread_id`, active schedules, and open blockers into `facts` and `life-map/`.
+   - Strictly honor `CLOSED/CANCELED` stop rules: never open Cases for canceled or retired initiatives, and retire any stale expectations that contradict a closed workspace.
+2. **Pillar 2 — All-Harness & Cloud Workstream Sweep:**
+   - Harvest active and scheduled threads across **all** installed local harnesses (Antigravity, Codex, Claude Code, etc.) together with connected cloud agent open worries and preferences.
+   - Mark actively owned or scheduled threads `owned_externally: true` so Lifeline never spawns duplicate workstreams, while surfacing **cross-source meta-gaps** (such as downstream financial settlement checks for externally tracked returns) and **stalled unowned projects**.
+3. **Pillar 3 — Dynamic Stage 4 Synthesis (Never Hardcoded Case Lists):**
+   - Assemble a bounded, redacted Discovery Packet combining decision-model historical clusters, workspace states, all-harness active workstreams, cloud open worries, and quantitative anomalies.
+   - Run a dynamic synthesis pass against `life-map/INDEX.md` and `life-map/decisions.md` to emit structured `life_map_updates`, cross-source `expectations`, and strictly unowned or cross-source META `proposed_cases`.
+   - Reuse the exact same synthesis pipeline in both onboarding Stage 4 backfill and recurring Scout runs so discovery compounds over time without hardcoding workflows.
 
 ## Why `life_map` Precedes `historical_backfill`
 
