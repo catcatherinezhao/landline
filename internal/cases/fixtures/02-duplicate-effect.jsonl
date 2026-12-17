@@ -1,0 +1,13 @@
+{"op":"set_time","at":"2026-12-16T12:00:00Z"}
+{"op":"open_case","id":"L-1","title":"Book dinner option A","mandate":"create","option_group_id":"dinner-friday"}
+{"op":"open_case","id":"L-2","title":"Book dinner option B","mandate":"create","option_group_id":"dinner-friday"}
+{"op":"dispatch","case_id":"L-1","harness":"antigravity","thread_id":"th-a"}
+{"op":"dispatch","case_id":"L-2","harness":"codex","thread_id":"th-b","expect_err":"option_group_conflict"}
+{"op":"prepare_effect","effect_key":"eff-book-a","case_id":"L-1","operation":"reservation_book","target":"bistro-a","payload_hash":"sha256:bbb"}
+{"op":"dispatch_effect","effect_key":"eff-book-a"}
+{"op":"confirm_effect","effect_key":"eff-book-a","provider_ref":"res-551","evidence":"confirmation email"}
+{"op":"prepare_effect","effect_key":"eff-book-a","case_id":"L-1","operation":"reservation_book","target":"bistro-a","expect_err":"duplicate_effect"}
+{"op":"actor_exit","case_id":"L-1","harness":"antigravity","thread_id":"th-a","exit_status":"completed","proof_ref":"res-551"}
+{"op":"prepare_effect","effect_key":"eff-book-b","case_id":"L-2","operation":"reservation_book","target":"bistro-b","expect_err":"option_group_conflict"}
+{"op":"assert","case_id":"L-1","expect_effect_count":1}
+{"op":"assert","case_id":"L-2","expect_effect_count":0}

@@ -1,0 +1,15 @@
+{"op":"set_time","at":"2026-12-16T12:00:00Z"}
+{"op":"open_case","id":"L-1","title":"Send refund follow-up to merchant","mandate":"protect","priority":"p1_high"}
+{"op":"dispatch","case_id":"L-1","harness":"antigravity","thread_id":"th-1"}
+{"op":"prepare_effect","effect_key":"eff-mail-101","case_id":"L-1","operation":"email_send","account":"primary","target":"support@example.com","payload_hash":"sha256:aaa"}
+{"op":"dispatch_effect","effect_key":"eff-mail-101"}
+{"op":"actor_exit","case_id":"L-1","harness":"antigravity","thread_id":"th-1","exit_status":"effect_unknown","detail":"process crashed after SMTP send"}
+{"op":"assert","case_id":"L-1","expect_case_status":"waiting"}
+{"op":"assert","effect_key":"eff-mail-101","expect_effect_state":"unknown"}
+{"op":"prepare_effect","effect_key":"eff-mail-101","case_id":"L-1","operation":"email_send","target":"support@example.com","expect_err":"duplicate_effect"}
+{"op":"probe_script","effect_key":"eff-mail-101","state":"confirmed","provider_ref":"msg-9001","evidence":"found in Sent folder"}
+{"op":"tick"}
+{"op":"assert","effect_key":"eff-mail-101","expect_effect_state":"confirmed"}
+{"op":"prepare_effect","effect_key":"eff-mail-101","case_id":"L-1","operation":"email_send","target":"support@example.com","expect_err":"duplicate_effect"}
+{"op":"verify_close","case_id":"L-1","harness":"claude-code","proof_ref":"sent:msg-9001"}
+{"op":"assert","case_id":"L-1","expect_case_status":"done"}

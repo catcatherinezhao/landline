@@ -1,0 +1,101 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestCasesCLIEndToEndAndReplayFixtures(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "landline-test")
+	build := exec.Command("go", "build", "-o", bin, ".")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("go build failed: %v\n%s", err, string(out))
+	}
+
+	lifeDir := filepath.Join(t.TempDir(), "life")
+	homeDir := filepath.Join(t.TempDir(), "home")
+	agentDir := filepath.Join(t.TempDir(), "agent")
+	backupDir := filepath.Join(t.TempDir(), "backups")
+	env := append(os.Environ(),
+		"LANDLINE_HOME="+homeDir,
+		"LANDLINE_LIFE_DIR="+lifeDir,
+		"LANDLINE_AGENT_HOME="+agentDir,
+		"LANDLINE_ADDR=127.0.0.1:47696",
+	)
+
+	run := func(stdin string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command(bin, args...)
+		cmd.Env = env
+		if stdin != "" {
+			cmd.Stdin = strings.NewReader(stdin)
+		}
+		var out bytes.Buffer
+		cmd.Stdout = &out
+		cmd.Stderr = &out
+		if err := cmd.Run(); err != nil {
+			t.Fatalf("landline %s failed: %v\n%s", strings.Join(args, " "), err, out.String())
+		}
+		return out.String()
+	}
+
+	// 1. init + health
+	run("", "cases", "init", "--dir", lifeDir, "--json")
+	run("", "cases", "health", "--dir", lifeDir, "--json")
+
+	// 2. open + list + show + action + event
+	openOut := run("", "cases", "open", "--dir", lifeDir, "--title", "Verify vendor credit", "--mandate", "protect", "--priority", "p1_high", "--json")
+	var opened struct {
+		Created bool `json:"created"`
+		Case    struct {
+			ID string `json:"id"`
+		} `json:"case"`
+	}
+	if err := json.Unmarshal([]byte(openOut), &opened); err != nil || !opened.Created || opened.Case.ID == "" {
+		t.Fatalf("unexpected open output: %s", openOut)
+	}
+	run("", "cases", "list", "--dir", lifeDir, "--json")
+	run("", "cases", "show", "--dir", lifeDir, "--json", opened.Case.ID)
+	run("", "cases", "action", "--dir", lifeDir, "--note", "deferring for statement", "--json", opened.Case.ID, "defer")
+	run("", "cases", "event", "--dir", lifeDir, "--steps", "Step A;Step B", "--json", "Quarterly renewal")
+
+	// 3. ingest + recall
+	ingestData := `{"type":"fact","topic":"ops","kind":"fact","fact_text":"Backup snapshots run nightly","source":"cli-test"}` + "\n"
+	run(ingestData, "cases", "ingest", "--dir", lifeDir, "--json")
+	recallOut := run("", "cases", "recall", "--dir", lifeDir, "--json", "snapshots")
+	if !strings.Contains(recallOut, "Backup snapshots run nightly") {
+		t.Fatalf("recall did not return ingested fact: %s", recallOut)
+	}
+
+	// 4. backup + rollback db + rollback gate
+	bkOut := run("", "cases", "backup", "--dir", lifeDir, "--to", backupDir, "--json")
+	var bk struct {
+		SnapshotPath string `json:"snapshot_path"`
+		Integrity    string `json:"integrity"`
+	}
+	if err := json.Unmarshal([]byte(bkOut), &bk); err != nil || bk.Integrity != "ok" || bk.SnapshotPath == "" {
+		t.Fatalf("unexpected backup output: %s", bkOut)
+	}
+	run("", "cases", "rollback", "--dir", lifeDir, "--json", "db", bk.SnapshotPath)
+	run("", "cases", "rollback", "--dir", lifeDir, "--json", "gate", "v2")
+
+	// 5. All 8 synthetic replay fixtures via CLI.
+	fixtures, err := filepath.Glob(filepath.Join("..", "..", "internal", "cases", "fixtures", "*.jsonl"))
+	if err != nil || len(fixtures) != 8 {
+		t.Fatalf("expected 8 fixtures, got %d (err=%v)", len(fixtures), err)
+	}
+	for _, f := range fixtures {
+		out := run("", "cases", "replay", "--json", f)
+		var rep struct {
+			Passed bool `json:"passed"`
+		}
+		if err := json.Unmarshal([]byte(out), &rep); err != nil || !rep.Passed {
+			t.Fatalf("CLI replay %s failed: %s", f, out)
+		}
+	}
+}

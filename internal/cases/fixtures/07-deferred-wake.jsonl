@@ -1,0 +1,16 @@
+{"op":"set_time","at":"2026-12-16T12:00:00Z"}
+{"op":"open_case","id":"L-1","title":"Follow up after billing cycle","mandate":"protect"}
+{"op":"open_case","id":"L-2","title":"Reply once vendor sends quote","mandate":"create"}
+{"op":"action","case_id":"L-1","action":"defer","defer_until":"2026-12-20T12:00:00Z","note":"wait for statement"}
+{"op":"action","case_id":"L-2","action":"defer","defer_until":"2027-01-01T00:00:00Z","wake_entity_key":"vendor:acme","wake_event_type":"email_reply"}
+{"op":"dispatch","case_id":"L-1","harness":"codex","thread_id":"th-1","expect_err":"case_blocked"}
+{"op":"advance","seconds":345660}
+{"op":"tick"}
+{"op":"assert","case_id":"L-1","expect_case_status":"queued","expect_defer_empty":true}
+{"op":"assert","case_id":"L-2","expect_case_status":"queued","expect_defer_empty":false}
+{"op":"wake_event","entity_key":"vendor:acme","event_type":"email_reply","detail":"quote received"}
+{"op":"assert","case_id":"L-2","expect_case_status":"queued","expect_defer_empty":true}
+{"op":"dispatch","case_id":"L-1","harness":"codex","thread_id":"th-1"}
+{"op":"dispatch","case_id":"L-2","harness":"antigravity","thread_id":"th-2"}
+{"op":"assert","case_id":"L-1","expect_case_status":"running"}
+{"op":"assert","case_id":"L-2","expect_case_status":"running"}

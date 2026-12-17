@@ -1,0 +1,1104 @@
+(() => {
+  "use strict";
+
+  const MODULES = [
+    { key: "backfill", label: "Historical Analysis" },
+    { key: "realtime_gate", label: "Real-Time Gate" },
+    { key: "fast_lane", label: "Fast-Lane Alerts" },
+    { key: "goals_scout", label: "Goals & Scout" },
+    { key: "cost_resources", label: "Cost & Resources" }
+  ];
+
+  const STATUS_GROUPS = [
+    { key: "running", label: "Running" },
+    { key: "waiting", label: "Waiting" },
+    { key: "needs_you", label: "Needs You" },
+    { key: "queued", label: "Queued" },
+    { key: "deferred", label: "Deferred" },
+    { key: "done", label: "Done" }
+  ];
+
+  const state = {
+    loaded: false,
+    loading: false,
+    error: null,
+    status: null,
+    sub: "queue",
+    mandate: "all",
+    queueQuery: "",
+    cases: [],
+    counts: {},
+    goals: [],
+    goalsScorecard: null,
+    runs: [],
+    runsSummary: null,
+    improvements: [],
+    impScope: "all",
+    factsQuery: "",
+    facts: [],
+    factsLoading: false,
+    selectedId: null,
+    detail: null,
+    detailLoading: false,
+    detailError: null,
+    activePanel: "", // "defer" | "drop" | "feedback" | ""
+    feedbackScope: "this_item",
+    busyAction: false,
+    enableDraft: {
+      dir: "",
+      modules: {
+        backfill: true,
+        realtime_gate: true,
+        fast_lane: true,
+        goals_scout: true,
+        cost_resources: true
+      }
+    },
+    enabling: false,
+    backfillBusy: false,
+    togglingMod: ""
+  };
+
+  let factsTimer = 0;
+  let refreshBusy = false;
+  let drawerEl = null;
+
+  function LL() { return window.LL || {}; }
+  function esc(v) { return LL().esc ? LL().esc(v) : String(v ?? ""); }
+  function api(p, m, b) { return LL().api(p, m, b); }
+  function toast(t, k) { if (LL().toast) LL().toast(t, k); }
+  function errOut(e, c) { return LL().errOut ? LL().errOut(e, c) : `<div class="err">${esc(e && e.message || e)}</div>`; }
+  function fmtDT(iso) { return LL().fmtDateTime ? LL().fmtDateTime(iso) : String(iso || ""); }
+  function fmtD(iso) { return LL().fmtDate ? LL().fmtDate(iso) : String(iso || ""); }
+
+  function fmtUSD(v) {
+    const n = Number(v);
+    if (!Number.isFinite(n) || n === 0) return "$0";
+    if (Math.abs(n) >= 100) return "$" + n.toLocaleString(undefined, { maximumFractionDigits: 0 });
+    if (Math.abs(n) >= 0.01) return "$" + n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    return "$" + n.toFixed(4);
+  }
+
+  function fmtNum(v) {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return "0";
+    return n.toLocaleString();
+  }
+
+  function rootEl() { return document.getElementById("v-cases"); }
+
+  function ensureDrawer() {
+    if (drawerEl && drawerEl.isConnected) return drawerEl;
+    drawerEl = document.createElement("div");
+    drawerEl.className = "cs-drawer-scrim";
+    drawerEl.id = "csDrawerScrim";
+    drawerEl.setAttribute("aria-hidden", "true");
+    drawerEl.innerHTML = `<aside class="cs-drawer" role="dialog" aria-modal="true" aria-label="Case detail" id="csDrawer"></aside>`;
+    drawerEl.addEventListener("click", (e) => {
+      if (e.target === drawerEl) closeDrawer();
+    });
+    document.body.appendChild(drawerEl);
+    return drawerEl;
+  }
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && state.selectedId) {
+      closeDrawer();
+    }
+  });
+
+  function classifyCase(c) {
+    const st = String(c.status || "").toLowerCase();
+    if (st === "running") return "running";
+    if (st === "done" || st === "dropped") return "done";
+    if (st === "deferred") return "deferred";
+    if (c.defer_until && (st === "queued" || st === "waiting" || st === "proposed")) {
+      const ts = Date.parse(c.defer_until);
+      if (Number.isNaN(ts) || ts > Date.now()) return "deferred";
+    }
+    if (st === "blocked" || st === "proposed" || st === "needs_you") return "needs_you";
+    if (st === "waiting") return "waiting";
+    return "queued";
+  }
+
+  function mandateBadge(m) {
+    const k = String(m || "").toLowerCase();
+    if (!k) return "";
+    const cls = k === "create" ? "m-create" : k === "protect" ? "m-protect" : k === "compound" ? "m-compound" : "";
+    const lbl = k.charAt(0).toUpperCase() + k.slice(1);
+    return `<span class="cs-badge ${cls}">${esc(lbl)}</span>`;
+  }
+
+  function statusBadge(s) {
+    const k = String(s || "").toLowerCase();
+    let cls = "s-dim";
+    if (k === "done" || k === "confirmed" || k === "completed" || k === "active" || k === "verified" || k === "ok" || k === "applied") cls = "s-ok";
+    else if (k === "running" || k === "dispatching" || k === "waiting" || k === "queued" || k === "proposed" || k === "pending") cls = "s-warn";
+    else if (k === "blocked" || k === "unknown" || k === "failed" || k === "reverted" || k === "error" || k === "policy_blocked") cls = "s-bad";
+    return `<span class="cs-badge ${cls}">${esc(k.replace(/_/g, " "))}</span>`;
+  }
+
+  function scopeBadge(sc) {
+    const k = String(sc || "private").toLowerCase();
+    const isInfra = k === "landline_infra" || k === "infra";
+    return `<span class="cs-badge ${isInfra ? "m-compound" : "s-dim"}">${isInfra ? "Infra" : "Private"}</span>`;
+  }
+
+  // ---------- Data loading ----------
+
+  async function loadStatus(silent) {
+    if (!silent) {
+      state.loading = true;
+      state.error = null;
+      render();
+    }
+    try {
+      const st = await api("/v1/cases/status");
+      state.status = st;
+      state.loaded = true;
+      state.error = null;
+      if (!state.enableDraft.dir) {
+        state.enableDraft.dir = st.dir || st.default_dir || "~/life-handling";
+      }
+      if (st.modules) {
+        for (const m of MODULES) {
+          if (typeof st.modules[m.key] === "boolean") {
+            state.enableDraft.modules[m.key] = st.modules[m.key];
+          }
+        }
+      }
+      state.loading = false;
+      render();
+      if (st.enabled) {
+        await loadSubData(state.sub, true);
+      }
+    } catch (err) {
+      state.loading = false;
+      state.error = err;
+      render();
+    }
+  }
+
+  async function loadSubData(sub, silent) {
+    if (!state.status || !state.status.enabled) return;
+    try {
+      if (sub === "queue") {
+        const res = await api("/v1/cases/list?limit=250");
+        state.cases = Array.isArray(res.cases) ? res.cases : [];
+        state.counts = res.counts || {};
+      } else if (sub === "goals") {
+        const res = await api("/v1/cases/goals");
+        state.goals = Array.isArray(res.goals) ? res.goals : [];
+        state.goalsScorecard = res.scorecard || null;
+      } else if (sub === "cost") {
+        const res = await api("/v1/cases/runs?limit=30");
+        state.runs = Array.isArray(res.runs) ? res.runs : [];
+        state.runsSummary = res.summary || null;
+      } else if (sub === "meta") {
+        const [impRes, factsRes] = await Promise.all([
+          api("/v1/cases/improvements?limit=50"),
+          api("/v1/cases/facts?limit=30&q=" + encodeURIComponent(state.factsQuery || ""))
+        ]);
+        state.improvements = Array.isArray(impRes.improvements) ? impRes.improvements : [];
+        state.facts = Array.isArray(factsRes.facts) ? factsRes.facts : [];
+      }
+      render();
+    } catch (err) {
+      if (!silent) toast(err.message || "Failed to load data", "fail");
+    }
+  }
+
+  async function searchFacts(q) {
+    state.factsQuery = q;
+    state.factsLoading = true;
+    renderFactsList();
+    try {
+      const res = await api("/v1/cases/facts?limit=30&q=" + encodeURIComponent(q || ""));
+      if (state.factsQuery !== q) return;
+      state.facts = Array.isArray(res.facts) ? res.facts : [];
+    } catch (err) {
+      toast(err.message || "Fact search failed", "fail");
+    } finally {
+      state.factsLoading = false;
+      renderFactsList();
+    }
+  }
+
+  async function openCase(id) {
+    state.selectedId = id;
+    state.detail = null;
+    state.detailError = null;
+    state.detailLoading = true;
+    state.activePanel = "";
+    render();
+    renderDrawer();
+    try {
+      const res = await api("/v1/cases/" + encodeURIComponent(id));
+      if (state.selectedId !== id) return;
+      state.detail = res;
+      state.detailLoading = false;
+      renderDrawer();
+    } catch (err) {
+      if (state.selectedId !== id) return;
+      state.detailLoading = false;
+      state.detailError = err;
+      renderDrawer();
+    }
+  }
+
+  function closeDrawer() {
+    state.selectedId = null;
+    state.detail = null;
+    state.detailError = null;
+    state.activePanel = "";
+    if (drawerEl) {
+      drawerEl.classList.remove("open");
+      drawerEl.setAttribute("aria-hidden", "true");
+    }
+    const sel = document.querySelector(".cs-row.selected");
+    if (sel) sel.classList.remove("selected");
+  }
+
+  async function runCaseAction(id, payload, okMsg) {
+    if (state.busyAction) return;
+    state.busyAction = true;
+    renderDrawer();
+    try {
+      await api("/v1/cases/" + encodeURIComponent(id) + "/action", "POST", payload);
+      toast(okMsg || "Updated");
+      state.activePanel = "";
+      state.busyAction = false;
+      await Promise.all([openCase(id), loadSubData("queue", true), loadStatus(true)]);
+    } catch (err) {
+      state.busyAction = false;
+      state.detailError = err;
+      renderDrawer();
+    }
+  }
+
+  // ---------- Rendering ----------
+
+  function render() {
+    const el = rootEl();
+    if (!el) return;
+
+    if (state.loading && !state.loaded) {
+      el.innerHTML = `<div class="card">
+        <div class="cs-skel short"></div>
+        <div class="cs-skel med"></div>
+        <div class="cs-skel"></div>
+      </div>`;
+      return;
+    }
+
+    if (state.error && !state.status) {
+      el.innerHTML = `<div class="card"><h2>Cases</h2><div class="out">${errOut(state.error, { area: "cases", action: "status" })}</div>
+        <div class="acts"><button type="button" class="kill primary" id="csRetryStatus">Retry</button></div></div>`;
+      const btn = document.getElementById("csRetryStatus");
+      if (btn) btn.onclick = () => loadStatus(false);
+      return;
+    }
+
+    const st = state.status || {};
+    if (!st.enabled) {
+      renderEnableView(el, st);
+      return;
+    }
+    renderInspector(el, st);
+  }
+
+  function renderEnableView(el, st) {
+    const dirVal = state.enableDraft.dir || st.dir || st.default_dir || "~/life-handling";
+    const modRows = MODULES.map((m) => {
+      const on = !!state.enableDraft.modules[m.key];
+      return `<div class="cs-mod-row">
+        <span class="cs-mod-name">${esc(m.label)}</span>
+        <span class="cs-mod-ctrl">
+          <span class="cs-mod-state">${on ? "On" : "Off"}</span>
+          <button type="button" class="sw" role="switch" aria-checked="${on}" aria-label="${esc(m.label)}" data-en-mod="${esc(m.key)}" ${state.enabling ? "disabled" : ""}></button>
+        </span>
+      </div>`;
+    }).join("");
+
+    el.innerHTML = `<div class="card cs-enable">
+      <h1 class="cs-enable-title">Autonomous Cases</h1>
+      <div class="cs-field">
+        <label for="csDirInput">Directory</label>
+        <input id="csDirInput" type="text" value="${esc(dirVal)}" placeholder="~/life-handling" autocomplete="off" spellcheck="false" ${state.enabling ? "disabled" : ""}>
+      </div>
+      <h2>Modules</h2>
+      <div class="cs-mod-list">${modRows}</div>
+      <div class="cs-enable-acts">
+        <button type="button" class="btn" id="csEnableBtn" ${state.enabling ? "disabled" : ""}>${state.enabling ? "Enabling…" : "Enable"}</button>
+      </div>
+      <div class="out" id="csEnableOut" style="margin-top:10px">${state.error ? errOut(state.error, { area: "cases", action: "enable" }) : ""}</div>
+    </div>`;
+
+    const dirInput = document.getElementById("csDirInput");
+    if (dirInput) {
+      dirInput.oninput = (e) => { state.enableDraft.dir = e.target.value; };
+    }
+    el.querySelectorAll("[data-en-mod]").forEach((btn) => {
+      btn.onclick = () => {
+        const k = btn.dataset.enMod;
+        state.enableDraft.modules[k] = !state.enableDraft.modules[k];
+        render();
+      };
+    });
+    const enableBtn = document.getElementById("csEnableBtn");
+    if (enableBtn) {
+      enableBtn.onclick = async () => {
+        const dir = (state.enableDraft.dir || "").trim() || "~/life-handling";
+        state.enabling = true;
+        state.error = null;
+        render();
+        try {
+          const next = await api("/v1/cases/enable", "POST", {
+            enabled: true,
+            dir,
+            modules: Object.assign({}, state.enableDraft.modules),
+            refresh_skills: true
+          });
+          state.status = next;
+          state.enabling = false;
+          toast("Autonomous Cases enabled");
+          render();
+          await loadSubData(state.sub, true);
+        } catch (err) {
+          state.enabling = false;
+          state.error = err;
+          render();
+        }
+      };
+    }
+  }
+
+  function renderInspector(el, st) {
+    const h = st.health || {};
+    const d = st.daemon || {};
+    const issues = Array.isArray(h.issues) ? h.issues : [];
+    const hasWarn = (h.unknown_effects > 0) || (h.overdue_leases > 0) || issues.length > 0;
+    const lampCls = !h.ok && issues.length ? "bad" : (hasWarn || !d.running ? "busy" : "ok");
+    const healthTxt = !h.ok && issues.length ? "Issues (" + issues.length + ")" : (d.running ? "Running" : "Ready");
+    const openCount = Number(h.open_cases || 0);
+
+    const subTabs = [
+      { id: "queue", label: "Queue" },
+      { id: "goals", label: "Goals" },
+      { id: "cost", label: "Cost & Resources" },
+      { id: "meta", label: "Meta & Facts" }
+    ];
+
+    let bodyHTML = "";
+    if (state.sub === "queue") bodyHTML = renderQueueHTML();
+    else if (state.sub === "goals") bodyHTML = renderGoalsHTML(st);
+    else if (state.sub === "cost") bodyHTML = renderCostHTML(st);
+    else if (state.sub === "meta") bodyHTML = renderMetaHTML(st);
+
+    el.innerHTML = `
+      <div class="cs-bar">
+        <div class="seg" role="tablist" aria-label="Cases views">
+          ${subTabs.map((t) => `<button type="button" role="tab" aria-selected="${state.sub === t.id}" class="${state.sub === t.id ? "on" : ""}" data-cs-sub="${t.id}">${esc(t.label)}</button>`).join("")}
+        </div>
+        <div class="cs-bar-meta">
+          <span class="cs-health" ${issues.length ? `data-tip="${esc(issues.join("; "))}"` : ""}>
+            <span class="lamp ${lampCls}"></span>
+            <span>${esc(healthTxt)}</span>
+            <span class="dim">· ${openCount} open</span>
+          </span>
+          <button type="button" class="kill" id="csRefreshBtn">Refresh</button>
+        </div>
+      </div>
+      <div id="csBody">${bodyHTML}</div>
+    `;
+
+    bindInspectorEvents(el);
+    if (state.selectedId) renderDrawer();
+  }
+
+  function renderQueueHTML() {
+    const mandates = ["all", "create", "protect", "compound"];
+    const q = (state.queueQuery || "").trim().toLowerCase();
+    const filtered = state.cases.filter((c) => {
+      if (state.mandate !== "all" && String(c.mandate || "").toLowerCase() !== state.mandate) return false;
+      if (q) {
+        const hay = `${c.id || ""} ${c.title || ""} ${c.goal_id || ""} ${c.playbook_ref || ""}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    const buckets = {};
+    for (const g of STATUS_GROUPS) buckets[g.key] = [];
+    for (const c of filtered) {
+      const k = classifyCase(c);
+      if (!buckets[k]) buckets[k] = [];
+      buckets[k].push(c);
+    }
+
+    const sectionsHTML = STATUS_GROUPS.map((g) => {
+      const items = buckets[g.key] || [];
+      if (!items.length) return "";
+      const rows = items.map((c) => {
+        const sel = state.selectedId === c.id ? "selected" : "";
+        const urgent = String(c.priority || "").toLowerCase() === "p0_now";
+        const dropped = String(c.status || "").toLowerCase() === "dropped";
+        const rightBits = [];
+        if (Number(c.value_usd) > 0) rightBits.push(`<span class="cs-val">${esc(fmtUSD(c.value_usd))}</span>`);
+        if (c.owner_harness && g.key === "running") rightBits.push(`<span>${esc(c.owner_harness)}</span>`);
+        if (g.key === "deferred" && c.defer_until) rightBits.push(`<span>${esc(fmtD(c.defer_until))}</span>`);
+        else if (c.due_at) rightBits.push(`<span>${esc(fmtD(c.due_at))}</span>`);
+        return `<button type="button" class="cs-row ${sel}" data-cs-open="${esc(c.id)}">
+          <span class="cs-id">${esc(c.id)}</span>
+          <span class="cs-row-main">
+            ${mandateBadge(c.mandate)}
+            ${urgent ? `<span class="cs-badge p-urgent">P0</span>` : ""}
+            ${dropped ? `<span class="cs-badge s-dim">Dropped</span>` : ""}
+            <span class="cs-row-title">${esc(c.title || c.id)}</span>
+          </span>
+          <span class="cs-row-right">${rightBits.join("")}</span>
+        </button>`;
+      }).join("");
+      return `<div class="cs-group">
+        <div class="cs-group-head">
+          <span class="cs-group-title">${esc(g.label)}</span>
+          <span class="cs-count">${items.length}</span>
+        </div>
+        <div class="cs-list">${rows}</div>
+      </div>`;
+    }).join("");
+
+    return `
+      <div class="cs-toolbar">
+        <div class="seg" role="group" aria-label="Mandate filter">
+          ${mandates.map((m) => `<button type="button" class="${state.mandate === m ? "on" : ""}" data-cs-mandate="${m}">${m === "all" ? "All" : m.charAt(0).toUpperCase() + m.slice(1)}</button>`).join("")}
+        </div>
+        <input type="search" class="cs-search" id="csQueueSearch" value="${esc(state.queueQuery)}" placeholder="Filter cases" aria-label="Filter cases" autocomplete="off">
+      </div>
+      ${sectionsHTML || `<div class="cs-empty-box">${state.cases.length ? "No matching cases" : "No cases yet"}</div>`}
+    `;
+  }
+
+  function renderGoalsHTML(st) {
+    const sc = state.goalsScorecard || st.scorecard || {};
+    const bm = sc.by_mandate || {};
+    const bf = st.backfill || {};
+    const bfStatus = String(bf.status || "idle").toLowerCase();
+    const bfRunning = bfStatus === "running" || state.backfillBusy;
+    const bfLamp = bfStatus === "completed" || bfStatus === "done" ? "ok" : bfRunning ? "busy" : bfStatus === "failed" || bfStatus === "error" ? "bad" : "";
+    let bfText = "Not run";
+    if (bfRunning) bfText = "Running";
+    else if (bfStatus === "completed" || bfStatus === "done") bfText = bf.completed_at ? "Completed " + fmtDT(bf.completed_at) : "Completed";
+    else if (bfStatus === "failed" || bfStatus === "error") bfText = bf.last_error || "Failed";
+    else if (bfStatus && bfStatus !== "idle" && bfStatus !== "never") bfText = bfStatus;
+
+    const zeroOk = sc.zero_defect !== false && Number(sc.missed_critical_due || 0) === 0 && Number(sc.duplicate_effects || 0) === 0;
+    const mandateSub = (bm.create || bm.protect || bm.compound) ? `C ${bm.create || 0} · P ${bm.protect || 0} · K ${bm.compound || 0}` : "";
+
+    const goalsRows = state.goals.map((g) => `<tr>
+      <td><b>${esc(g.id)}</b></td>
+      <td>${esc(g.title || g.id)}</td>
+      <td>${mandateBadge(g.mandate)}</td>
+      <td>${esc(g.target || g.metric || "")}</td>
+      <td class="num">${fmtNum(g.open_cases || 0)} / ${fmtNum(g.done_cases || 0)}</td>
+      <td class="num">${Number(g.verified_usd) > 0 ? esc(fmtUSD(g.verified_usd)) : "$0"}</td>
+      <td>${statusBadge(g.status || "active")}</td>
+    </tr>`).join("");
+
+    return `
+      <div class="cs-kpi-strip">
+        <div class="cs-kpi">
+          <div class="cs-kpi-label">Created This Week</div>
+          <div class="cs-kpi-val">${fmtNum(sc.created_this_week || 0)}</div>
+          ${mandateSub ? `<div class="cs-kpi-sub">${esc(mandateSub)}</div>` : ""}
+        </div>
+        <div class="cs-kpi">
+          <div class="cs-kpi-label">Verified Dollars</div>
+          <div class="cs-kpi-val ok">${esc(fmtUSD(sc.verified_dollars || 0))}</div>
+        </div>
+        <div class="cs-kpi">
+          <div class="cs-kpi-label">Asks / Week</div>
+          <div class="cs-kpi-val">${fmtNum(sc.asks_per_week || 0)}</div>
+        </div>
+        <div class="cs-kpi">
+          <div class="cs-kpi-label">Zero-Defect</div>
+          <div class="cs-kpi-val ${zeroOk ? "ok" : "bad"}">${zeroOk ? "Pass" : "Alert"}</div>
+          ${!zeroOk ? `<div class="cs-kpi-sub">${fmtNum(sc.missed_critical_due || 0)} missed · ${fmtNum(sc.duplicate_effects || 0)} dup</div>` : ""}
+        </div>
+      </div>
+
+      <div class="cs-backfill-bar">
+        <div class="cs-backfill-meta">
+          <span class="lamp ${bfLamp}"></span>
+          <b>Historical Analysis</b>
+          <span class="dim">${esc(bfText)}</span>
+        </div>
+        <button type="button" class="btn" id="csBackfillBtn" ${bfRunning ? "disabled" : ""} style="margin-right:0">${bfRunning ? "Running…" : "Run Historical Analysis"}</button>
+      </div>
+
+      <div class="card">
+        <h2>Goals</h2>
+        ${state.goals.length ? `<table class="cs-table">
+          <thead><tr><th>ID</th><th>Goal</th><th>Mandate</th><th>Target</th><th class="num">Open / Done</th><th class="num">Verified</th><th>Status</th></tr></thead>
+          <tbody>${goalsRows}</tbody>
+        </table>` : `<div class="empty">No active goals</div>`}
+      </div>
+    `;
+  }
+
+  function renderCostHTML(st) {
+    const q = st.quota || {};
+    const res = st.resources || {};
+    const sum = state.runsSummary || {};
+
+    const ramPct = Number(res.ram_used_pct);
+    const ramSt = String(res.ram_status || "").toLowerCase();
+    const ramKnown = ramSt && ramSt !== "unknown";
+    const ramLamp = ramSt === "critical" || ramPct >= 90 ? "bad" : (ramSt === "warn" || ramPct >= 75 ? "busy" : (ramKnown || (Number.isFinite(ramPct) && ramPct > 0) ? "ok" : ""));
+    const ramVal = Number.isFinite(ramPct) && ramPct > 0 ? `${Math.round(ramPct)}%` : (ramKnown ? res.ram_status : "N/A");
+
+    const diskPct = Number(res.disk_used_pct);
+    const diskFree = Number(res.disk_free_gb);
+    const diskLamp = diskPct >= 90 ? "bad" : (diskPct >= 80 ? "busy" : (Number.isFinite(diskFree) && diskFree > 0 ? "ok" : ""));
+    const diskVal = Number.isFinite(diskFree) && diskFree > 0 ? `${Math.round(diskFree)} GB free` : (Number.isFinite(diskPct) && diskPct > 0 ? `${Math.round(diskPct)}% used` : "N/A");
+
+    const calNum = Number(res.calendar_busy_today);
+    const calHas = !!res.updated_at || (Number.isFinite(calNum) && calNum > 0);
+    const calVal = calHas && Number.isFinite(calNum) ? `${calNum} ${calNum === 1 ? "event" : "events"}` : "N/A";
+    const cashVal = res.cash_summary ? String(res.cash_summary) : "N/A";
+
+    const harnesses = Array.isArray(q.harnesses) && q.harnesses.length ? q.harnesses : (Array.isArray(sum.by_harness) ? sum.by_harness : []);
+    const quotaBars = harnesses.map((h) => {
+      const name = h.name || h.harness || "Unknown";
+      const rem = h.remaining_pct !== undefined ? Number(h.remaining_pct)
+        : (h.pct_remaining !== undefined ? Number(h.pct_remaining)
+        : (h.used_pct !== undefined ? Math.max(0, 100 - Number(h.used_pct))
+        : (h.pct !== undefined ? Number(h.pct) : null)));
+      const hasPct = rem !== null && Number.isFinite(rem);
+      const pct = hasPct ? Math.max(0, Math.min(100, Math.round(rem))) : 0;
+      const cls = pct < 15 ? "bad" : (pct < 40 ? "warn" : "");
+      const rightTxt = hasPct ? `${pct}% left` : (h.est_sub_usd !== undefined ? fmtUSD(h.est_sub_usd) : `${fmtNum(h.runs || 0)} runs`);
+      return `<div class="cs-quota-row">
+        <div class="cs-quota-top">
+          <span><b>${esc(name)}</b>${h.window ? ` <span class="dim">${esc(h.window)}</span>` : ""}</span>
+          <span>${esc(rightTxt)}</span>
+        </div>
+        ${hasPct ? `<div class="cs-quota-track"><div class="cs-quota-fill ${cls}" style="width:${pct}%"></div></div>` : ""}
+      </div>`;
+    }).join("");
+
+    const burners = (Array.isArray(q.top_burners) && q.top_burners.length) ? q.top_burners : (Array.isArray(sum.top_burners) ? sum.top_burners : []);
+    const burnerRows = burners.map((b) => `<tr>
+      <td>${esc(b.label || b.name || b.role || b.thread_id || b.case_id || "unknown")}</td>
+      <td>${esc(b.harness || "")}</td>
+      <td class="num">${fmtNum(b.runs || 0)}</td>
+      <td class="num">${esc(fmtUSD(b.api_usd || 0))}</td>
+      <td class="num">${esc(fmtUSD(b.est_sub_usd || 0))}</td>
+    </tr>`).join("");
+
+    const runRows = state.runs.map((r) => `<tr>
+      <td>${esc(fmtDT(r.created_at || r.started_at))}</td>
+      <td>${r.case_id ? `<button type="button" class="kill" data-cs-open="${esc(r.case_id)}" style="padding:2px 6px">${esc(r.case_id)}</button>` : ""}</td>
+      <td>${esc(r.role || "")}</td>
+      <td>${esc(r.harness || "")}</td>
+      <td>${esc(r.model_tier || "")}</td>
+      <td>${statusBadge(r.exit_status || "ok")}</td>
+      <td class="num">${esc(fmtUSD(r.api_usd || 0))}</td>
+      <td class="num">${esc(fmtUSD(r.est_sub_usd || 0))}</td>
+    </tr>`).join("");
+
+    const apiToday = Number(q.api_today_usd || 0);
+    const apiMonth = Number(q.api_month_usd || sum.api_usd || 0);
+    const subWeek = Number(q.est_sub_week_usd || sum.est_sub_usd || 0);
+    const dailyCap = Number(q.daily_cap_usd || 0);
+    const band = q.pacing_band ? String(q.pacing_band) : "";
+
+    return `
+      <div class="cs-res-strip">
+        <div class="cs-res-cell"><span class="cs-res-left"><span class="lamp ${ramLamp}"></span><span class="cs-res-name">RAM</span></span><span class="cs-res-val">${esc(ramVal)}</span></div>
+        <div class="cs-res-cell"><span class="cs-res-left"><span class="lamp ${diskLamp}"></span><span class="cs-res-name">Disk</span></span><span class="cs-res-val">${esc(diskVal)}</span></div>
+        <div class="cs-res-cell"><span class="cs-res-left"><span class="lamp ${calVal !== "N/A" ? "ok" : ""}"></span><span class="cs-res-name">Calendar</span></span><span class="cs-res-val">${esc(calVal)}</span></div>
+        <div class="cs-res-cell"><span class="cs-res-left"><span class="lamp ${cashVal !== "N/A" ? "ok" : ""}"></span><span class="cs-res-name">Cash</span></span><span class="cs-res-val">${esc(cashVal)}</span></div>
+      </div>
+
+      <div class="grid">
+        <div class="card">
+          <div class="card-head"><h2>Spend</h2>${band ? statusBadge(band) : ""}</div>
+          <div class="cs-spend-pair">
+            <div class="cs-spend-box">
+              <div class="cs-kpi-label">Decisions API</div>
+              <div class="cs-kpi-val" style="font-size:20px">${esc(fmtUSD(apiToday))}</div>
+              <div class="cs-kpi-sub">${esc(fmtUSD(apiMonth))} month${dailyCap > 0 ? ` · cap ${esc(fmtUSD(dailyCap))}` : ""}</div>
+            </div>
+            <div class="cs-spend-box">
+              <div class="cs-kpi-label">Est. Subscription</div>
+              <div class="cs-kpi-val" style="font-size:20px">${esc(fmtUSD(subWeek))}</div>
+              <div class="cs-kpi-sub">${fmtNum(sum.total_runs || state.runs.length)} runs</div>
+            </div>
+          </div>
+        </div>
+        <div class="card">
+          <h2>Quota</h2>
+          ${quotaBars || `<div class="empty">No quota telemetry</div>`}
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Top Quota Burners</h2>
+        ${burners.length ? `<table class="cs-table">
+          <thead><tr><th>Source</th><th>Harness</th><th class="num">Runs</th><th class="num">API</th><th class="num">Est. Sub</th></tr></thead>
+          <tbody>${burnerRows}</tbody>
+        </table>` : `<div class="empty">No burner data</div>`}
+      </div>
+
+      <div class="card">
+        <h2>Recent Runs</h2>
+        ${state.runs.length ? `<table class="cs-table">
+          <thead><tr><th>Time</th><th>Case</th><th>Role</th><th>Harness</th><th>Tier</th><th>Exit</th><th class="num">API</th><th class="num">Est. Sub</th></tr></thead>
+          <tbody>${runRows}</tbody>
+        </table>` : `<div class="empty">No runs recorded</div>`}
+      </div>
+    `;
+  }
+
+  function renderFactsListHTML() {
+    if (state.factsLoading) {
+      return `<div class="cs-skel med"></div><div class="cs-skel short"></div>`;
+    }
+    if (!state.facts.length) {
+      return `<div class="empty">${state.factsQuery ? "No matching facts" : "No facts indexed"}</div>`;
+    }
+    return state.facts.map((f) => `<div class="cs-fact-row">
+      <div class="cs-fact-head">
+        ${f.topic ? `<span class="cs-badge m-compound">${esc(f.topic)}</span>` : ""}
+        ${f.kind ? `<span class="cs-badge s-dim">${esc(f.kind)}</span>` : ""}
+        ${f.trust_level ? `<span class="cs-badge s-ok">${esc(f.trust_level)}</span>` : ""}
+        ${f.authority ? `<span class="cs-badge s-dim">${esc(f.authority)}</span>` : ""}
+      </div>
+      <div class="cs-fact-text">${esc(f.fact_text || "")}</div>
+      <div class="cs-fact-meta">
+        ${f.source ? `<span>${esc(f.source)}</span>` : ""}
+        ${f.observed_at ? `<span>${esc(fmtD(f.observed_at))}</span>` : ""}
+      </div>
+    </div>`).join("");
+  }
+
+  function renderFactsList() {
+    const box = document.getElementById("csFactsList");
+    if (box) box.innerHTML = renderFactsListHTML();
+  }
+
+  function renderMetaHTML(st) {
+    const mods = st.modules || {};
+    const filteredImp = state.improvements.filter((it) => {
+      if (state.impScope === "all") return true;
+      const sc = String(it.target_scope || "private").toLowerCase();
+      return state.impScope === "infra" ? (sc === "landline_infra" || sc === "infra") : (sc !== "landline_infra" && sc !== "infra");
+    });
+
+    const impRows = filteredImp.map((it) => `<tr>
+      <td>${esc(it.title || it.id)}</td>
+      <td>${scopeBadge(it.target_scope)}</td>
+      <td><span class="cs-badge s-dim">${esc(it.kind || "")}</span></td>
+      <td>${statusBadge(it.status || "proposed")}</td>
+      <td>${esc(it.baseline_val !== undefined && it.baseline_val !== "" ? String(it.baseline_val) : (it.metric_query || ""))}</td>
+      <td>${it.git_commit ? `<code>${esc(String(it.git_commit).slice(0, 7))}</code>` : ""}</td>
+    </tr>`).join("");
+
+    const modRows = MODULES.map((m) => {
+      const on = !!mods[m.key];
+      const busy = state.togglingMod === m.key;
+      return `<div class="cs-mod-row">
+        <span class="cs-mod-name">${esc(m.label)}</span>
+        <span class="cs-mod-ctrl">
+          <span class="cs-mod-state">${on ? "On" : "Off"}</span>
+          <button type="button" class="sw" role="switch" aria-checked="${on}" aria-label="${esc(m.label)}" data-live-mod="${esc(m.key)}" ${busy ? "disabled" : ""}></button>
+        </span>
+      </div>`;
+    }).join("");
+
+    return `
+      <div class="card">
+        <h2>Facts</h2>
+        <div class="cs-facts-bar">
+          <input type="search" id="csFactsInput" value="${esc(state.factsQuery)}" placeholder="Search facts" aria-label="Search facts" autocomplete="off">
+          <button type="button" class="kill" id="csFactsClear" ${state.factsQuery ? "" : "hidden"}>Clear</button>
+        </div>
+        <div id="csFactsList">${renderFactsListHTML()}</div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>Improvements</h2>
+          <div class="seg" role="group" aria-label="Improvement scope">
+            <button type="button" class="${state.impScope === "all" ? "on" : ""}" data-imp-scope="all">All</button>
+            <button type="button" class="${state.impScope === "private" ? "on" : ""}" data-imp-scope="private">Private</button>
+            <button type="button" class="${state.impScope === "infra" ? "on" : ""}" data-imp-scope="infra">Infra</button>
+          </div>
+        </div>
+        ${filteredImp.length ? `<table class="cs-table">
+          <thead><tr><th>Title</th><th>Scope</th><th>Kind</th><th>Status</th><th>Metric</th><th>Commit</th></tr></thead>
+          <tbody>${impRows}</tbody>
+        </table>` : `<div class="empty">No improvements recorded</div>`}
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>Modules</h2>
+          <span class="cs-dir" title="${esc(st.dir || "")}">${esc(st.dir || "")}</span>
+        </div>
+        <div class="cs-mod-list" style="margin-bottom:0">${modRows}</div>
+      </div>
+    `;
+  }
+
+  function renderDrawer() {
+    const scrim = ensureDrawer();
+    const drawer = document.getElementById("csDrawer");
+    if (!state.selectedId) {
+      scrim.classList.remove("open");
+      scrim.setAttribute("aria-hidden", "true");
+      return;
+    }
+    scrim.classList.add("open");
+    scrim.setAttribute("aria-hidden", "false");
+
+    if (state.detailLoading && !state.detail) {
+      drawer.innerHTML = `<div class="cs-drawer-head">
+        <div><span class="cs-id">${esc(state.selectedId)}</span></div>
+        <button type="button" class="kill" id="csDrawerClose">Close</button>
+      </div>
+      <div class="cs-drawer-body"><div class="cs-skel med"></div><div class="cs-skel short"></div><div class="cs-skel"></div></div>`;
+      document.getElementById("csDrawerClose").onclick = closeDrawer;
+      return;
+    }
+
+    const det = state.detail || {};
+    const c = det.case || {};
+    const events = Array.isArray(det.events) ? det.events : [];
+    const effects = Array.isArray(det.effects) ? det.effects : [];
+    const children = Array.isArray(det.children) ? det.children : [];
+    const stLower = String(c.status || "").toLowerCase();
+    const needsApprove = stLower === "proposed" || stLower === "blocked";
+
+    const metaPairs = [
+      ["Goal", c.goal_id],
+      ["Owner", c.owner_harness],
+      ["Due", c.due_at ? fmtDT(c.due_at) : ""],
+      ["Defer Until", c.defer_until ? fmtDT(c.defer_until) : ""],
+      ["Wake Entity", c.wake_entity_key],
+      ["Value", Number(c.value_usd) > 0 ? fmtUSD(c.value_usd) : ""],
+      ["Playbook", c.playbook_ref],
+      ["Attempts", c.attempts !== undefined && c.attempts !== null ? String(c.attempts) : ""]
+    ].filter((pair) => pair[1]);
+
+    let panelHTML = "";
+    if (state.activePanel === "defer") {
+      const tomorrow = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+      panelHTML = `<div class="cs-action-panel">
+        <div class="cs-action-row" style="margin-bottom:8px">
+          <button type="button" class="kill" data-defer-days="1">+1d</button>
+          <button type="button" class="kill" data-defer-days="3">+3d</button>
+          <button type="button" class="kill" data-defer-days="7">+7d</button>
+          <input type="date" id="csDeferDate" value="${tomorrow}" aria-label="Defer until date">
+        </div>
+        <div class="cs-action-row">
+          <input type="text" id="csDeferNote" placeholder="Note or wake entity" aria-label="Defer note">
+          <button type="button" class="kill primary" id="csDeferSave" ${state.busyAction ? "disabled" : ""}>Save</button>
+          <button type="button" class="kill" id="csPanelCancel">Cancel</button>
+        </div>
+      </div>`;
+    } else if (state.activePanel === "drop") {
+      panelHTML = `<div class="cs-action-panel">
+        <div class="cs-action-row">
+          <input type="text" id="csDropNote" placeholder="Reason" aria-label="Drop reason">
+          <button type="button" class="kill danger" id="csDropConfirm" ${state.busyAction ? "disabled" : ""}>Confirm Drop</button>
+          <button type="button" class="kill" id="csPanelCancel">Cancel</button>
+        </div>
+      </div>`;
+    } else if (state.activePanel === "feedback") {
+      panelHTML = `<div class="cs-action-panel">
+        <div class="cs-action-row" style="margin-bottom:8px">
+          <div class="seg" role="group" aria-label="Feedback scope">
+            <button type="button" class="${state.feedbackScope === "this_item" ? "on" : ""}" data-fb-scope="this_item">This Item</button>
+            <button type="button" class="${state.feedbackScope === "durable_rule" ? "on" : ""}" data-fb-scope="durable_rule">Durable Rule</button>
+          </div>
+        </div>
+        <div class="cs-action-row">
+          <input type="text" id="csFbNote" placeholder="Feedback" aria-label="Feedback">
+          <button type="button" class="kill primary" id="csFbSend" ${state.busyAction ? "disabled" : ""}>Send</button>
+          <button type="button" class="kill" id="csPanelCancel">Cancel</button>
+        </div>
+      </div>`;
+    }
+
+    const effectsHTML = effects.length ? `<table class="cs-table">
+      <thead><tr><th>Operation</th><th>Target</th><th>State</th><th>Ref</th></tr></thead>
+      <tbody>${effects.map((ef) => `<tr>
+        <td>${esc(ef.operation || "")}</td>
+        <td>${esc(ef.target || ef.account || "")}</td>
+        <td>${statusBadge(ef.state || "")}</td>
+        <td>${esc(ef.provider_ref || "")}</td>
+      </tr>`).join("")}</tbody>
+    </table>` : `<div class="empty">No effects</div>`;
+
+    const childrenHTML = children.length ? `<div class="cs-sec-head"><span>Sub-cases</span><span>${children.length}</span></div>
+      <div class="cs-list">${children.map((ch) => `<button type="button" class="cs-row" data-cs-open="${esc(ch.id)}" style="padding:8px 10px">
+        <span class="cs-id">${esc(ch.id)}</span>
+        <span class="cs-row-main">${statusBadge(ch.status)}<span class="cs-row-title">${esc(ch.title || ch.id)}</span></span>
+        <span class="cs-row-right"></span>
+      </button>`).join("")}</div>` : "";
+
+    const walHTML = events.length ? `<div class="cs-wal">${events.map((ev) => {
+      const kind = ev.kind || ev.event_type || ev.type || "event";
+      const summary = ev.summary || ev.note || ev.detail || "";
+      const rawDet = ev.detail_json && ev.detail_json !== "{}" ? ev.detail_json : "";
+      const note = summary || rawDet;
+      return `<div class="cs-wal-item">
+        <div class="cs-wal-top">
+          <span class="cs-wal-type">${esc(kind.replace(/_/g, " "))}${ev.actor ? ` · ${esc(ev.actor)}` : ""}</span>
+          <span>${esc(fmtDT(ev.created_at || ev.at))}</span>
+        </div>
+        ${note ? `<div class="cs-wal-note">${esc(typeof note === "string" ? note : JSON.stringify(note))}</div>` : ""}
+      </div>`;
+    }).join("")}</div>` : `<div class="empty">No events</div>`;
+
+    drawer.innerHTML = `
+      <div class="cs-drawer-head">
+        <div>
+          <div class="cs-drawer-tags">
+            <span class="cs-id">${esc(c.id || state.selectedId)}</span>
+            ${statusBadge(c.status || "")}
+            ${mandateBadge(c.mandate)}
+            ${c.priority ? `<span class="cs-badge ${String(c.priority).toLowerCase() === "p0_now" ? "p-urgent" : "s-dim"}">${esc(c.priority)}</span>` : ""}
+          </div>
+          <h3 class="cs-drawer-title">${esc(c.title || state.selectedId)}</h3>
+        </div>
+        <button type="button" class="kill" id="csDrawerClose">Close</button>
+      </div>
+      <div class="cs-drawer-body">
+        ${state.detailError ? `<div class="out" style="margin-bottom:12px">${errOut(state.detailError, { area: "cases", target: state.selectedId })}</div>` : ""}
+        <div class="cs-actions">
+          ${needsApprove ? `<button type="button" class="kill primary" id="csActApprove" ${state.busyAction ? "disabled" : ""}>Approve</button>` : ""}
+          <button type="button" class="kill ${state.activePanel === "defer" ? "active" : ""}" id="csActDefer" ${state.busyAction ? "disabled" : ""}>Defer</button>
+          <button type="button" class="kill" id="csActRetry" ${state.busyAction ? "disabled" : ""}>Retry</button>
+          <button type="button" class="kill ${state.activePanel === "feedback" ? "active" : ""}" id="csActFeedback" ${state.busyAction ? "disabled" : ""}>Feedback</button>
+          <button type="button" class="kill danger ${state.activePanel === "drop" ? "on" : ""}" id="csActDrop" ${state.busyAction ? "disabled" : ""}>Drop</button>
+        </div>
+        ${panelHTML}
+        ${metaPairs.length ? `<div class="cs-meta-grid">${metaPairs.map(([k, v]) => `<div><span class="cs-meta-k">${esc(k)}</span><span class="cs-meta-v">${esc(v)}</span></div>`).join("")}</div>` : ""}
+        ${c.done_criteria ? `<div class="cs-sec-head"><span>Done Criteria</span></div><div class="cs-wal-note" style="margin-bottom:12px">${esc(c.done_criteria)}</div>` : ""}
+        <div class="cs-sec-head"><span>Effects</span><span>${effects.length}</span></div>
+        ${effectsHTML}
+        ${childrenHTML}
+        <div class="cs-sec-head"><span>Event Log</span><span>${events.length}</span></div>
+        ${walHTML}
+      </div>
+    `;
+
+    bindDrawerEvents(drawer, c.id || state.selectedId);
+  }
+
+  function bindDrawerEvents(drawer, id) {
+    const closeBtn = drawer.querySelector("#csDrawerClose");
+    if (closeBtn) closeBtn.onclick = closeDrawer;
+
+    const cancelBtn = drawer.querySelector("#csPanelCancel");
+    if (cancelBtn) cancelBtn.onclick = () => { state.activePanel = ""; renderDrawer(); };
+
+    const appBtn = drawer.querySelector("#csActApprove");
+    if (appBtn) appBtn.onclick = () => runCaseAction(id, { action: "approve" }, "Approved");
+
+    const retBtn = drawer.querySelector("#csActRetry");
+    if (retBtn) retBtn.onclick = () => runCaseAction(id, { action: "retry" }, "Queued for retry");
+
+    const defBtn = drawer.querySelector("#csActDefer");
+    if (defBtn) defBtn.onclick = () => { state.activePanel = state.activePanel === "defer" ? "" : "defer"; renderDrawer(); };
+
+    const dropBtn = drawer.querySelector("#csActDrop");
+    if (dropBtn) dropBtn.onclick = () => { state.activePanel = state.activePanel === "drop" ? "" : "drop"; renderDrawer(); };
+
+    const fbBtn = drawer.querySelector("#csActFeedback");
+    if (fbBtn) fbBtn.onclick = () => { state.activePanel = state.activePanel === "feedback" ? "" : "feedback"; renderDrawer(); };
+
+    drawer.querySelectorAll("[data-defer-days]").forEach((b) => {
+      b.onclick = () => {
+        const days = Number(b.dataset.deferDays) || 1;
+        const dt = new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
+        const inp = drawer.querySelector("#csDeferDate");
+        if (inp) inp.value = dt;
+      };
+    });
+
+    const defSave = drawer.querySelector("#csDeferSave");
+    if (defSave) {
+      defSave.onclick = () => {
+        const dt = (drawer.querySelector("#csDeferDate") || {}).value || "";
+        const note = ((drawer.querySelector("#csDeferNote") || {}).value || "").trim();
+        const iso = dt ? (dt.includes("T") ? dt : dt + "T09:00:00Z") : "";
+        runCaseAction(id, { action: "defer", defer_until: iso, note }, "Deferred");
+      };
+    }
+
+    const dropConfirm = drawer.querySelector("#csDropConfirm");
+    if (dropConfirm) {
+      dropConfirm.onclick = () => {
+        const note = ((drawer.querySelector("#csDropNote") || {}).value || "").trim();
+        runCaseAction(id, { action: "drop", note }, "Dropped");
+      };
+    }
+
+    drawer.querySelectorAll("[data-fb-scope]").forEach((b) => {
+      b.onclick = () => { state.feedbackScope = b.dataset.fbScope; renderDrawer(); };
+    });
+
+    const fbSend = drawer.querySelector("#csFbSend");
+    if (fbSend) {
+      fbSend.onclick = () => {
+        const note = ((drawer.querySelector("#csFbNote") || {}).value || "").trim();
+        if (!note) return;
+        runCaseAction(id, { action: "feedback", note, scope: state.feedbackScope }, "Feedback recorded");
+      };
+    }
+
+    drawer.querySelectorAll("[data-cs-open]").forEach((b) => {
+      b.onclick = () => openCase(b.dataset.csOpen);
+    });
+  }
+
+  function bindInspectorEvents(el) {
+    el.querySelectorAll("[data-cs-sub]").forEach((btn) => {
+      btn.onclick = () => {
+        const next = btn.dataset.csSub;
+        if (next === state.sub) return;
+        state.sub = next;
+        render();
+        loadSubData(next, false);
+      };
+    });
+
+    const refBtn = el.querySelector("#csRefreshBtn");
+    if (refBtn) {
+      refBtn.onclick = async () => {
+        refBtn.disabled = true;
+        await loadStatus(true);
+        if (refBtn.isConnected) refBtn.disabled = false;
+      };
+    }
+
+    el.querySelectorAll("[data-cs-mandate]").forEach((btn) => {
+      btn.onclick = () => {
+        state.mandate = btn.dataset.csMandate;
+        render();
+      };
+    });
+
+    const qSearch = el.querySelector("#csQueueSearch");
+    if (qSearch) {
+      qSearch.oninput = (e) => {
+        state.queueQuery = e.target.value;
+        const pos = e.target.selectionStart;
+        render();
+        const nextInp = document.getElementById("csQueueSearch");
+        if (nextInp) {
+          nextInp.focus();
+          if (pos !== null) nextInp.setSelectionRange(pos, pos);
+        }
+      };
+    }
+
+    el.querySelectorAll("[data-cs-open]").forEach((btn) => {
+      btn.onclick = () => openCase(btn.dataset.csOpen);
+    });
+
+    const bfBtn = el.querySelector("#csBackfillBtn");
+    if (bfBtn) {
+      bfBtn.onclick = async () => {
+        state.backfillBusy = true;
+        render();
+        try {
+          const r = await api("/v1/cases/backfill/start", "POST", { months: 12, max_usd: 2.0 });
+          toast(r.note || (r.started ? "Historical analysis started" : "Historical analysis queued"));
+          state.backfillBusy = false;
+          await loadStatus(true);
+        } catch (err) {
+          state.backfillBusy = false;
+          toast(err.message || "Could not start historical analysis", "fail");
+          render();
+        }
+      };
+    }
+
+    const factsInp = el.querySelector("#csFactsInput");
+    const factsClr = el.querySelector("#csFactsClear");
+    if (factsInp) {
+      factsInp.oninput = (e) => {
+        const val = e.target.value;
+        if (factsClr) factsClr.hidden = !val;
+        clearTimeout(factsTimer);
+        factsTimer = setTimeout(() => searchFacts(val), 180);
+      };
+    }
+    if (factsClr) {
+      factsClr.onclick = () => {
+        state.factsQuery = "";
+        if (factsInp) factsInp.value = "";
+        factsClr.hidden = true;
+        searchFacts("");
+      };
+    }
+
+    el.querySelectorAll("[data-imp-scope]").forEach((btn) => {
+      btn.onclick = () => {
+        state.impScope = btn.dataset.impScope;
+        render();
+      };
+    });
+
+    el.querySelectorAll("[data-live-mod]").forEach((btn) => {
+      btn.onclick = async () => {
+        const k = btn.dataset.liveMod;
+        if (state.togglingMod) return;
+        const cur = Object.assign({}, (state.status && state.status.modules) || {});
+        cur[k] = !cur[k];
+        state.togglingMod = k;
+        render();
+        try {
+          const next = await api("/v1/cases/enable", "POST", {
+            enabled: true,
+            dir: state.status && state.status.dir,
+            modules: cur
+          });
+          state.status = next;
+          state.togglingMod = "";
+          toast("Saved");
+          render();
+        } catch (err) {
+          state.togglingMod = "";
+          toast(err.message || "Update failed", "fail");
+          render();
+        }
+      };
+    });
+  }
+
+  window.LLCases = {
+    onShow() {
+      loadStatus(state.loaded);
+    },
+    async onRefresh() {
+      if (refreshBusy || state.enabling || state.busyAction) return;
+      // Avoid clobbering active typing in search or drawer action panels
+      const active = document.activeElement;
+      if (active && (active.id === "csFactsInput" || active.id === "csQueueSearch" || active.id === "csDirInput" || state.activePanel)) {
+        return;
+      }
+      refreshBusy = true;
+      try {
+        await loadStatus(true);
+      } finally {
+        refreshBusy = false;
+      }
+    }
+  };
+})();

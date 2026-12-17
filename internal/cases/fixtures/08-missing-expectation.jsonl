@@ -1,0 +1,13 @@
+{"op":"set_time","at":"2026-12-16T12:00:00Z"}
+{"op":"expectation","id":"EX-1","mode":"absence","title":"Merchant refund credit","entity_key":"refund:order-42","expected_by":"2026-12-17T12:00:00Z","tolerance_sec":3600,"mandate":"protect"}
+{"op":"expectation","id":"EX-2","mode":"presence","title":"Scarce appointment slot","entity_key":"slot:office-west","on_match":"execute_standing_order","mandate":"create","spend_envelope_usd":100}
+{"op":"tick"}
+{"op":"assert","id":"EX-1","expect_expectation_status":"active"}
+{"op":"assert","status":"queued","expect_case_count":0}
+{"op":"advance","seconds":90060}
+{"op":"tick"}
+{"op":"assert","id":"EX-1","expect_expectation_status":"missed"}
+{"op":"assert","status":"queued","expect_case_count":1}
+{"op":"wake_event","entity_key":"slot:office-west","event_type":"slot_open","detail":"slot opened"}
+{"op":"assert","id":"EX-2","expect_expectation_status":"matched"}
+{"op":"assert","status":"queued","expect_case_count":2}

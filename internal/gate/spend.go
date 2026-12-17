@@ -29,6 +29,9 @@ var Prices = []struct {
 	{"gpt-5-nano", Price{0.05, 0.40}},
 	{"gpt-5-mini", Price{0.25, 2}},
 	{"gpt-5", Price{1.25, 10}},
+	{"jev-1.14.0", Price{0.042, 0}},
+	{"gemini-decision-1", Price{0.10, 0}},
+	{"gpt-6-luna", Price{0.10, 0}},
 }
 
 var DefaultPrice = Price{15, 75}

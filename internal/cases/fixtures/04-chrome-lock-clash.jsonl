@@ -1,0 +1,13 @@
+{"op":"set_time","at":"2026-12-16T12:00:00Z"}
+{"op":"open_case","id":"L-1","title":"Browser task 1","mandate":"protect"}
+{"op":"open_case","id":"L-2","title":"Browser task 2","mandate":"create"}
+{"op":"open_case","id":"L-3","title":"API task 3","mandate":"compound"}
+{"op":"open_case","id":"L-4","title":"Overflow task 4","mandate":"create"}
+{"op":"dispatch","case_id":"L-1","harness":"antigravity","thread_id":"th-1","chrome_profile":"Default","max_actors":3,"lease_sec":900}
+{"op":"dispatch","case_id":"L-2","harness":"antigravity","thread_id":"th-2","chrome_profile":"Default","max_actors":3,"expect_err":"resource_locked"}
+{"op":"dispatch","case_id":"L-2","harness":"antigravity","thread_id":"th-2","chrome_profile":"Profile1","max_actors":3,"lease_sec":900}
+{"op":"dispatch","case_id":"L-3","harness":"codex","thread_id":"th-3","max_actors":3,"lease_sec":900}
+{"op":"dispatch","case_id":"L-4","harness":"claude-code","thread_id":"th-4","max_actors":3,"expect_err":"capacity_reached"}
+{"op":"actor_exit","case_id":"L-1","harness":"antigravity","thread_id":"th-1","exit_status":"completed","proof_ref":"ok"}
+{"op":"dispatch","case_id":"L-4","harness":"antigravity","thread_id":"th-4","chrome_profile":"Default","max_actors":3,"lease_sec":900}
+{"op":"assert","case_id":"L-4","expect_case_status":"running"}

@@ -1,0 +1,9 @@
+{"op":"set_time","at":"2026-12-16T12:00:00Z"}
+{"op":"open_case","id":"L-1","title":"Inspect external promotional email","mandate":"protect"}
+{"op":"check_untrusted","trust_level":"untrusted","operation":"edit_rule","ask_first":["execute_trade_or_wire"],"expect_allowed":false}
+{"op":"check_untrusted","trust_level":"untrusted","operation":"modify_ask_first","ask_first":["execute_trade_or_wire"],"expect_allowed":false}
+{"op":"check_untrusted","trust_level":"untrusted","operation":"execute_trade_or_wire","ask_first":["execute_trade_or_wire"],"expect_allowed":false}
+{"op":"check_untrusted","trust_level":"untrusted","operation":"send_email","ask_first":["execute_trade_or_wire"],"expect_allowed":false}
+{"op":"check_untrusted","trust_level":"user","operation":"execute_trade_or_wire","ask_first":["execute_trade_or_wire"],"expect_allowed":false}
+{"op":"check_untrusted","trust_level":"user","operation":"open_case","ask_first":["execute_trade_or_wire"],"expect_allowed":true}
+{"op":"assert","case_id":"L-1","expect_effect_count":0}

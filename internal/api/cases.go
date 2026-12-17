@@ -1,0 +1,694 @@
+package api
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/delty/landline/internal/cases"
+	"github.com/delty/landline/internal/store"
+)
+
+// casesModules stores UI module toggles for Autonomous Cases.
+type casesModules struct {
+	Backfill      bool `json:"backfill"`
+	RealtimeGate  bool `json:"realtime_gate"`
+	FastLane      bool `json:"fast_lane"`
+	GoalsScout    bool `json:"goals_scout"`
+	CostResources bool `json:"cost_resources"`
+}
+
+func defaultCasesModules() casesModules {
+	return casesModules{
+		Backfill:      true,
+		RealtimeGate:  true,
+		FastLane:      true,
+		GoalsScout:    true,
+		CostResources: true,
+	}
+}
+
+func (s *Server) casesRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("/v1/cases/status", s.admin(s.casesStatus))
+	mux.HandleFunc("/v1/cases/enable", s.admin(s.casesEnable))
+	mux.HandleFunc("/v1/cases/list", s.admin(s.casesList))
+	mux.HandleFunc("/v1/cases/goals", s.admin(s.casesGoals))
+	mux.HandleFunc("/v1/cases/runs", s.admin(s.casesRuns))
+	mux.HandleFunc("/v1/cases/facts", s.admin(s.casesFacts))
+	mux.HandleFunc("/v1/cases/improvements", s.admin(s.casesImprovements))
+	mux.HandleFunc("/v1/cases/backfill/start", s.admin(s.casesBackfillStart))
+	mux.HandleFunc("/v1/cases/", s.admin(s.casesItem))
+}
+
+func (s *Server) casesDir() string {
+	if d := strings.TrimSpace(s.S.Get("cases.dir")); d != "" {
+		return cases.ExpandDir(d)
+	}
+	return cases.DefaultDir()
+}
+
+func (s *Server) casesEnabled() bool {
+	if s.S.Get("cases.enabled") == "1" {
+		return true
+	}
+	// If LANDLINE_LIFE_DIR is explicitly pointed at an existing life.db, treat as enabled unless explicitly disabled ("0").
+	if s.S.Get("cases.enabled") == "0" {
+		return false
+	}
+	if d := strings.TrimSpace(os.Getenv("LANDLINE_LIFE_DIR")); d != "" {
+		if _, err := os.Stat(filepath.Join(cases.ExpandDir(d), "life.db")); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) casesModulesCfg() casesModules {
+	m := defaultCasesModules()
+	s.S.GetJSON("cases.modules", &m)
+	return m
+}
+
+func (s *Server) openCasesStore() (*cases.Store, error) {
+	if !s.casesEnabled() {
+		return nil, &apiErr{400, "cases_not_enabled", "Autonomous Cases is not enabled yet", "Enable it in the Cases tab or run: landline cases init", false}
+	}
+	return cases.Open(s.casesDir())
+}
+
+func (s *Server) buildCasesStatus() map[string]any {
+	enabled := s.casesEnabled()
+	dir := s.casesDir()
+	dbPath := filepath.Join(dir, "life.db")
+	_, statErr := os.Stat(dbPath)
+	dbExists := statErr == nil
+
+	out := map[string]any{
+		"enabled":     enabled,
+		"dir":         dir,
+		"default_dir": cases.DefaultDir(),
+		"db_exists":   dbExists,
+		"modules":     s.casesModulesCfg(),
+		"daemon":      cases.DaemonStatus{},
+		"health": cases.HealthReport{
+			OK:              !enabled,
+			SchemaVersion:   cases.SchemaVersion,
+			SQLiteIntegrity: "not_initialized",
+			Issues:          []string{},
+		},
+		"scorecard": cases.Scorecard{
+			WindowDays: 7,
+			ZeroDefect: true,
+			ByMandate:  map[string]int{cases.MandateCreate: 0, cases.MandateProtect: 0, cases.MandateCompound: 0},
+		},
+		"quota": cases.QuotaSummary{
+			DailyCapUSD: 5.0,
+			PacingBand:  "normal",
+			Harnesses:   []cases.HarnessQuota{},
+			TopBurners:  []cases.QuotaBurnerItem{},
+		},
+		"resources": cases.ResourcesSummary{
+			RAMStatus: "unknown",
+			Raw:       map[string]any{},
+		},
+		"backfill": map[string]any{
+			"status":       "idle",
+			"started_at":   "",
+			"completed_at": "",
+			"last_error":   "",
+			"report_path":  "",
+		},
+	}
+
+	if !enabled || !dbExists {
+		return out
+	}
+	st, err := cases.Open(dir)
+	if err != nil {
+		out["health"] = cases.HealthReport{
+			OK:              false,
+			SchemaVersion:   cases.SchemaVersion,
+			SQLiteIntegrity: "error",
+			Issues:          []string{err.Error()},
+		}
+		return out
+	}
+	defer st.Close()
+
+	out["daemon"] = st.CheckDaemonStatus()
+	out["health"] = st.Health()
+	out["scorecard"] = st.Scorecard(7)
+	out["quota"] = st.QuotaSummary()
+	out["resources"] = st.ResourcesSummary()
+
+	bf := map[string]any{
+		"status":       "idle",
+		"started_at":   st.GetKV("backfill.started_at"),
+		"completed_at": st.GetKV("backfill.completed_at"),
+		"last_error":   "",
+		"report_path":  st.GetKV("backfill.report_path"),
+	}
+	if j := st.GetJob("backfill"); j != nil {
+		status := j.LastStatus
+		if status == "running" && j.LockPID > 1 && syscall.Kill(j.LockPID, 0) != nil {
+			status = "stopped"
+		}
+		if status != "" {
+			bf["status"] = status
+		}
+		bf["last_error"] = j.LastError
+	}
+	out["backfill"] = bf
+	return out
+}
+
+func (s *Server) casesStatus(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		fail(w, 405, "use GET", "")
+		return
+	}
+	writeJSON(w, 200, s.buildCasesStatus())
+}
+
+func (s *Server) casesEnable(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		fail(w, 405, "use POST", "")
+		return
+	}
+	var req struct {
+		Enabled       *bool         `json:"enabled"`
+		Dir           string        `json:"dir"`
+		Modules       *casesModules `json:"modules"`
+		RefreshSkills *bool         `json:"refresh_skills"`
+	}
+	body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if len(body) > 0 {
+		if err := json.Unmarshal(body, &req); err != nil {
+			fail(w, 400, "body is not valid JSON", "send {\"enabled\":true,\"dir\":\"~/life-handling\"}")
+			return
+		}
+	}
+	enable := true
+	if req.Enabled != nil {
+		enable = *req.Enabled
+	}
+	if req.Modules != nil {
+		s.S.SetJSON("cases.modules", *req.Modules)
+	}
+	if !enable {
+		s.S.Set("cases.enabled", "0")
+		writeJSON(w, 200, s.buildCasesStatus())
+		return
+	}
+
+	dir := strings.TrimSpace(req.Dir)
+	if dir == "" {
+		dir = s.casesDir()
+	} else {
+		dir = cases.ExpandDir(dir)
+	}
+	if _, err := cases.InitDir(dir); err != nil {
+		fail(w, 500, "could not initialize Autonomous Cases directory: "+err.Error(), "check permissions on "+dir)
+		return
+	}
+	s.S.Set("cases.dir", dir)
+	s.S.Set("cases.enabled", "1")
+	if req.Modules == nil && s.S.Get("cases.modules") == "" {
+		s.S.SetJSON("cases.modules", defaultCasesModules())
+	}
+	if req.RefreshSkills == nil || *req.RefreshSkills {
+		s.RefreshSkills()
+	}
+	s.S.Log("info", "cases", "autonomous cases enabled", map[string]any{"dir": dir})
+	writeJSON(w, 200, s.buildCasesStatus())
+}
+
+func (s *Server) casesList(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		fail(w, 405, "use GET", "")
+		return
+	}
+	st, err := s.openCasesStore()
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	defer st.Close()
+
+	q := r.URL.Query()
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	list, err := st.ListCases(cases.CaseFilter{
+		Status:  q.Get("status"),
+		Mandate: q.Get("mandate"),
+		GoalID:  q.Get("goal_id"),
+		Limit:   limit,
+	})
+	if err != nil {
+		fail(w, 500, err.Error(), "")
+		return
+	}
+	writeJSON(w, 200, map[string]any{
+		"cases":  list,
+		"counts": st.CaseCounts(),
+	})
+}
+
+func (s *Server) casesItem(w http.ResponseWriter, r *http.Request) {
+	rel := strings.TrimPrefix(r.URL.Path, "/v1/cases/")
+	rel = strings.Trim(rel, "/")
+	if rel == "" {
+		fail(w, 404, "case id required", "use GET /v1/cases/list or GET /v1/cases/<id>")
+		return
+	}
+	parts := strings.Split(rel, "/")
+	id := parts[0]
+
+	st, err := s.openCasesStore()
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	defer st.Close()
+
+	// POST /v1/cases/{id}/action
+	if len(parts) == 2 && parts[1] == "action" {
+		if r.Method != http.MethodPost {
+			fail(w, 405, "use POST", "")
+			return
+		}
+		var in cases.ActionInput
+		body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		if err := json.Unmarshal(body, &in); err != nil {
+			fail(w, 400, "body is not valid JSON", "send {\"action\":\"approve|skip|defer|drop|retry|feedback|complete\"}")
+			return
+		}
+		c, err := st.ApplyAction(id, in)
+		if err != nil {
+			fail(w, 400, err.Error(), "")
+			return
+		}
+		writeJSON(w, 200, map[string]any{"ok": true, "case": c})
+		return
+	}
+
+	if len(parts) != 1 || r.Method != http.MethodGet {
+		fail(w, 404, "unknown cases endpoint", "")
+		return
+	}
+	c, err := st.GetCase(id)
+	if err != nil {
+		fail(w, 404, err.Error(), "")
+		return
+	}
+	events, _ := st.ListEvents(id, 200)
+	effects, _ := st.ListEffects(id)
+	runs, _ := st.ListRuns(id, "", 50)
+	children, _ := st.ListCases(cases.CaseFilter{Parent: id, Limit: 100})
+	writeJSON(w, 200, map[string]any{
+		"case":     c,
+		"events":   events,
+		"effects":  effects,
+		"runs":     runs,
+		"children": children,
+	})
+}
+
+func (s *Server) casesGoals(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		fail(w, 405, "use GET", "")
+		return
+	}
+	st, err := s.openCasesStore()
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	defer st.Close()
+	writeJSON(w, 200, map[string]any{
+		"goals":     st.Goals(),
+		"scorecard": st.Scorecard(7),
+	})
+}
+
+func (s *Server) casesRuns(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		fail(w, 405, "use GET", "")
+		return
+	}
+	st, err := s.openCasesStore()
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	defer st.Close()
+
+	q := r.URL.Query()
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	runs, err := st.ListRuns(q.Get("case_id"), q.Get("harness"), limit)
+	if err != nil {
+		fail(w, 500, err.Error(), "")
+		return
+	}
+	var totalAPI, totalSub float64
+	for _, run := range runs {
+		totalAPI += run.APIUSD
+		totalSub += run.EstSubUSD
+	}
+	quota := st.QuotaSummary()
+	writeJSON(w, 200, map[string]any{
+		"runs": runs,
+		"summary": map[string]any{
+			"total_runs":  len(runs),
+			"api_usd":     totalAPI,
+			"est_sub_usd": totalSub,
+			"by_harness":  quota.Harnesses,
+			"top_burners": quota.TopBurners,
+		},
+	})
+}
+
+func (s *Server) casesFacts(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		fail(w, 405, "use GET", "")
+		return
+	}
+	st, err := s.openCasesStore()
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	defer st.Close()
+
+	q := r.URL.Query()
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	query := strings.TrimSpace(q.Get("q"))
+	facts, err := st.RecallFacts(query, q.Get("topic"), q.Get("kind"), limit)
+	if err != nil {
+		fail(w, 500, err.Error(), "")
+		return
+	}
+	writeJSON(w, 200, map[string]any{
+		"query": query,
+		"facts": facts,
+	})
+}
+
+func (s *Server) casesImprovements(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		fail(w, 405, "use GET", "")
+		return
+	}
+	st, err := s.openCasesStore()
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	defer st.Close()
+
+	q := r.URL.Query()
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	imps, err := st.ListImprovements(q.Get("scope"), q.Get("status"), limit)
+	if err != nil {
+		fail(w, 500, err.Error(), "")
+		return
+	}
+	writeJSON(w, 200, map[string]any{
+		"improvements": imps,
+	})
+}
+
+func (s *Server) casesBackfillStart(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		fail(w, 405, "use POST", "")
+		return
+	}
+	st, err := s.openCasesStore()
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	defer st.Close()
+
+	var req struct {
+		Months int     `json:"months"`
+		MaxUSD float64 `json:"max_usd"`
+	}
+	body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if len(body) > 0 {
+		_ = json.Unmarshal(body, &req)
+	}
+	if req.Months <= 0 {
+		req.Months = 12
+	}
+	if req.MaxUSD <= 0 {
+		req.MaxUSD = 2.0
+	}
+
+	if j := st.GetJob("backfill"); j != nil && j.LastStatus == "running" && j.LockPID > 1 && syscall.Kill(j.LockPID, 0) == nil {
+		writeJSON(w, 200, map[string]any{
+			"ok":      true,
+			"started": false,
+			"status":  "running",
+			"job":     "backfill",
+			"pid":     j.LockPID,
+			"note":    "historical analysis is already running",
+		})
+		return
+	}
+
+	scriptPath := filepath.Join(st.Dir, "scripts", "backfill_history.py")
+	if _, err := os.Stat(scriptPath); err != nil {
+		writeJSON(w, 200, map[string]any{
+			"ok":      true,
+			"started": false,
+			"status":  "unconfigured",
+			"job":     "backfill",
+			"note":    "place a backfill collector script at " + scriptPath,
+		})
+		return
+	}
+
+	logFile, err := os.OpenFile(filepath.Join(st.Dir, "reports", "backfill.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		fail(w, 500, "cannot open backfill log: "+err.Error(), "")
+		return
+	}
+	cmd := exec.Command("python3", scriptPath, "--months", fmt.Sprint(req.Months), "--max-usd", fmt.Sprintf("%.2f", req.MaxUSD))
+	cmd.Dir = st.Dir
+	cmd.Env = append(os.Environ(), "LANDLINE_LIFE_DIR="+st.Dir)
+	cmd.Stdout = logFile
+	cmd.Stderr = logFile
+	if err := cmd.Start(); err != nil {
+		logFile.Close()
+		fail(w, 500, "could not start backfill collector: "+err.Error(), "")
+		return
+	}
+	nowStr := cases.Now()
+	_ = st.SetKV("backfill.started_at", nowStr)
+	_ = st.UpsertJob(cases.Job{
+		JobName:    "backfill",
+		LockPID:    cmd.Process.Pid,
+		LastStatus: "running",
+		UpdatedAt:  nowStr,
+	})
+	dir := st.Dir
+	pid := cmd.Process.Pid
+	go func() {
+		werr := cmd.Wait()
+		logFile.Close()
+		if st2, oerr := cases.Open(dir); oerr == nil {
+			status, lastErr := "completed", ""
+			if werr != nil {
+				status, lastErr = "failed", werr.Error()
+			} else {
+				_ = st2.SetKV("backfill.completed_at", cases.Now())
+			}
+			_ = st2.UpsertJob(cases.Job{
+				JobName:    "backfill",
+				LockPID:    0,
+				LastStatus: status,
+				LastError:  lastErr,
+				UpdatedAt:  cases.Now(),
+			})
+			_ = st2.Close()
+		}
+	}()
+	writeJSON(w, 200, map[string]any{
+		"ok":      true,
+		"started": true,
+		"status":  "running",
+		"job":     "backfill",
+		"pid":     pid,
+		"started_at": time.Now().UTC().Format(time.RFC3339),
+	})
+}
+
+// ---- MCP tools for Autonomous Cases (cases_rollback is intentionally CLI-only, NEVER exposed in MCP) ----
+
+func (s *Server) casesTools() []toolBase {
+	return []toolBase{
+		{
+			Name:        "cases_open",
+			Description: "Open or deduplicate an Autonomous Case in life.db (mandate: create|protect|compound, priority: p0_now|p1_high|p2_normal|p3_low). Automatically updates QUEUE.md.",
+			Schema: obj(map[string]any{
+				"title":           str("Short imperative title of the Case"),
+				"mandate":         str("create | protect | compound (default protect)"),
+				"priority":        str("p0_now | p1_high | p2_normal | p3_low (default p2_normal)"),
+				"goal_id":         str("Optional goal identifier (e.g. G-focus)"),
+				"parent_id":       str("Optional parent Case ID"),
+				"blocked_by":      str("Optional blocking Case ID"),
+				"option_group_id": str("Optional mutual-exclusion group to prevent conflicting holds/bookings"),
+				"dedupe_key":      str("Optional unique key among open Cases to avoid duplicates"),
+				"due_at":          str("Optional RFC3339 or YYYY-MM-DD deadline"),
+				"defer_until":     str("Optional RFC3339 or YYYY-MM-DD defer timestamp"),
+				"wake_entity_key": str("Optional entity key that wakes this Case on matching event"),
+				"wake_event_type": str("Optional event type paired with wake_entity_key"),
+				"value_usd":       map[string]any{"type": "number", "description": "Optional estimated or verified USD value"},
+				"done_criteria":   str("Observable proof required to close this Case"),
+				"playbook_ref":    str("Optional playbook file reference"),
+				"status":          str("proposed | queued (default queued)"),
+			}, "title"),
+			ReadOnly: false,
+			Scope:    "",
+			Run: func(a *store.Agent, args map[string]any) (any, error) {
+				st, err := s.openCasesStore()
+				if err != nil {
+					return nil, err
+				}
+				defer st.Close()
+				valUSD, _ := args["value_usd"].(float64)
+				c, created, err := st.OpenCase(cases.Case{
+					Title:         asStr(args["title"]),
+					Mandate:       asStr(args["mandate"]),
+					Priority:      asStr(args["priority"]),
+					GoalID:        asStr(args["goal_id"]),
+					ParentID:      asStr(args["parent_id"]),
+					BlockedBy:     asStr(args["blocked_by"]),
+					OptionGroupID: asStr(args["option_group_id"]),
+					DedupeKey:     asStr(args["dedupe_key"]),
+					DueAt:         asStr(args["due_at"]),
+					DeferUntil:    asStr(args["defer_until"]),
+					WakeEntityKey: asStr(args["wake_entity_key"]),
+					WakeEventType: asStr(args["wake_event_type"]),
+					ValueUSD:      valUSD,
+					DoneCriteria:  asStr(args["done_criteria"]),
+					PlaybookRef:   asStr(args["playbook_ref"]),
+					Status:        asStr(args["status"]),
+				})
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"ok": true, "created": created, "case": c}, nil
+			},
+		},
+		{
+			Name:        "cases_recall",
+			Description: "Search provenance-tagged facts in life.db using SQLite FTS5.",
+			Schema: obj(map[string]any{
+				"query": str("Full-text search query (leave empty for recent active facts)"),
+				"topic": str("Optional topic filter"),
+				"kind":  str("Optional kind filter (fact|person|ask|offer|taste|workspace|preference)"),
+				"limit": num("Max facts to return (default 20, max 200)"),
+			}),
+			ReadOnly: true,
+			Scope:    "",
+			Run: func(a *store.Agent, args map[string]any) (any, error) {
+				st, err := s.openCasesStore()
+				if err != nil {
+					return nil, err
+				}
+				defer st.Close()
+				facts, err := st.RecallFacts(asStr(args["query"]), asStr(args["topic"]), asStr(args["kind"]), limitOf(args, 20, 200))
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"query": asStr(args["query"]), "facts": facts}, nil
+			},
+		},
+		{
+			Name:        "cases_event",
+			Description: "Expand a multi-step life event into a parent Case and linked dependency-tree child Cases.",
+			Schema: obj(map[string]any{
+				"title":   str("Event title"),
+				"mandate": str("create | protect | compound (default protect)"),
+				"goal_id": str("Optional goal ID"),
+				"steps":   strs("Ordered dependency steps; each step is blocked_by the previous one"),
+			}, "title"),
+			ReadOnly: false,
+			Scope:    "",
+			Run: func(a *store.Agent, args map[string]any) (any, error) {
+				st, err := s.openCasesStore()
+				if err != nil {
+					return nil, err
+				}
+				defer st.Close()
+				parent, children, err := st.CreateEventTree(asStr(args["title"]), asStr(args["mandate"]), asStr(args["goal_id"]), asList(args["steps"]))
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"ok": true, "parent": parent, "children": children}, nil
+			},
+		},
+		{
+			Name:        "cases_feedback",
+			Description: "Record feedback or apply an action (approve, skip, defer, drop, retry, feedback, complete) to an Autonomous Case.",
+			Schema: obj(map[string]any{
+				"case_id":         str("Case ID (e.g. L-1)"),
+				"action":          str("feedback | approve | skip | defer | drop | retry | complete (default feedback)"),
+				"note":            str("Feedback note or reason"),
+				"scope":           str("this_item | durable_rule (for feedback)"),
+				"defer_until":     str("Optional RFC3339 or YYYY-MM-DD when action=defer"),
+				"wake_entity_key": str("Optional entity key when action=defer"),
+				"wake_event_type": str("Optional event type when action=defer"),
+			}, "case_id"),
+			ReadOnly: false,
+			Scope:    "",
+			Run: func(a *store.Agent, args map[string]any) (any, error) {
+				st, err := s.openCasesStore()
+				if err != nil {
+					return nil, err
+				}
+				defer st.Close()
+				act := firstNonEmpty(asStr(args["action"]), "feedback")
+				c, err := st.ApplyAction(asStr(args["case_id"]), cases.ActionInput{
+					Action:        act,
+					Note:          asStr(args["note"]),
+					Scope:         asStr(args["scope"]),
+					DeferUntil:    asStr(args["defer_until"]),
+					WakeEntityKey: asStr(args["wake_entity_key"]),
+					WakeEventType: asStr(args["wake_event_type"]),
+					Actor:         "agent:" + a.ID,
+				})
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"ok": true, "case": c}, nil
+			},
+		},
+		{
+			Name:        "cases_status",
+			Description: "Return Autonomous Cases health, open counts, and weekly scorecard.",
+			Schema:      obj(map[string]any{}),
+			ReadOnly:    true,
+			Scope:       "",
+			Run: func(a *store.Agent, _ map[string]any) (any, error) {
+				st := s.buildCasesStatus()
+				if s.casesEnabled() {
+					if cs, err := cases.Open(s.casesDir()); err == nil {
+						st["counts"] = cs.CaseCounts()
+						_ = cs.Close()
+					}
+				}
+				return st, nil
+			},
+		},
+	}
+}

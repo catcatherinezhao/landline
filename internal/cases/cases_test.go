@@ -1,0 +1,351 @@
+package cases
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestSchemaLifecycleAndQueueMD(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "life")
+	res, err := InitDir(dir)
+	if err != nil {
+		t.Fatalf("InitDir failed: %v", err)
+	}
+	if !res.GitReady || !res.PushBlocked {
+		t.Fatalf("expected git ready with push blocked: %+v", res)
+	}
+	info, err := os.Stat(dir)
+	if err != nil || info.Mode().Perm() != 0o700 {
+		t.Fatalf("expected dir mode 0700, got %v (err=%v)", info.Mode().Perm(), err)
+	}
+
+	st, err := Open(dir)
+	if err != nil {
+		t.Fatalf("Open failed: %v", err)
+	}
+	defer st.Close()
+
+	// Open case + dedupe_key uniqueness on open cases.
+	c1, created, err := st.OpenCase(Case{
+		Title:     "Verify monthly subscription invoice",
+		Mandate:   MandateProtect,
+		Priority:  PriorityP1High,
+		DedupeKey: "inv:2026-12",
+		ValueUSD:  49.50,
+	})
+	if err != nil || !created {
+		t.Fatalf("OpenCase c1 failed: created=%v err=%v", created, err)
+	}
+	cDup, created2, err := st.OpenCase(Case{
+		Title:     "Duplicate invoice check",
+		DedupeKey: "inv:2026-12",
+	})
+	if err != nil || created2 || cDup.ID != c1.ID {
+		t.Fatalf("expected dedupe hit %s, got id=%s created=%v err=%v", c1.ID, cDup.ID, created2, err)
+	}
+
+	// QUEUE.md should be auto-rendered with c1.
+	qBytes, err := os.ReadFile(filepath.Join(dir, "QUEUE.md"))
+	if err != nil || !strings.Contains(string(qBytes), c1.ID) {
+		t.Fatalf("QUEUE.md missing %s: err=%v", c1.ID, err)
+	}
+
+	// Complete c1 -> dedupe_key can be reused for a fresh open Case.
+	if _, err := st.ApplyAction(c1.ID, ActionInput{Action: "complete", Note: "refund posted"}); err != nil {
+		t.Fatalf("complete failed: %v", err)
+	}
+	c2, created3, err := st.OpenCase(Case{
+		Title:     "Re-opened invoice check",
+		DedupeKey: "inv:2026-12",
+	})
+	if err != nil || !created3 || c2.ID == c1.ID {
+		t.Fatalf("expected new case after close, got id=%s created=%v err=%v", c2.ID, created3, err)
+	}
+
+	// Dependency tree via CreateEventTree.
+	parent, children, err := st.CreateEventTree("Relocate home office", MandateCreate, "G-focus", []string{"Compare leases", "Transfer utilities", "Update address"})
+	if err != nil || len(children) != 3 {
+		t.Fatalf("CreateEventTree failed: len=%d err=%v", len(children), err)
+	}
+	if children[1].ParentID != parent.ID || children[1].BlockedBy != children[0].ID {
+		t.Fatalf("unexpected dependency link: %+v", children[1])
+	}
+	// Step 2 must not dispatch while Step 1 is still queued.
+	if _, err := st.DispatchCase(children[1].ID, "codex", "th-1", "", 3, DefaultLeaseTTL); !errors.Is(err, ErrCaseBlocked) {
+		t.Fatalf("expected ErrCaseBlocked for blocked child, got %v", err)
+	}
+}
+
+func TestFTS5FactsAndImprovementsScope(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "life")
+	st, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	if _, err := st.UpsertFact(Fact{
+		Topic:      "travel",
+		Kind:       "preference",
+		FactText:   "Prefers aisle seats on red-eye flights",
+		Source:     "profile",
+		Authority:  "user",
+		TrustLevel: "high",
+	}); err != nil {
+		t.Fatalf("UpsertFact failed: %v", err)
+	}
+	if _, err := st.UpsertFact(Fact{
+		Topic:        "travel",
+		Kind:         "preference",
+		FactText:     "Old superseded window seat preference",
+		Source:       "archive",
+		SupersededBy: "1",
+	}); err != nil {
+		t.Fatalf("UpsertFact superseded failed: %v", err)
+	}
+
+	got, err := st.RecallFacts("aisle flights", "", "", 10)
+	if err != nil {
+		t.Fatalf("RecallFacts failed: %v", err)
+	}
+	if len(got) != 1 || !strings.Contains(got[0].FactText, "aisle") {
+		t.Fatalf("unexpected FTS5 results: %+v", got)
+	}
+
+	// Dual-track improvements (private vs landline_infra).
+	if _, err := st.RecordImprovement(Improvement{
+		Kind:        "playbook",
+		TargetScope: ScopePrivate,
+		Title:       "Add refund portal pitfall",
+		GitCommit:   "abc1234",
+		RevertCmd:   "landline cases rollback config abc1234",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.RecordImprovement(Improvement{
+		Kind:        "infra",
+		TargetScope: ScopeLandlineInfra,
+		Title:       "Harden Shepherd lock expiry query",
+		GitCommit:   "def5678",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	infra, err := st.ListImprovements(ScopeLandlineInfra, "", 20)
+	if err != nil || len(infra) != 1 || infra[0].TargetScope != ScopeLandlineInfra {
+		t.Fatalf("expected 1 landline_infra improvement, got %+v (err=%v)", infra, err)
+	}
+}
+
+func TestAttentionBudgetAndIngestJSONL(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "life")
+	st, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	// Set clock to 14:00 local time (outside quiet hours).
+	midday := time.Date(2026, 12, 16, 14, 0, 0, 0, time.Local).UTC()
+	st.SetClock(func() time.Time { return midday })
+
+	for i := 0; i < 4; i++ {
+		_, push, err := st.RecordNotification(Notification{
+			ShortID:          "#L-1",
+			CaseID:           "L-1",
+			StoryHash:        HashString(string(rune('a' + i))),
+			Severity:         "normal",
+			Title:            "Normal alert",
+			DeliveredChannel: "ntfy",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i < 3 && !push {
+			t.Fatalf("expected push=true for alert %d", i)
+		}
+		if i == 3 && push {
+			t.Fatalf("expected push=false after 3 non-p0 alerts/day")
+		}
+	}
+	// p0_now always breaks through the daily cap.
+	_, pushP0, err := st.RecordNotification(Notification{
+		ShortID:          "#L-9",
+		CaseID:           "L-9",
+		StoryHash:        "p0-urgent-1",
+		Severity:         PriorityP0Now,
+		Title:            "Urgent compliance deadline",
+		DeliveredChannel: "ntfy",
+	})
+	if err != nil || !pushP0 {
+		t.Fatalf("expected p0_now to break through attention budget: push=%v err=%v", pushP0, err)
+	}
+
+	// Test JSONL collector ingestion.
+	jsonl := strings.Join([]string{
+		`{"type":"case","title":"Ingested case","mandate":"create","priority":"p1_high"}`,
+		`{"type":"fact","topic":"billing","kind":"fact","fact_text":"Vendor invoice due on the 15th","source":"collector"}`,
+		`{"type":"expectation","mode":"absence","title":"Monthly rebate","entity_key":"rebate:1","expected_by":"2026-12-20T00:00:00Z"}`,
+		`{"type":"run","case_id":"L-1","role":"gate","harness":"jev","model_tier":"tier1","input_tokens":50000,"api_usd":0.0021}`,
+		`{"type":"improvement","kind":"skill","target_scope":"landline_infra","title":"Improve replay output"}`,
+		`{"type":"quota","daily_cap_usd":5.0,"pacing_band":"normal","est_sub_week_usd":12.5}`,
+		`{"type":"resources","ram_status":"ok","ram_used_pct":45,"disk_free_gb":250}`,
+		`{"type":"cursor","key":"landline_seq","value":"7423"}`,
+	}, "\n")
+	sum, err := st.IngestJSONL(strings.NewReader(jsonl))
+	if err != nil {
+		t.Fatalf("IngestJSONL failed: %v", err)
+	}
+	if sum.Cases != 1 || sum.Facts != 1 || sum.Expectations != 1 || sum.Runs != 1 || sum.Improvements != 1 || sum.Telemetry != 2 || sum.Cursors != 1 || len(sum.Errors) != 0 {
+		t.Fatalf("unexpected ingest summary: %+v", sum)
+	}
+	if st.GetKV("cursor.landline_seq") != "7423" {
+		t.Fatalf("expected cursor 7423, got %q", st.GetKV("cursor.landline_seq"))
+	}
+	if r := st.ResourcesSummary(); r.RAMStatus != "ok" || r.DiskFreeGB != 250 {
+		t.Fatalf("unexpected resources summary: %+v", r)
+	}
+}
+
+func TestFiveLayerRollbackAndDBReconcile(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "life")
+	backupDir := filepath.Join(t.TempDir(), "backups")
+	if _, err := InitDir(dir); err != nil {
+		t.Fatal(err)
+	}
+
+	// Layer 2: Config change commit + rollback.
+	cfgPath := filepath.Join(dir, "rules", "sample.yaml")
+	if err := os.WriteFile(cfgPath, []byte("rule: test-v1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sha, err := CommitConfigChange(dir, "auto: add sample rule", "rules/sample.yaml")
+	if err != nil || sha == "" {
+		t.Fatalf("CommitConfigChange failed: sha=%q err=%v", sha, err)
+	}
+	if _, err := RollbackConfig(dir, sha); err != nil {
+		t.Fatalf("RollbackConfig failed: %v", err)
+	}
+	if _, err := os.Stat(cfgPath); !os.IsNotExist(err) {
+		t.Fatalf("expected rules/sample.yaml reverted away")
+	}
+
+	// Layer 3: DB backup -> create post-backup confirmed effect -> rollback DB -> mandatory effects reconciliation preserves it!
+	st, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, _, err := st.OpenCase(Case{ID: "L-1", Title: "Send vendor notice", Mandate: MandateProtect})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = st.Close()
+
+	bk, err := BackupDB(dir, backupDir)
+	if err != nil || bk.Integrity != "ok" {
+		t.Fatalf("BackupDB failed: %+v err=%v", bk, err)
+	}
+
+	// After backup, send and confirm an effect.
+	st2, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st2.PrepareEffect(Effect{EffectKey: "eff-post-backup", CaseID: c.ID, Operation: "email_send", Target: "vendor@example.com"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st2.MarkEffectDispatching("eff-post-backup"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st2.ConfirmEffect("eff-post-backup", "provider-msg-77", "sent after backup"); err != nil {
+		t.Fatal(err)
+	}
+	_ = st2.Close()
+
+	// Rollback DB to pre-send snapshot: mandatory reconciliation MUST carry over & confirm eff-post-backup so it cannot be re-sent!
+	rbDB, err := RollbackDB(context.Background(), dir, bk.SnapshotPath, DefaultReconcileProbe{})
+	if err != nil {
+		t.Fatalf("RollbackDB failed: %v", err)
+	}
+	if rbDB.Reconciled == nil || rbDB.Reconciled.Confirmed != 1 {
+		t.Fatalf("expected mandatory post-restore reconciliation to confirm 1 post-snapshot effect, got %+v", rbDB.Reconciled)
+	}
+	st3, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st3.PrepareEffect(Effect{EffectKey: "eff-post-backup", CaseID: c.ID, Operation: "email_send", Target: "vendor@example.com"}); !errors.Is(err, ErrDuplicateEffect) {
+		t.Fatalf("expected ErrDuplicateEffect after DB rollback reconciliation, got %v", err)
+	}
+	_ = st3.Close()
+
+	// Layer 4: Gate rollback.
+	if _, err := RollbackGate(dir, "v2"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RollbackGate(dir, "v1"); err != nil {
+		t.Fatal(err)
+	}
+	st4, _ := Open(dir)
+	if st4.GetKV("active_gate_version") != "v1" {
+		t.Fatalf("expected gate version v1, got %q", st4.GetKV("active_gate_version"))
+	}
+
+	// Layer 5: Improvement rollback.
+	if err := os.WriteFile(filepath.Join(dir, "rules", "imp.yaml"), []byte("enabled: true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	impSHA, err := CommitConfigChange(dir, "auto: improvement I-1", "rules/imp.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	imp, err := st4.RecordImprovement(Improvement{
+		ID:          "I-1",
+		Kind:        "rule",
+		TargetScope: ScopePrivate,
+		Title:       "Test improvement",
+		GitCommit:   impSHA,
+		RevertCmd:   "landline cases rollback config " + impSHA,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = st4.Close()
+
+	if _, err := RollbackImprovement(context.Background(), dir, imp.ID, DefaultReconcileProbe{}); err != nil {
+		t.Fatalf("RollbackImprovement failed: %v", err)
+	}
+	st5, _ := Open(dir)
+	defer st5.Close()
+	imps, _ := st5.ListImprovements("", "reverted", 10)
+	if len(imps) != 1 || imps[0].ID != "I-1" {
+		t.Fatalf("expected I-1 marked reverted, got %+v", imps)
+	}
+}
+
+func TestAllEightReplayFixtures(t *testing.T) {
+	fixtures, err := filepath.Glob(filepath.Join("fixtures", "*.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fixtures) != 8 {
+		t.Fatalf("expected 8 synthetic replay fixtures, found %d: %v", len(fixtures), fixtures)
+	}
+	for _, f := range fixtures {
+		t.Run(filepath.Base(f), func(t *testing.T) {
+			rep, err := ReplayFile(f, filepath.Join(t.TempDir(), "replay"))
+			if err != nil {
+				t.Fatalf("ReplayFile(%s) error: %v", f, err)
+			}
+			if !rep.Passed {
+				t.Fatalf("fixture %s failed: %v", f, rep.Failures)
+			}
+			if rep.Assertions == 0 {
+				t.Fatalf("fixture %s had zero assertions", f)
+			}
+		})
+	}
+}

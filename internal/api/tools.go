@@ -48,7 +48,7 @@ func (s *Server) tools() []tool {
 	destructive := map[string]bool{"message_send": true, "email_send": true, "contact_create": true}
 	localInbox := map[string]bool{"notify_user": true, "threads_search": true, "thread_read": true, "thread_send": true, "thread_create": true}
 	out := []tool{}
-	for _, b := range s.baseTools() {
+	for _, b := range append(s.baseTools(), s.casesTools()...) {
 		out = append(out, tool{toolBase: b, AnyScopes: any[b.Name], Destructive: destructive[b.Name], LocalInboxOnly: localInbox[b.Name]})
 	}
 	return out

@@ -453,6 +453,7 @@ img.qr{width:220px;height:220px;image-rendering:pixelated;border:8px solid #fff;
 .sheet .acts .btn{margin-right:0}
 [hidden]{display:none!important}
 </style>
+<link rel="stylesheet" href="cases.css">
 </head>
 <body>
 <div class="wrap">
@@ -494,6 +495,8 @@ img.qr{width:220px;height:220px;image-rendering:pixelated;border:8px solid #fff;
       </div>
       <div class="card" id="sendsCard" hidden><h2>Messages your agents sent</h2><div id="sends"></div></div>
     </section>
+
+    <section id="v-cases" role="tabpanel" hidden></section>
 
     <section id="v-sources" role="tabpanel" hidden>
       <div class="card"><h2>Mac sources <span class="info-dot" tabindex="0" data-tip="Local Apple Messages, Call History, and Contacts databases read directly on this Mac.">?</span></h2><div id="macSourcesList"></div><div class="out" id="srcTabTestOut" style="margin-top:8px"></div></div>
@@ -710,8 +713,10 @@ try{
 
 // One-time launch code exchange
 let key=sessionStorage.getItem("ll_key")||"";
-const launch=location.hash.startsWith("#launch=")?location.hash.slice(8):"";
-if(location.hash) history.replaceState(null,"",location.pathname+location.search);
+const rawHash=location.hash||"";
+const launch=rawHash.startsWith("#launch=")?rawHash.slice(8):"";
+const initialHashView=launch?"":rawHash.replace(/^#/,"").split(/[?/]/)[0].toLowerCase();
+if(launch) history.replaceState(null,"",location.pathname+location.search);
 async function trade(){if(!launch) return;
   try{const r=await fetch("/v1/launch",{method:"POST",body:JSON.stringify({code:launch})});const j=await r.json();
     if(j.key){key=j.key;try{sessionStorage.setItem("ll_key",key)}catch(e){}}}catch(e){}}
@@ -773,7 +778,7 @@ const fmtWake=s=>{const t=String(s||"");
 // ---------- state & navigation ----------
 let st=null, cursor=null, logAfter=0, view="", prevView="dash";
 const seenEvents=new Set(), seenLogs=new Set();
-const VIEWS=["perms","sources","agents","rules","power","dash","settings"];
+const VIEWS=["perms","sources","agents","rules","power","dash","cases","settings"];
 let setupDone=false, restartingUntil=0, powerState=null;
 let refreshInFlight=false, mpInFlight=false, gcInFlight=false, rulesInFlight=false;
 const busyToggles=new Set();
@@ -800,6 +805,7 @@ function navItems(){
   }
   return [
     {v:"dash",label:"Activity"},
+    {v:"cases",label:"Cases"},
     {v:"sources",label:"Sources"},
     {v:"agents",label:"Agents"},
     {v:"rules",label:"Rules"},
@@ -864,7 +870,10 @@ function show(v){
   if(v==="rules"){loadRules();loadDM()}
   if(v==="power"){mountPowerCard("powerSlotOnboard");loadPower()}
   if(v==="dash"){loadSends();refresh()}
+  if(v==="cases"){if(window.LLCases) window.LLCases.onShow()}
   if(v==="settings"){mountPowerCard("powerSlotSettings");loadRet();loadPower();loadNotify();loadThreadHarnesses();renderAppInfo();refresh()}
+  if(v==="cases"&&location.hash!=="#cases") history.replaceState(null,"",location.pathname+location.search+"#cases");
+  else if(v!=="cases"&&location.hash==="#cases") history.replaceState(null,"",location.pathname+location.search);
   window.scrollTo(0,0);
 }
 $("#settingsBtn").onclick=()=>{if(view==="settings") show(prevView||(setupDone?"dash":"sources")); else show("settings")};
@@ -3429,6 +3438,7 @@ document.addEventListener("visibilitychange",()=>{
   if(view==="perms") loadMP().then(()=>{drawMP();renderNav()});
   if(view==="sources"){loadGcloud();if(!gmPoll) renderGmail()}
   if(view==="rules") loadRules(true);
+  if(view==="cases"&&window.LLCases) window.LLCases.onRefresh();
   if(view==="power"||view==="settings") loadPower();
 });
 
@@ -3449,13 +3459,21 @@ document.addEventListener("visibilitychange",()=>{
   let saved="";try{saved=sessionStorage.getItem("ll_view")||""}catch(e){}
   // Auto-skip Permissions tab when opened in Mac app (?app=1) and FDA + Contacts are already granted
   if(!setupDone&&isAppMode&&mpOK()&&(!saved||saved==="perms")) saved=first==="perms"?"sources":first;
-  show(saved||(setupDone?"dash":first));
+  const startView=VIEWS.includes(initialHashView)?initialHashView:(saved||(setupDone?"dash":first));
+  show(startView);
+  window.addEventListener("hashchange",()=>{
+    const hv=location.hash.replace(/^#/,"").split(/[?/]/)[0].toLowerCase();
+    if(VIEWS.includes(hv)&&hv!==view) show(hv);
+  });
 
   setInterval(()=>{if(!document.hidden) refresh()},2000);
+  setInterval(()=>{if(!document.hidden&&view==="cases"&&window.LLCases) window.LLCases.onRefresh()},5000);
   setInterval(async()=>{if(document.hidden||view!=="perms") return;await loadMP();drawMP();renderNav()},2000);
   setInterval(()=>{if(document.hidden||view!=="sources") return;loadGcloud();if(!gmPoll) renderGmail()},3000);
   setInterval(()=>{if(document.hidden||view!=="rules") return;loadRules(true)},4000);
 })();
+window.LL={api,esc,toast,errOut,line,busyLine,fmtDateTime,fmtDate,fmtTime};
 </script>
+<script src="cases.js"></script>
 </body>
 </html>

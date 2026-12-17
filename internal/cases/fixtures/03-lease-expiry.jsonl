@@ -1,0 +1,17 @@
+{"op":"set_time","at":"2026-12-16T12:00:00Z"}
+{"op":"open_case","id":"L-1","title":"Audit recurring vendor invoice","mandate":"protect","priority":"p1_high"}
+{"op":"dispatch","case_id":"L-1","harness":"antigravity","thread_id":"th-1","lease_sec":900}
+{"op":"advance","seconds":960}
+{"op":"tick"}
+{"op":"assert","case_id":"L-1","expect_case_status":"running","expect_attempts":0}
+{"op":"advance","seconds":960}
+{"op":"tick"}
+{"op":"assert","case_id":"L-1","expect_case_status":"queued","expect_case_harness":"claude-code","expect_attempts":1}
+{"op":"dispatch","case_id":"L-1","harness":"claude-code","thread_id":"th-2","lease_sec":900}
+{"op":"advance","seconds":960}
+{"op":"tick"}
+{"op":"assert","case_id":"L-1","expect_case_status":"queued","expect_case_harness":"codex","expect_attempts":2}
+{"op":"dispatch","case_id":"L-1","harness":"codex","thread_id":"th-3","lease_sec":900}
+{"op":"advance","seconds":960}
+{"op":"tick"}
+{"op":"assert","case_id":"L-1","expect_case_status":"blocked","expect_attempts":3}
