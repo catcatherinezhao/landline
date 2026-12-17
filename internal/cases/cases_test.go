@@ -962,6 +962,7 @@ fi
 		Harness:    "claude-code-headless",
 		ExitStatus: ExitPolicyBlocked,
 		ReasonCode: "outbound_human_contact",
+		Detail:     "Draft vendor dispute email ready; confirm before sending",
 	})
 	if err != nil || out.NewStatus != StatusBlocked {
 		t.Fatalf("expected StatusBlocked, got out=%+v err=%v", out, err)
@@ -976,7 +977,8 @@ fi
 	_ = st.DB.QueryRow(`SELECT severity, title, body, story_hash, delivered_channel FROM notifications WHERE case_id=?`, c.ID).
 		Scan(&sev, &title, &body, &hash, &delivered)
 	wantHash := fmt.Sprintf("blocked:%s:outbound_human_contact", c.ID)
-	if sev != "needs_approval" || title != "Approval needed: Send vendor dispute draft" || body != "outbound_human_contact" || hash != wantHash || delivered != "" {
+	wantBody := "outbound_human_contact: Draft vendor dispute email ready; confirm before sending"
+	if sev != "needs_approval" || title != "Approval needed: Send vendor dispute draft" || body != wantBody || hash != wantHash || delivered != "" {
 		t.Fatalf("unexpected notification row: sev=%q title=%q body=%q hash=%q delivered=%q", sev, title, body, hash, delivered)
 	}
 

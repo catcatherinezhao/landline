@@ -47,7 +47,7 @@ After enablement, `#lifeline` displays the collapsible **Onboarding Checklist (`
 - **Autonomous Execution with Hard Safety Bounds:**
   - `landline lifeline serve` runs scheduled collectors, daily off-disk backups, lease checks, effect reconciliation, expectation checks, and Case dispatch up to configured concurrency caps (`max 3 Actors`, `1/Chrome`).
   - Every Actor reads `life-map/` first, writes durable state to `cases/<id>/`, advances checklist items via `lifeline next`/`lifeline check`, and cannot close without passing the Hard Completion Gate (`proof_ref`, `0` unknown effects, all required checklist items `pass`).
-  - Urgent `notify_user` alerts attach harness-agnostic deep links (`Click` + `Actions`: `codex://threads/...`, `claude://code/continue?session=...`, or Landline `/#lifeline/<id>` / `/open/thread?...` + `antigravity://open`).
+  - Urgent `notify_user` alerts must be self-contained with zero prior context (what the issue/ID is, why it matters, and the exact next step in 1–2 sanitized sentences) and prefer phone-reachable native thread deep links (`codex://threads/<id>?hostId=local` when available, posting approval context into a mobile review thread first if work ran headlessly; `127.0.0.1` and private tailnet URLs are unreachable from phones off tailnet).
 
 ---
 
