@@ -60,8 +60,16 @@ hooks:
   auto_dispatch: true
   default_harness: "codex"
 
+# Impact-Based Approval Policy:
+# - Auto-execute (via idempotent effects WAL): routine low-impact support, bank/KYC, utility,
+#   SaaS, billing-desk follow-ups, spam/regulatory reports, unsubscribes, and $0 free-cancel holds.
+# - Pause under ask_first (policy_blocked): interpersonal/friend/family/colleague messages,
+#   sales/investor/networking outreach, named business/landlord relationships, peer-to-peer
+#   payment requests (always reconcile all rails +/-14d first), legal/immigration filings,
+#   closing accounts, spend outside envelopes, and irreversible physical-world actions.
 ask_first:
   - outbound_human_contact
+  - peer_payment_request
   - close_financial_account
   - execute_trade_or_wire
   - file_formal_lawsuit
@@ -97,15 +105,15 @@ const defaultAgentsMD = `# Lifeline Agent Contract
 - **Pillar 2 (All-Harness & Cloud Workstreams):** Sweep active and scheduled threads across all installed harnesses plus cloud agent open worries. Mark actively owned threads ` + "`owned_externally: true`" + ` to prevent duplicates while surfacing cross-source meta-gaps and stalled unowned projects.
 - **Pillar 3 (Dynamic Stage 4 Synthesis):** During onboarding backfill and recurring Scout runs, synthesize ` + "`life_map_updates`" + `, cross-source ` + "`expectations`" + `, and unowned META ` + "`proposed_cases`" + ` dynamically from a bounded, redacted Discovery Packet against ` + "`life-map/`" + ` — never from hardcoded Case lists.
 
-## Autonomy & ask_first Guardrails
-- Investigate, verify facts, and prepare drafts autonomously.
-- Stop before any action listed under ` + "`ask_first`" + ` in ` + "`config.yaml`" + ` (including ` + "`outbound_human_contact`" + `: unrequested external emails, texts, DMs, or calls unless explicitly authorized by a standing order).
-- When blocked by ` + "`ask_first`" + `, exit cleanly with ` + "`landline lifeline exit <id> --status policy_blocked --reason outbound_human_contact`" + `.
+## Impact-Based Approval Policy & ask_first Guardrails
+- **Auto-Execute (using idempotent ` + "`effects`" + ` WAL):** Investigate, verify facts, and execute routine low-impact bureaucratic, customer-support, bank/KYC, utility, SaaS, and refund-desk follow-ups, spam reports, unsubscribes, and $0 free-cancel holds autonomously.
+- **Pause for Approval (` + "`ask_first`" + `):** Stop before interpersonal/friend/family/colleague messages, sales/investor/networking outreach, named business/landlord relationships, peer-to-peer payment requests (always reconcile all payment rails and messages across ±14 days first), legal/immigration filings, closing accounts, spend outside approved envelopes, or irreversible physical-world actions.
+- When blocked by ` + "`ask_first`" + `, save drafts and exit cleanly with ` + "`landline lifeline exit <id> --status policy_blocked --reason outbound_human_contact --detail \"<summary>\"`" + `.
 
-## Harness-Agnostic Notifications (ntfy)
+## Phone-Reachable, Zero-Prior-Context Notifications (ntfy)
 - Keep alerts rare: notify only for urgent user decisions, material time-sensitive risk, or explicit reminders.
-- Never include secrets, credentials, or sensitive private data in notification payloads.
-- Always attach a harness-agnostic thread or Case deep link via Landline ` + "`notify_user`" + ` (` + "`harness`" + `, ` + "`thread_id`" + `, ` + "`case_id`" + `, or ` + "`click_url`" + `).
+- Write self-contained 1–2 sentence messages assuming zero prior context (what the issue/ID is, why it matters, and the exact next step); omit credentials, OTPs, account numbers, SSNs, email addresses, and raw bodies.
+- Prefer phone-reachable native thread deep links via Landline ` + "`notify_user`" + ` (` + "`harness=\"codex\"`" + ` + ` + "`thread_id`" + ` -> ` + "`codex://threads/<id>?hostId=local`" + ` when available).
 
 ## Execution & Verification
 - Inspect a Case with ` + "`landline lifeline show <id>`" + ` and check required checklist steps with ` + "`landline lifeline next <id>`" + ` / ` + "`check <id>`" + `.
