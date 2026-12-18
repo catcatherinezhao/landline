@@ -43,6 +43,38 @@ final class SettingsModel {
 
     var autoLearn: Bool { session.status?.config.autoLearn ?? true }
 
+    var appVersion: String {
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.1.0"
+    }
+
+    var appBuild: String {
+        (Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "1"
+    }
+
+    var iosUpdate: IOSUpdateInfo? { session.status?.iosUpdate }
+
+    var updateAvailable: Bool {
+        guard let info = iosUpdate else { return false }
+        if let latest = info.latestVersion, !latest.isEmpty,
+           latest.compare(appVersion, options: .numeric) == .orderedDescending {
+            return true
+        }
+        if let latestBuild = info.latestBuild.flatMap(Int.init),
+           let curBuild = Int(appBuild),
+           latestBuild > curBuild {
+            return true
+        }
+        return false
+    }
+
+    var updateURL: URL? {
+        guard let info = iosUpdate else { return nil }
+        for raw in [info.testflightUrl, info.releaseUrl] {
+            if let raw, !raw.isEmpty, let url = URL(string: raw) { return url }
+        }
+        return nil
+    }
+
     // MARK: Load
 
     func load() async {

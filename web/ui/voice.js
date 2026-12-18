@@ -72,6 +72,24 @@
     const agents = tgts.agents || [];
     const inboxAgent = st.inbox_agent || tgts.inbox_agent || null;
     const routingMode = cfg.routing_mode === "direct" ? "direct" : "inbox";
+    const isOnboarding = !!(window.LL && window.LL.isOnboarding && window.LL.isOnboarding());
+    if (window.LL && window.LL.setVoicePaired) window.LL.setVoicePaired(devices.length);
+
+    const onboardIntro = (isOnboarding || !devices.length)
+      ? `<div class="card" style="margin-bottom:14px">
+          <div class="card-head">
+            <h2>Install the iPhone app <span class="rec" style="margin-left:6px">Recommended</span></h2>
+          </div>
+          <div style="font-size:13.5px;line-height:1.55">
+            <div style="margin-bottom:8px">Speak instructions to your Mac agents from anywhere — even while your iPhone is locked.</div>
+            <div style="display:grid;gap:6px">
+              <div><strong>Instant voice capture:</strong> Trigger <strong>Quick Record</strong> from the Action Button, Lock Screen, Control Center, Home Screen widget, or Siri without unlocking.</div>
+              <div><strong>Routes to every agent &amp; thread:</strong> Prompts go to your main Landline inbox agent, which routes them into existing project threads across Antigravity, Claude Code, and Codex or starts a new thread for big tasks.</div>
+              <div><strong>Self-learning transcription:</strong> Automatically learns your names, repos, and domain terms so accuracy improves on every prompt. No VPN or Tailnet app required on iPhone.</div>
+            </div>
+          </div>
+        </div>`
+      : "";
 
     const inboxOpts = [
       `<option value="" ${!cfg.default_agent ? "selected" : ""}>Auto${inboxAgent ? " (" + esc(inboxAgent.name || inboxAgent.id) + ")" : ""}</option>`,
@@ -228,6 +246,7 @@
       : `<div class="dim" style="padding:6px 0">No voice dispatches yet.</div>`;
 
     root.innerHTML = `
+      ${onboardIntro}
       <div class="grid">
         <div class="card">
           <div class="card-head">
@@ -238,12 +257,18 @@
           ${pairBlock}
           <div style="margin-top:12px">${deviceRows}</div>
           <details class="pr-fixed" style="margin-top:10px">
-            <summary>Install iOS app on your iPhone</summary>
+            <summary>Install or update iOS app</summary>
             <div style="margin-top:8px;font-size:13px;line-height:1.5">
+              ${st.ios_update && st.ios_update.testflight_url ? `<div style="margin-bottom:8px"><a class="btn sm" target="_blank" rel="noopener" href="${esc(st.ios_update.testflight_url)}">Install via TestFlight</a> <span class="dim" style="margin-left:6px">Auto-updates on iPhone</span></div>` : ""}
               <div>1. Open <code class="mono">ios/LandlineVoice.xcodeproj</code> in Xcode (run <code class="mono">cd ios &amp;&amp; xcodegen generate</code> if needed).</div>
               <div>2. Pick your Apple Developer Team under Signing &amp; Capabilities for both targets.</div>
               <div>3. Select your iPhone, press <strong>Cmd+R</strong>, then tap <strong>Pair iPhone</strong> above.</div>
-              ${st.has_ios_project ? `<div style="margin-top:8px"><button type="button" class="btn sm ghost" id="vOpenXcode">Open in Xcode</button></div>` : ""}
+              <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+                ${st.ios_install && st.ios_install.has_local_config ? `<button type="button" class="btn sm" id="vInstallIOS" ${(st.ios_install.state === "building" || st.ios_install.state === "installing") ? "disabled" : ""}>${(st.ios_install.state === "building" || st.ios_install.state === "installing") ? esc(st.ios_install.detail || "Updating iPhone…") : "Update iPhone app"}</button>` : ""}
+                ${st.has_ios_project ? `<button type="button" class="btn sm ghost" id="vOpenXcode">Open in Xcode</button>` : ""}
+              </div>
+              ${st.ios_install && st.ios_install.state === "done" ? `<div class="dim" style="margin-top:6px">${esc(st.ios_install.detail)}</div>` : ""}
+              ${st.ios_install && st.ios_install.error ? `<div class="out" style="margin-top:6px">${window.LL.line("warn", st.ios_install.error)}</div>` : ""}
             </div>
           </details>
           <div class="out" id="vPairOut" style="margin-top:8px"></div>
@@ -340,12 +365,17 @@
         </div>
         <div>${dispRows}</div>
       </div>
+      ${isOnboarding ? `<div class="next"><button type="button" class="btn" id="vNextPower">Next: Keep awake</button></div>` : ""}
     `;
 
     wireEvents();
   }
 
   function wireEvents() {
+    const nextPower = document.getElementById("vNextPower");
+    if (nextPower && window.LL && window.LL.go) {
+      nextPower.onclick = () => window.LL.go("power");
+    }
     const startPair = async () => {
       const out = document.getElementById("vPairOut");
       try {
@@ -366,6 +396,38 @@
           await navigator.clipboard.writeText(pairInfo.deep_link);
           toast("Copied pair link");
         } catch (_) {}
+      };
+    }
+
+    const btnInstallIOS = document.getElementById("vInstallIOS");
+    if (btnInstallIOS) {
+      btnInstallIOS.onclick = async () => {
+        const out = document.getElementById("vPairOut");
+        if (out) out.innerHTML = window.LL.busyLine("Building and installing on your paired iPhone…");
+        btnInstallIOS.disabled = true;
+        try {
+          await api("/v1/voice/install-ios", "POST", {});
+          const poll = async () => {
+            const res = await api("/v1/voice/install-ios");
+            const ins = res && res.install;
+            if (!ins) return;
+            if (ins.state === "building" || ins.state === "installing") {
+              if (out) out.innerHTML = window.LL.busyLine(ins.detail || "Updating iPhone…");
+              setTimeout(poll, 2000);
+            } else if (ins.state === "done") {
+              if (out) out.innerHTML = window.LL.line("ok", ins.detail || "Installed on iPhone");
+              toast("iPhone app updated");
+              loadVoiceTab(true);
+            } else {
+              if (out) out.innerHTML = window.LL.line("warn", ins.error || "iPhone install failed");
+              loadVoiceTab(true);
+            }
+          };
+          setTimeout(poll, 1500);
+        } catch (e) {
+          if (out) out.innerHTML = window.LL.errOut(e);
+          loadVoiceTab(true);
+        }
       };
     }
 

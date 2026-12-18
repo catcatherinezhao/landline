@@ -558,6 +558,7 @@ img.qr{width:220px;height:220px;image-rendering:pixelated;border:8px solid #fff;
     <section id="v-agents" role="tabpanel" hidden>
       <div class="card"><h2>Connected</h2><div id="dup"></div><div id="agentList"></div><div class="out" id="agentTestOut" style="margin-top:8px"></div></div>
       <div class="card"><h2>Connect an agent</h2>
+        <div class="notice info" style="margin-bottom:12px"><div><b>Recommended: connect one main inbox agent</b> (preferred order: <b>Antigravity → Claude Code → Codex</b>) to own routing and triage and avoid duplicate actions. Other installed coding apps stay reachable via cross-thread routing.</div></div>
         <div id="kinds"></div><div class="out" id="connectOut"></div></div>
       <div id="ingressToggleBar" style="margin-bottom:18px" hidden>
         <button type="button" class="btn ghost" id="showIngressBtn">Need a public address for web agents?</button>
@@ -602,8 +603,8 @@ img.qr{width:220px;height:220px;image-rendering:pixelated;border:8px solid #fff;
         </details>
       </div>
 
-      <div class="card" id="dmCard"><h2>Noise filter · saves tokens</h2>
-        <div class="help">Screens each message first and skips noise before waking your main agent. Costs a few cents a day.</div>
+      <div class="card" id="dmCard"><h2>Decision model · routing &amp; email archiving</h2>
+        <div class="help">Recommended: screens each email and message before waking your main agent, routes what matters, and auto-archives noise by default. Costs a few cents a day.</div>
         <div id="dm"></div><div class="out" id="dmOut"></div>
       </div>
 
@@ -614,7 +615,7 @@ img.qr{width:220px;height:220px;image-rendering:pixelated;border:8px solid #fff;
       <div class="card" id="logCard" hidden>
         <div id="dmLog"></div>
       </div>
-      <div class="next"><button type="button" class="btn" data-go="power">Next: Keep awake</button></div>
+      <div class="next"><button type="button" class="btn" data-go="voice">Next: iPhone</button></div>
     </section>
 
     <section id="v-power" role="tabpanel" hidden>
@@ -641,6 +642,10 @@ img.qr{width:220px;height:220px;image-rendering:pixelated;border:8px solid #fff;
       <div class="card" id="retCard" hidden><h2>Storage <span class="info-dot" tabindex="0" data-tip="Landline automatically removes stored events older than this limit and reclaims disk space. Set to 0 to keep everything.">?</span></h2>
         <form id="retF" class="row"><span class="lbl">Keep</span><input id="retDays" type="number" min="0" step="1" required data-tip="Number of days to keep local event history (0 keeps everything)." style="width:88px;margin:0"><span class="lbl">days</span><span class="det" id="retSize"></span><button class="kill primary">Save</button></form>
         <div class="out" id="retOut"></div></div>
+      <div class="card" id="updateCard"><h2>Updates</h2>
+        <div id="updateBox"><div class="empty">Loading…</div></div>
+        <div class="out" id="updateOut"></div>
+      </div>
       <div class="card"><h2>App info</h2><div id="appInfoBox"><div class="empty">Loading…</div></div></div>
       <div class="card"><h2>Live Log <span class="pill-meta" tabindex="0" data-tip="Landline logs record operational metadata only — never message bodies, passwords, or tokens.">Metadata only</span></h2><div class="tail" id="log" style="max-height:420px"></div></div>
       <div class="card"><h2>Reset</h2><div class="help">Revoke every agent, remove local MCP configs and skills, stop Gmail watches, unlink WhatsApp, and wipe local data.</div><button type="button" class="kill danger" id="resetAll">Reset &amp; Clean Up All</button></div>
@@ -781,7 +786,7 @@ const fmtWake=s=>{const t=String(s||"");
 let st=null, cursor=null, logAfter=0, view="", prevView="dash";
 const seenEvents=new Set(), seenLogs=new Set();
 const VIEWS=["perms","sources","agents","voice","rules","power","dash","lifeline","settings"];
-let setupDone=false, restartingUntil=0, powerState=null;
+let setupDone=false, restartingUntil=0, powerState=null, voicePairedCount=0;
 let refreshInFlight=false, mpInFlight=false, gcInFlight=false, rulesInFlight=false;
 const busyToggles=new Set();
 const sourceNotes={};
@@ -802,7 +807,8 @@ function navItems(){
       {v:"sources",step:"2",label:"Sources",done:!!(st&&st.sources.length)},
       {v:"agents",step:"3",label:"Agents",done:!!(st&&st.agents.length)},
       {v:"rules",step:"4",label:"Rules",done:false},
-      {v:"power",step:"5",label:"Keep awake",done:!!(powerState&&powerState.config&&powerState.config.enabled)}
+      {v:"voice",step:"5",label:"iPhone",done:voicePairedCount>0},
+      {v:"power",step:"6",label:"Keep awake",done:!!(powerState&&powerState.config&&powerState.config.enabled)}
     ];
   }
   return [
@@ -885,7 +891,7 @@ function show(v){
   }else if(location.hash.startsWith("#lifeline")||location.hash.startsWith("#cases")){
     history.replaceState(null,"",location.pathname+location.search);
   }
-  if(v==="settings"){mountPowerCard("powerSlotSettings");loadRet();loadPower();loadNotify();loadThreadHarnesses();renderAppInfo();refresh()}
+  if(v==="settings"){mountPowerCard("powerSlotSettings");loadRet();loadPower();loadNotify();loadThreadHarnesses();loadUpdates();renderAppInfo();refresh()}
   window.scrollTo(0,0);
 }
 $("#settingsBtn").onclick=()=>{if(view==="settings") show(prevView||(setupDone?"dash":"sources")); else show("settings")};
@@ -1041,9 +1047,84 @@ const mpOK=()=>!!(mp&&mp.full_disk_access.granted&&(mp.contacts||{}).granted);
 function renderAppInfo(){
   const box=$("#appInfoBox"); if(!box) return;
   const app=(mp&&mp.app)||{};
+  const cmt=(st&&st.commit&&st.commit!=="dev")?` (${st.commit.slice(0,7)})`:"";
   box.innerHTML=`<div class="row"><span class="lbl">Bundle ID</span><span class="det" title="${esc(app.path||"")}">${esc(app.bundle_id||"Unknown")}</span></div>`
     +(app.path?`<div class="row"><span class="lbl">Location</span><span class="det">${esc(app.path)}</span></div>`:"")
-    +(st?`<div class="row"><span class="lbl">Version</span><span class="det">v${esc(st.version||"")}</span></div>`:"");
+    +(st?`<div class="row"><span class="lbl">Version</span><span class="det">v${esc(st.version||"")}${esc(cmt)}</span></div>`:"");
+}
+let updateState=null;
+async function loadUpdates(silent){
+  const box=$("#updateBox"); if(!box) return;
+  try{
+    const j=await api("/v1/update/status");
+    updateState=j;
+    renderUpdates();
+  }catch(e){
+    if(!silent) box.innerHTML=`<div class="out">${errOut(e)}</div>`;
+  }
+}
+function renderUpdates(){
+  const box=$("#updateBox"); if(!box||!updateState) return;
+  const u=updateState.status||{};
+  const latest=u.latest||null;
+  const curCmt=u.current_commit&&u.current_commit!=="dev"?` (${u.current_commit.slice(0,7)})`:"";
+  const latCmt=latest&&latest.commit?` (${latest.commit.slice(0,7)})`:"";
+  const statusTag=u.update_available
+    ? `<span class="tag ready">Update available</span>`
+    : (u.state==="error"?`<span class="tag failed">Error</span>`:`<span class="tag acked">Up to date</span>`);
+  const busy=u.state==="checking"||u.state==="downloading"||u.state==="installing"||u.state==="restarting";
+  box.innerHTML=`
+    <div class="row" style="align-items:center;justify-content:space-between">
+      <div><strong>Automatic updates</strong></div>
+      <button type="button" class="sw" role="switch" aria-checked="${!!u.auto_update}" aria-label="Automatic updates" id="updAutoSw"></button>
+    </div>
+    <div class="row"><span class="lbl">Installed</span><span class="det">v${esc(u.current_version||"")}${esc(curCmt)}</span>${statusTag}</div>
+    ${latest?`<div class="row"><span class="lbl">Latest release</span><span class="det">v${esc(latest.version||"")}${esc(latCmt)}${u.last_check?" · checked "+esc(fmtDateTime(u.last_check)):""}</span></div>`:""}
+    ${u.last_error?`<div class="out" style="margin-top:6px">${line("warn",u.last_error)}</div>`:""}
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+      <button type="button" class="btn sm ghost" id="updCheckBtn" ${busy?"disabled":""}>${u.state==="checking"?"Checking…":"Check now"}</button>
+      ${u.update_available&&u.can_self_update?`<button type="button" class="btn sm" id="updInstallBtn" ${busy?"disabled":""}>${busy?"Updating…":"Install & restart"}</button>`:""}
+      ${latest&&latest.release_url?`<a class="btn sm ghost" target="_blank" rel="noopener" href="${esc(safeUrl(latest.release_url))}">Release notes</a>`:""}
+    </div>`;
+  const sw=$("#updAutoSw");
+  if(sw) sw.onclick=async()=>{
+    const next=!u.auto_update;
+    try{
+      const r=await api("/v1/update/config","POST",{auto_update:next});
+      updateState={...updateState,status:r.status};
+      renderUpdates();
+      toast(next?"Automatic updates on":"Automatic updates off");
+    }catch(e){$("#updateOut").innerHTML=errOut(e)}
+  };
+  const chk=$("#updCheckBtn");
+  if(chk) chk.onclick=async()=>{
+    const out=$("#updateOut"); if(out) out.innerHTML="";
+    chk.disabled=true; chk.textContent="Checking…";
+    try{
+      const r=await api("/v1/update/check","POST",{});
+      updateState=r;
+      renderUpdates();
+      toast(r.status&&r.status.update_available?"Update available":"Landline is up to date");
+    }catch(e){
+      if(out) out.innerHTML=errOut(e);
+      loadUpdates(true);
+    }
+  };
+  const inst=$("#updInstallBtn");
+  if(inst) inst.onclick=async()=>{
+    const out=$("#updateOut"); if(out) out.innerHTML=busyLine("Downloading, verifying signature, and installing…");
+    inst.disabled=true; inst.textContent="Updating…";
+    restartingUntil=Date.now()+20000;
+    try{
+      await api("/v1/update/install","POST",{});
+      if(out) out.innerHTML=line("ok","Update installed. Restarting Landline…");
+      toast("Update installed; restarting");
+    }catch(e){
+      restartingUntil=0;
+      if(out) out.innerHTML=errOut(e);
+      loadUpdates(true);
+    }
+  };
 }
 function drawMP(){
   const box=$("#mpBox"); if(!box) return;
@@ -2374,7 +2455,7 @@ function renderDash(){
   const woken=id=>{const a=st.agents.find(x=>x.id===id);return a&&!String(a.wake||"").startsWith("polls")?a.name:""};
   const dupB=[],dupA=new Set();
   dup.forEach(([b,ids])=>{const n=ids.map(woken).filter(Boolean);if(n.length>1){dupB.push(cap(b));n.forEach(x=>dupA.add(x))}});
-  $("#dup").innerHTML=dupB.length?`<div class="notice warn"><div><b>${esc([...dupA].join(" and "))}</b> both wake on the same messages and may both act on them.</div></div>`:"";
+  $("#dup").innerHTML=dupB.length?`<div class="notice warn"><div><b>${esc([...dupA].join(" and "))}</b> both wake on the same messages and may duplicate replies or actions. Keep one main inbox agent (preferred: Antigravity → Claude Code → Codex), or narrow source access below.</div></div>`:"";
 
   $("#batches").innerHTML=st.batches.length?st.batches.map(b=>{
     const stLbl=BATCH_STATE_LABELS[b.state]||cap(b.state);
@@ -2404,7 +2485,7 @@ $("#kill").onclick=async()=>{
 };
 
 // ---------- Agents & Public Address ----------
-const LOCAL_AGENTS=[["codex","Codex (ChatGPT Mac app / CLI)"],["claude-code","Claude Code"],["antigravity","Antigravity"]];
+const LOCAL_AGENTS=[["antigravity","Antigravity"],["claude-code","Claude Code"],["codex","Codex (ChatGPT Mac app / CLI)"]];
 const WEB_DESKTOP_AGENTS=[["chatgpt","ChatGPT (web)"],["claude","Claude.ai (web)"],["claude-desktop","Claude Desktop"],["gemini","Gemini"],["grok","Grok"]];
 const MORE_AGENTS=[["webhook","Webhook"],["local","Local MCP command"],["muse","Muse"],["dots","OpenAI Dots"],["grokbot","Grok Bot"]];
 const CLOUD_KINDS=new Set(["chatgpt","claude","gemini","grok","muse","dots","grokbot"]);
@@ -3489,7 +3570,7 @@ document.addEventListener("visibilitychange",()=>{
   setInterval(()=>{if(document.hidden||view!=="sources") return;loadGcloud();if(!gmPoll) renderGmail()},3000);
   setInterval(()=>{if(document.hidden||view!=="rules") return;loadRules(true)},4000);
 })();
-window.LL={api,esc,toast,errOut,line,busyLine,fmtDateTime,fmtDate,fmtTime};
+window.LL={api,esc,toast,errOut,line,busyLine,fmtDateTime,fmtDate,fmtTime,isOnboarding:()=>!setupDone,go:show,setVoicePaired:n=>{voicePairedCount=Number(n)||0;if(!setupDone) renderNav()}};
 </script>
 <script src="cases.js"></script>
 <script src="voice.js"></script>

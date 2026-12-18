@@ -27,12 +27,19 @@ import (
 	"github.com/delty/landline/internal/osx"
 	"github.com/delty/landline/internal/store"
 	"github.com/delty/landline/internal/threads"
+	"github.com/delty/landline/internal/updater"
 	"github.com/delty/landline/internal/voice"
 	"github.com/delty/landline/internal/wa"
 	"sort"
 )
 
 const Version = "0.2.0"
+
+// BuildCommit and BuildTime are injected at build time via -ldflags.
+var (
+	BuildCommit = "dev"
+	BuildTime   = ""
+)
 
 type Server struct {
 	S     *store.Store
@@ -79,6 +86,8 @@ type Server struct {
 	simCancel     context.CancelFunc
 	voiceMu       sync.Mutex
 	voiceMgrCache *voice.Manager
+	updaterMu     sync.Mutex
+	Updater       *updater.Manager
 	// Quit stops the daemon after a reset was answered. bootout says that the launchd job is this instance's. Optional.
 	Quit func(bootout bool)
 }
@@ -248,7 +257,7 @@ func (s *Server) resolveCaller(r *http.Request) *caller {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, 200, map[string]any{"ok": true, "service": "landline", "version": Version, "paused": s.S.Get("paused") == "1"})
+		writeJSON(w, 200, map[string]any{"ok": true, "service": "landline", "version": Version, "commit": BuildCommit, "paused": s.S.Get("paused") == "1"})
 	})
 	mux.HandleFunc("/v1/buckets", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"buckets": core.Buckets})
@@ -266,6 +275,7 @@ func (s *Server) Handler() http.Handler {
 	s.oauthRoutes(mux)
 	s.manageRoutes(mux)
 	s.casesRoutes(mux)
+	s.updateRoutes(mux)
 	mux.HandleFunc("/open/thread", s.openThreadRedirect)
 	if s.UI != nil {
 		mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -427,7 +437,7 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	}
 	ing := map[string]string{}
 	s.S.GetJSON("ingress.health", &ing)
-	writeJSON(w, 200, map[string]any{"version": Version, "uptime_s": int(time.Since(s.Start).Seconds()), "home": store.Home(),
+	writeJSON(w, 200, map[string]any{"version": Version, "commit": BuildCommit, "uptime_s": int(time.Since(s.Start).Seconds()), "home": store.Home(),
 		"agents": agents, "sources": s.sourcesHealth(), "counts": s.S.Counts(), "batches": batches, "max_seq": s.S.MaxSeq(),
 		"paused": s.S.Get("paused") == "1", "duplicate_wakes": s.P.DuplicateWakes(), "write_errors": s.S.WriteErrors.Load(), "setup_done": s.S.Get("setup.done") == "1",
 		"gmail":   s.gmailAccounts(),

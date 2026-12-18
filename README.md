@@ -3,18 +3,18 @@
 <p align="center"><strong>Real-time personal data and connectivity for all your AI apps.</strong></p>
 
 <p align="center">
-  Open source (MIT) · Runs locally on macOS · Per-app permissions · Your own rules
+  Open source (MIT) · Runs locally on macOS · Companion iPhone app on TestFlight · Per-app permissions · Your own rules
 </p>
 
 <p align="center">
   <a href="https://github.com/darkshadoww/landline/releases/latest/download/Landline.dmg"><strong>Download for Mac (.dmg)</strong></a> ·
+  <a href="https://testflight.apple.com/join/DXfap1Ku"><strong>Install iPhone App (TestFlight)</strong></a> ·
   <a href="#demo">Watch Demo</a> ·
-  <a href="#support-matrix">Support Matrix</a> ·
-  <a href="#iphone-voice-companion-app-ios">iPhone Voice</a> ·
   <a href="#quick-setup">Quick Setup</a> ·
-  <a href="#documentation">Docs</a> ·
-  <a href="#security-and-privacy">Security</a> ·
-  <a href="#contributing">Contributing</a>
+  <a href="#iphone-voice-companion-app">iPhone Voice</a> ·
+  <a href="#automatic-updates">Auto-Updates</a> ·
+  <a href="#support-matrix">Support Matrix</a> ·
+  <a href="#security-and-privacy">Security</a>
 </p>
 
 ---
@@ -35,16 +35,19 @@
 
 ## Why Landline?
 
-Your AI apps can write code, plan trips, and research anything — but they cannot see your texts, WhatsApp messages, missed calls, voicemails, or emails in real time. They cannot reply for you safely, and your different AI apps cannot talk to each other.
+Your AI apps can write code, plan trips, and research anything — but they cannot see your texts, WhatsApp messages, missed calls, voicemails, or emails in real time. They cannot talk to each other, and you cannot speak an instruction from your locked iPhone and have it land in the right agent thread on your Mac.
 
-**Landline fixes that on your Mac:**
+**Landline solves all three on your Mac (with an iPhone companion app):**
 
-- **Real-time wakes, not timers.** When an important text, WhatsApp message, call, or email arrives, Landline wakes the AI app you chose in seconds.
-- **One place for every channel.** iMessage, SMS/RCS, WhatsApp, Contacts, Call History, Voicemail, Gmail/Workspace, and IMAP behind one consistent MCP and REST interface.
-- **Smart spam filtering.** An optional lightweight decision model screens out login codes, promos, reactions, and group chatter before waking your main agent — and can safely auto-archive junk mail (`Send`, `Skip`, or `Skip + Archive`), evaluating mail with or without attachments consistently.
-- **Cross-agent handoffs ($N^2$ routing).** Any connected AI app (local or cloud) can discover your other connected AI apps (`agents_list`), hand off tasks (`agent_send`), or route updates into the exact project thread on your Mac (`threads_search` + `thread_send`, delivered immediately even when busy, with new threads visible in the sidebar automatically).
-- **Voice-first iPhone companion (`ios/`).** Speak short or long instructions from your iPhone, Siri, Action Button, or Lock Screen. Prompts flow into your Landline inbox as `USER_PROMPT` events (whichever harness hosts your inbox), where the inbox automatically repairs transcription errors via `voice_learn` and routes or spawns threads — plus lets you view active threads across all local apps.
-- **Per-app permissions and your own rules.** Every AI app gets its own OAuth/scoped token and Read/Send switches. Sending is **off by default** and controlled per channel on the Agents tab. Behavior is controlled by plain-text rules (`INSTRUCTIONS.md` and `LEARNINGS.md`) in **Notify only**, **Assist**, or **Act automatically** mode.
+- **Real-time wakes, not timers.** When an important text, WhatsApp message, call, email, or iPhone voice prompt arrives, Landline wakes your chosen AI app in seconds.
+- **One place for every personal channel.** iMessage, SMS/RCS, WhatsApp, Contacts, Call History, Voicemail, Gmail/Workspace, IMAP, and iPhone Voice behind one consistent MCP and REST interface.
+- **One smart routing model across all your agents ($N^2$ connectivity).** Any connected AI app (local or cloud) can discover your other agents (`agents_list`), hand off work with automatic callbacks (`agent_send`), and route messages or voice instructions directly into local project threads across **Antigravity**, **Codex**, and **Claude Code**:
+  1. **Existing thread owns the topic** → route to that thread immediately (`thread_send`, delivered right away even if busy).
+  2. **Small task** → handle directly inside the Landline inbox thread.
+  3. **Big task (multi-day or multiple back-and-forths)** → spawn a dedicated new visible thread (`thread_create`, automatically visible in the app sidebar).
+- **Voice-first iPhone app on TestFlight (works while locked).** Press your Action Button, Lock Screen button/widget, Control Center, Home Screen widget, Back Tap, or Siri to speak short or long prompts — **even without unlocking your iPhone**. Prompts stream over **Deepgram Nova-3**, route to whichever AI app hosts your Landline inbox, and automatically teach the transcription loop your vocabulary via `voice_learn` with zero manual editing.
+- **Smart spam filtering.** An optional lightweight decision model screens out login codes, promos, reactions, and group chatter before waking your main agent — and safely auto-archives junk mail (`Send`, `Skip`, or `Skip + Archive`) regardless of attachments.
+- **Per-app permissions, your own rules, and auto-updates.** Every AI app gets its own OAuth/scoped token and Read/Send switches (**Send is off by default**). Plain-text rules (`INSTRUCTIONS.md` and `LEARNINGS.md`) control **Notify only**, **Assist**, or **Act automatically** mode. Both the Mac app and iPhone TestFlight app update automatically.
 - **100% local and open source.** Landline runs on your Mac with zero cloud servers operated by us. Secrets stay in the macOS Keychain.
 
 ```
@@ -55,62 +58,6 @@ Your AI apps can write code, plan trips, and research anything — but they cann
   Gmail API / IMAP ─────┤     │ route · permissions│    └─ Cross-agent handoffs ──▶ Any agent <-> any agent / project thread
   iPhone Voice / Siri ──┘     └───────────────────┘
 ```
-
----
-
-## Support Matrix
-
-### 1. Personal Channels & Sources
-
-| Channel / Source | Status | Read & Search | Real-Time Events | Send (Opt-In) | Notes |
-| --- | --- | :---: | :---: | :---: | --- |
-| **iMessage / SMS / RCS** (macOS Messages) | ✅ Supported | ✅ | ✅ (<1s WAL watch) | ✅ (with approval) | Requires macOS Full Disk Access (read) + Automation (send) |
-| **Contacts** (macOS Address Book) | ✅ Supported | ✅ | — | ✅ Create contact (approval) | Resolves phone numbers and emails to real names |
-| **Call History & Voicemail** (macOS) | ✅ Supported | ✅ | ✅ | — | Local read of macOS call history and voicemail store |
-| **Gmail & Google Workspace** (Gmail API) | ✅ Supported | ✅ | ✅ (Push & Pull) | ✅ + Labels & Auto-Archive | Recommended email mode; 3-state filter (`Send` / `Skip` / `Skip + Archive`), triage labels (`✅ <Agent>`, `⚠️ Action`) |
-| **Email via IMAP / SMTP** (iCloud, Fastmail, etc.) | ✅ Supported | ✅ | ✅ (IMAP IDLE) | ✅ (SMTP) | Works with any IMAP/SMTP provider or Google OAuth |
-| **WhatsApp** (Linked Device) | ✅ Supported | ✅ | ✅ | ✅ (with approval) | Optional; uses an unofficial linked-device client (off by default) |
-| **iPhone Voice & Siri (`USER_PROMPT`)** | ✅ Supported | ✅ Dispatches & vocab | ✅ Live WS + HTTPS | — | Routes to your Landline inbox (any harness) with auto-learning transcription |
-| **Custom Local Events** (`landline events publish`) | ✅ Supported | ✅ | ✅ | — | Pipe any local script, webhook, or sensor into Landline |
-| **Apple Calendar & Reminders** | 🗓️ Planned | — | — | — | Native macOS EventKit read/schedule events |
-| **Slack / Discord / Telegram / Signal** | 🗓️ Planned | — | — | — | Community contributions welcome |
-| **Windows & Linux** | 🗓️ Planned | — | — | — | macOS 13+ only today (iMessage/Calls/Contacts are macOS-native) |
-
-### 2. AI Agents & Apps
-
-#### Local AI Apps (on your Mac — no tunnel needed)
-
-| Agent / App | Status | Setup | Real-Time Wake | Cross-Agent Handoffs (`agent_send`) | Project Thread Routing (`thread_send`) |
-| --- | --- | --- | :---: | :---: | :---: |
-| **Claude Code** | ✅ Supported | 1-click in dashboard | ✅ Instant wake | ✅ Send & receive | ✅ Read & route |
-| **Codex (ChatGPT Mac app / CLI)** | ✅ Supported | 1-click in dashboard | ✅ Instant wake | ✅ Send & receive | ✅ Read & route |
-| **Antigravity** | ✅ Supported | 1-click in dashboard | ✅ Instant wake | ✅ Send & receive | ✅ Read & route |
-| **Claude Desktop** | ✅ Supported | Auto MCP config | Pull (when you ask) | ✅ Send | — |
-| **OpenClaw / Hermes / Local Hooks** | ✅ Supported | Hook URL + token | ✅ `/hooks/agent` | ✅ Send & receive | — |
-| **Gemini CLI** | 🟡 Partial / 🗓️ Wake Planned | MCP install supported | 🗓️ Planned | ✅ Send | 🗓️ Planned |
-| **Cursor (local threads / background agents)** | 🗓️ Planned | — | 🗓️ Planned | 🗓️ Planned | 🗓️ Planned |
-| **Windsurf / Cline / Zed / Goose** | 🗓️ Planned | Local MCP stdio works today | 🗓️ Planned | — | 🗓️ Planned |
-
-#### Cloud & Web AI Apps (uses your own Tailscale, Cloudflare, or ngrok tunnel)
-
-| Agent / App | Status | Connection | Real-Time Wake | Cross-Agent Handoffs (`agent_send`) | Notes |
-| --- | --- | --- | :---: | :---: | --- |
-| **ChatGPT (OpenAI Dots)** | ✅ Supported | OAuth MCP | ✅ (~20s, zero Gmail clutter) | ✅ Send & receive | Single-account Gmail doorbell inserted archived and auto-trashed after `batch_read` |
-| **xAI Grok Bot** | ✅ Supported | MCP + Bearer token | ✅ Signed webhook | ✅ Send & receive | Verified live end to end |
-| **Muse** | ✅ Supported | MCP / REST + Bearer token | ✅ Metadata-only email wake | ✅ Send & receive | Verified live end to end |
-| **Claude.ai (Web & Cloud Routines)** | ✅ Supported | OAuth MCP | ✅ Routine `/fire` (30/hr) | ✅ Send & receive | — |
-| **ChatGPT (Web)** | ✅ Supported | OAuth MCP | Pull (when you ask) | ✅ Send | Checks `batches_pending` on demand |
-| **Gemini (Web, Developer Mode)** | ✅ Supported | OAuth MCP | Pull (when you ask) | ✅ Send | Checks `batches_pending` on demand |
-| **Grok (Web)** | ✅ Supported | OAuth MCP | Pull (when you ask) | ✅ Send | Checks `batches_pending` on demand |
-| **Custom MCP / Standard Webhooks** | ✅ Supported | MCP + Signed Webhooks | ✅ Signed POST | ✅ Send & receive | Connect your own agent or automation |
-| **Perplexity / Notion AI / Linear Agents** | 🗓️ Planned | — | 🗓️ Planned | 🗓️ Planned | Tracking platform MCP + event support |
-| **Native MCP Server-Initiated Push** | 🗓️ Planned | — | 🗓️ Planned | — | Landline implements `events/subscribe`; waiting on broad client support |
-
-### 3. Noise Filter & Power Management
-
-- **Noise filter providers (optional, bring your own key):** Jev (TypeSafe), Gemini Decisions (Google), Clef (Cloudflare Workers AI), OpenAI, Anthropic, or any local CLI command. Includes daily USD spend caps and a simulation view before turning on auto-archive.
-- **Keep Mac Awake (Settings):** Optional battery-safe wake manager (`caffeinate -i -m -s`) with adjustable battery safety floor (`5%–80%`), fixed-duration unplugged fallback timer (`5–480 min`) if battery percentage cannot be read, and optional closed-lid wake (`pmset disablesleep`, one-time admin authorization) that automatically re-enables sleep at your battery floor.
-- **Automatic cleanup:** Prunes old events, acked batches, and completed sends after 90 days (configurable in Settings).
 
 ---
 
@@ -126,9 +73,9 @@ Paste this into **Claude Code**, **Codex**, **Cursor**, **Windsurf**, or **Antig
 Read https://raw.githubusercontent.com/darkshadoww/landline/main/SETUP.md and set up Landline on this Mac with recommended defaults, walking me through any clicks needed.
 ```
 
-Your agent downloads the signed `Landline.dmg`, installs `/Applications/Landline.app`, checks and tests macOS permissions, connects your local AI apps, turns on recommended defaults (Auto-archive, Keep Mac awake with a 20% battery floor, cross-thread routing), and verifies live wakes end to end.
+Your agent downloads the signed `Landline.dmg`, installs `/Applications/Landline.app`, checks and tests macOS permissions, connects your local AI apps, turns on recommended defaults (Auto-archive, Keep Mac awake with a 20% battery floor, cross-thread routing, automatic updates), and verifies live wakes end to end.
 
-It is **idempotent** — paste the same link anytime later to customize your rules, noise filter, auto-archive lists, group chat modes, or settings directly on your Mac:
+It is **idempotent** — paste the same link anytime later to adjust your rules, noise filter, auto-archive lists, group chat modes, or settings directly on your Mac:
 
 ```text
 Read https://raw.githubusercontent.com/darkshadoww/landline/main/SETUP.md and help me customize my Landline rules, noise filter, agents, or settings.
@@ -136,14 +83,14 @@ Read https://raw.githubusercontent.com/darkshadoww/landline/main/SETUP.md and he
 
 ### Option 2: Download & Install Manually (2 minutes)
 
-1. **[Download Landline for Mac (`Landline.dmg`)](https://github.com/darkshadoww/landline/releases/latest/download/Landline.dmg)** ([all releases](https://github.com/darkshadoww/landline/releases)) — Universal binary (Apple Silicon + Intel), automatically signed and notarized by Apple on every release.
+1. **[Download Landline for Mac (`Landline.dmg`)](https://github.com/darkshadoww/landline/releases/latest/download/Landline.dmg)** ([all releases](https://github.com/darkshadoww/landline/releases)) — Universal binary (Apple Silicon + Intel), automatically signed with Developer ID and notarized by Apple on every release.
 2. Open the DMG and drag **Landline.app** into **Applications**.
-3. Open **Landline** from Applications and follow the five tabs:
+3. Open **Landline** from Applications and follow the guided tabs:
    1. **Permissions:** Drag `Landline.app` into **System Settings → Privacy & Security → Full Disk Access**, grant **Contacts**, and enable **Start at login**.
    2. **Sources:** Verify iMessage, Calls, and Contacts are green. Connect **Gmail API** (recommended) or **IMAP**, and optionally link **WhatsApp**.
    3. **Agents:** Click any Mac agent (**Claude Code**, **Codex**, **Antigravity**) for 1-click instant wake setup. For cloud agents (**OpenAI Dots**, **Grok Bot**, **Muse**, **ChatGPT**, **Claude.ai**), turn on **Public address** (Tailscale Funnel recommended) and paste the setup prompt.
-   4. **Rules:** Pick your mode (**Notify only**, **Assist**, or **Act automatically**), edit your plain-text rules, and turn on the **Noise filter** (Auto-archive is on by default for Gmail API).
-   5. **Keep awake:** Optionally keep your Mac awake while Landline runs, set a battery safety floor (5% to 80%), and optionally allow closed-lid operation.
+   4. **iPhone:** Pair the **Landline Voice** TestFlight app in one QR scan (see [iPhone Voice Companion App](#iphone-voice-companion-app) below).
+   5. **Rules & Keep awake:** Pick your mode (**Notify only**, **Assist**, or **Act automatically**), turn on the **Noise filter** (Auto-archive is on by default for Gmail API), and optionally keep your Mac awake with a battery safety floor (5%–80%).
 
 <details>
 <summary><strong>Prefer the CLI or building from source? (Developers)</strong></summary>
@@ -165,19 +112,150 @@ open dist/Landline.app
 
 </details>
 
-### Gmail API vs. IMAP
+---
+
+## iPhone Voice Companion App
+
+Speak a quick 3-second instruction or a 5-minute brain dump from your iPhone — **even while locked** — and route it straight to the right AI agent or project thread on your Mac. See [docs/VOICE.md](./docs/VOICE.md) for architecture, STT benchmarks, and the full API reference.
+
+### 1. Install on your iPhone (1 tap via TestFlight — no Xcode needed)
+
+1. Install Apple's free **TestFlight** app from the App Store if you do not have it yet.
+2. Open the public invite link on your iPhone: **[Join Landline Voice on TestFlight](https://testflight.apple.com/join/DXfap1Ku)** and tap **Install**.
+3. In TestFlight → **Landline Voice**, keep **Automatic Updates** turned **On** so new builds install in the background automatically.
+4. Open **Landline** on your Mac → **iPhone** tab → click **Pair iPhone** → scan the QR code from your iPhone.
+   - **No VPN or Tailnet required on iPhone:** Pairs over Landline's existing public HTTPS address (Tailscale Funnel, Cloudflare Tunnel, or ngrok). Private Tailnet and local Wi-Fi LAN also work.
+
+### 2. How voice routing works across all your agents
+
+- **Default: Landline Inbox (`USER_PROMPT` on any harness):** By default, your spoken prompt is delivered straight to whichever AI app hosts your Landline inbox (**Antigravity**, **Codex**, **Claude Code**, **OpenAI Dots**, **Muse**, **Grok Bot**, or a custom webhook) with zero wasted lookups. Your inbox agent automatically:
+  1. **Routes to an existing active thread** if one already owns the topic (`threads_search` → `thread_send`, delivered immediately even if the thread is busy).
+  2. **Handles small tasks directly** inside the Landline inbox thread.
+  3. **Creates a dedicated new visible thread** (`thread_create`) for big multi-day or multi-turn tasks.
+- **Direct overrides anytime:** Tap the target pill in the iPhone app to browse **Active threads across apps** (Antigravity, Codex, and Claude Code), pick a specific thread or connected agent directly, or start a new thread. You can also browse all active threads from the Mac **iPhone** tab.
+
+### 3. Record while locked (zero unlock required)
+
+**Quick Record** uses Apple's `LiveActivityIntent` + `AudioRecordingIntent` with `authenticationPolicy = .alwaysAllowed` and an interactive **Live Activity** on your Lock Screen and Dynamic Island:
+
+- **Action Button (fastest, works in your pocket while locked):** **Settings → Action Button → Controls → Landline → Quick Record**. Press once to feel a haptic tick and start recording; press again (or tap **Route** on the Lock Screen Live Activity) to send.
+- **Lock Screen corner button (no unlock):** Touch and hold the Lock Screen → **Customize** → replace a corner button with **Landline → Quick Record**.
+- **Lock Screen circular widget (no unlock):** Touch and hold the Lock Screen → **Customize** → tap the widget row → add **Landline → Quick Record**.
+- **Control Center (locked or unlocked):** Swipe down → **Add a Control** → **Landline → Quick Record** or **Listen**.
+- **Home Screen widgets:** Add **Quick Record** (records in the Dynamic Island without leaving the Home Screen) or **Listen** (opens the app with the mic already hot).
+- **Back Tap & Siri:** Bind Double/Triple Back Tap in Accessibility to **Quick Record**, or say *"Tell Landline"*, *"Send to Landline"*, or *"Talk to Landline"* hands-free (including on AirPods).
+
+*(Make sure **Live Activities** are enabled in iOS **Settings → Apps → Landline → Live Activities** and **Settings → Face ID & Passcode → Live Activities** under Allow Access When Locked. If Live Activities are off, Quick Record automatically opens the hot microphone instead of failing silently.)*
+
+### 4. Automatic self-learning transcription loop
+
+- Defaults to **Deepgram Nova-3** (live WebSocket streaming + native `keyterm` biasing; sub-second latency even on 60+ second prompts) with **OpenAI GPT-4o Mini/Transcribe**, **Gemini 2.5 Flash**, and **Apple On-Device** fallbacks.
+- **Zero manual editing required:** When your Landline inbox receives a `USER_PROMPT`, it compares the raw transcript against your active threads, workspaces, and contacts, silently fixes obvious speech-to-text mistakes, and calls `voice_learn(heard, intended, dispatch_id)` so future recordings hear the right word directly from audio.
+- **Inspect or reset anytime:** View every learned or manual term and correction rule (with hit counts and `Agent` / `Learned` / `Manual` badges), delete individual entries, click **Reset Learned**, or **Reset All** from either the iPhone **Settings** screen or the Mac **iPhone** tab.
+
+<details>
+<summary><strong>Building the iOS app from source (Developers)</strong></summary>
+
+Requires Xcode 16+ (or Xcode 26+) and [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`):
+
+```bash
+cd ios
+xcodegen generate
+
+# Build for iPhone Simulator (no signing needed):
+xcodebuild -project LandlineVoice.xcodeproj -scheme LandlineVoice \
+  -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+
+# Or copy ios/Config/Local.xcconfig.example -> ios/Config/Local.xcconfig,
+# set DEVELOPMENT_TEAM, and open in Xcode (or click "Update iPhone app" in Mac Landline -> iPhone):
+open LandlineVoice.xcodeproj
+```
+
+</details>
+
+---
+
+## Automatic Updates
+
+Both the macOS app and the iOS companion app stay up to date automatically whenever changes merge to `main`:
+
+- **macOS (`Landline.app`):**
+  - Every push to `main` automatically builds a Universal binary, signs it with Developer ID, notarizes it with Apple, and publishes `Landline.dmg`, `Landline-<version>.zip`, `SHA256SUMS`, and `latest.json` to GitHub Releases.
+  - Installed `Landline.app` checks `latest.json` in the background every 6 hours (toggleable in **Settings → Updates**, via **Landline menu bar → Check for Updates…**, or via `landline update --check` / `landline update`).
+  - Before replacing a single file, the built-in updater verifies the **SHA-256 checksum**, runs `codesign --verify --deep --strict`, confirms the **Developer ID TeamIdentifier** matches the installed app (so macOS **Full Disk Access** survives every update intact), checks Apple notarization (`spctl --assess`), swaps the bundle atomically on disk, and restarts the daemon and menu bar app cleanly.
+- **iPhone (`Landline Voice`):**
+  - Every push to `main` touching `ios/**` automatically builds, cloud-signs, and uploads a new TestFlight build to the **Public Beta** group.
+  - Users installed via **[TestFlight](https://testflight.apple.com/join/DXfap1Ku)** get automatic background updates natively through iOS, and **Settings → Connection** inside the iOS app also shows version/update status directly from your paired Mac.
+  - Developers with a local checkout and `ios/Config/Local.xcconfig` can also click **Update iPhone app** in the Mac **iPhone** tab to build and wirelessly install over Wi-Fi/USB via `xcrun devicectl`.
+
+---
+
+## Support Matrix
+
+### 1. Personal Channels & Sources
+
+| Channel / Source | Status | Read & Search | Real-Time Events | Send (Opt-In) | Notes |
+| --- | --- | :---: | :---: | :---: | --- |
+| **iMessage / SMS / RCS** (macOS Messages) | ✅ Supported | ✅ | ✅ (<1s WAL watch) | ✅ (with approval) | Requires macOS Full Disk Access (read) + Automation (send) |
+| **Contacts** (macOS Address Book) | ✅ Supported | ✅ | — | ✅ Create contact (approval) | Resolves phone numbers and emails to real names |
+| **Call History & Voicemail** (macOS) | ✅ Supported | ✅ | ✅ | — | Local read of macOS call history and voicemail store |
+| **Gmail & Google Workspace** (Gmail API) | ✅ Supported | ✅ | ✅ (Push & Pull) | ✅ + Labels & Auto-Archive | Recommended email mode; 3-state filter (`Send` / `Skip` / `Skip + Archive`), triage labels (`✅ <Agent>`, `⚠️ Action`) |
+| **Email via IMAP / SMTP** (iCloud, Fastmail, etc.) | ✅ Supported | ✅ | ✅ (IMAP IDLE) | ✅ (SMTP) | Works with any IMAP/SMTP provider or Google OAuth |
+| **WhatsApp** (Linked Device) | ✅ Supported | ✅ | ✅ | ✅ (with approval) | Optional; uses an unofficial linked-device client (off by default) |
+| **iPhone Voice & Siri (`USER_PROMPT`)** | ✅ Supported | ✅ Dispatches & vocab | ✅ Live WS + HTTPS | — | TestFlight app; works while locked (`Quick Record`); auto-learning transcription |
+| **Custom Local Events** (`landline events publish`) | ✅ Supported | ✅ | ✅ | — | Pipe any local script, webhook, or sensor into Landline |
+| **Apple Calendar & Reminders** | 🗓️ Planned | — | — | — | Native macOS EventKit read/schedule events |
+| **Slack / Discord / Telegram / Signal** | 🗓️ Planned | — | — | — | Community contributions welcome |
+| **Windows & Linux** | 🗓️ Planned | — | — | — | macOS 13+ only today (iMessage/Calls/Contacts are macOS-native) |
+
+### 2. AI Agents & Apps
+
+#### Local AI Apps (on your Mac — no tunnel needed)
+
+| Agent / App | Status | Setup | Real-Time Wake | Cross-Agent Handoffs (`agent_send`) | Project Thread Routing (`thread_send` / `thread_create`) |
+| --- | --- | --- | :---: | :---: | :---: |
+| **Claude Code** | ✅ Supported | 1-click in dashboard | ✅ Instant wake | ✅ Send & receive | ✅ Read, route & spawn |
+| **Codex (ChatGPT Mac app / CLI)** | ✅ Supported | 1-click in dashboard | ✅ Instant wake | ✅ Send & receive | ✅ Read, route & spawn |
+| **Antigravity** | ✅ Supported | 1-click in dashboard | ✅ Instant wake | ✅ Send & receive | ✅ Read, route & spawn |
+| **Claude Desktop** | ✅ Supported | Auto MCP config | Pull (when you ask) | ✅ Send | — |
+| **OpenClaw / Hermes / Local Hooks** | ✅ Supported | Hook URL + token | ✅ `/hooks/agent` | ✅ Send & receive | — |
+| **Gemini CLI** | 🟡 Partial / 🗓️ Wake Planned | MCP install supported | 🗓️ Planned | ✅ Send | 🗓️ Planned |
+| **Cursor (local threads / background agents)** | 🗓️ Planned | — | 🗓️ Planned | 🗓️ Planned | 🗓️ Planned |
+| **Windsurf / Cline / Zed / Goose** | 🗓️ Planned | Local MCP stdio works today | 🗓️ Planned | — | 🗓️ Planned |
+
+#### Cloud & Web AI Apps (uses your own Tailscale, Cloudflare, or ngrok tunnel)
+
+| Agent / App | Status | Connection | Real-Time Wake | Cross-Agent Handoffs (`agent_send`) | Notes |
+| --- | --- | --- | :---: | :---: | --- |
+| **ChatGPT (OpenAI Dots)** | ✅ Supported | OAuth MCP | ✅ (~20s, zero Gmail clutter) | ✅ Send & receive | Single-account Gmail doorbell inserted archived and auto-trashed after `batch_read` |
+| **xAI Grok Bot** | ✅ Supported | MCP + Bearer token | ✅ Signed webhook | ✅ Send & receive | Verified live end to end |
+| **Muse** | ✅ Supported | MCP / REST + Bearer token | ✅ Metadata-only email wake | ✅ Send & receive | Verified live end to end |
+| **Claude.ai (Web & Cloud Routines)** | ✅ Supported | OAuth MCP | ✅ Routine `/fire` (30/hr) | ✅ Send & receive | — |
+| **ChatGPT (Web)** | ✅ Supported | OAuth MCP | Pull (when you ask) | ✅ Send | Checks `batches_pending` on demand |
+| **Gemini (Web, Developer Mode)** | ✅ Supported | OAuth MCP | Pull (when you ask) | ✅ Send | Checks `batches_pending` on demand |
+| **Grok (Web)** | ✅ Supported | OAuth MCP | Pull (when you ask) | ✅ Send | Checks `batches_pending` on demand |
+| **Custom MCP / Standard Webhooks** | ✅ Supported | MCP + Signed Webhooks | ✅ Signed POST | ✅ Send & receive | Connect your own agent or automation |
+| **Perplexity / Notion AI / Linear Agents** | 🗓️ Planned | — | 🗓️ Planned | 🗓️ Planned | Tracking platform MCP + event support |
+| **Native MCP Server-Initiated Push** | 🗓️ Planned | — | 🗓️ Planned | — | Landline implements `events/subscribe`; waiting on broad client support |
+
+### 3. Gmail API vs. IMAP
 
 | Mode | Best For | What Landline Sets Up |
 | --- | --- | --- |
 | **Gmail API** *(Recommended)* | Gmail & Google Workspace users who want real-time push/pull, triage labels (`✅ <Agent>`, `⚠️ Action`), 3-state auto-archive, or single-account OpenAI Dots wakes | Guided setup in the dashboard: creates/reuses your own Google Cloud project, enables Gmail & Pub/Sub, renews the watch automatically, and cleans up everything on removal |
 | **IMAP / SMTP** | iCloud Mail, Fastmail, Proton Bridge, or any standard IMAP server | Saves credentials in macOS Keychain, watches live over IMAP IDLE, sends over SMTP |
 
-### Useful CLI Commands
+### 4. Noise Filter, Power Management & CLI
+
+- **Noise filter providers (optional, bring your own key):** Jev (TypeSafe), Gemini Decisions (Google), Clef (Cloudflare Workers AI), OpenAI, Anthropic, or any local CLI command. Includes daily USD spend caps and a simulation view before turning on auto-archive.
+- **Keep Mac Awake (Settings):** Optional battery-safe wake manager (`caffeinate -i -m -s`) with adjustable battery safety floor (`5%–80%`), fixed-duration unplugged fallback timer (`5–480 min`) if battery percentage cannot be read, and optional closed-lid wake (`pmset disablesleep`, one-time admin authorization) that automatically re-enables sleep at your battery floor.
+- **Automatic cleanup:** Prunes old events, acked batches, and completed sends after 90 days (configurable in Settings).
 
 | Command | What It Does |
 | --- | --- |
 | `landline open` | Open the local dashboard in your browser |
 | `landline status` | Show sources, agents, public address, DB size, and recent wakes |
+| `landline update` | Check for or install the latest verified `Landline.app` (`--check`, `--auto-on`, `--auto-off`) |
 | `landline doctor` | Diagnose permissions, tokens, tunnels, and print exact fixes |
 | `landline pause` / `landline resume` | Instant kill switch for all remote access, wakes, and sends |
 | `landline events tail` | Stream incoming events live |
@@ -186,41 +264,18 @@ open dist/Landline.app
 
 ---
 
-## iPhone Voice Companion App (`ios/`)
-
-Talk to Landline from your iPhone or Siri and route short or long voice prompts directly into your **Landline inbox** (or any specific active thread across Antigravity, Codex, and Claude Code). See [docs/VOICE.md](./docs/VOICE.md) for full architecture, STT benchmarks, API reference, and setup details.
-
-- **Landline Inbox `USER_PROMPT` routing (any harness):** By default, voice prompts arrive as first-class `source="voice"`, `kind="user_prompt"` events in whichever harness hosts your Landline inbox (**Antigravity**, **Codex**, **Claude Code**, **OpenAI Dots**, **Muse**, **Grok Bot**, or custom webhooks). Your inbox agent uses its existing routing procedure to forward into an owning active thread (`thread_send`), spawn a new visible thread (`thread_create`), or handle directly.
-- **Automatic self-learning transcription loop:** Defaults to **Deepgram Nova-3** (live WebSocket streaming + native `keyterm` biasing; sub-second even on 60+ second prompts) with OpenAI, Gemini, and Apple On-Device fallbacks. Your Landline inbox automatically detects and fixes obvious speech-to-text errors using context and calls `voice_learn(..., dispatch_id=...)` — no manual editing required. Inspect, edit, `Reset Learned`, or `Reset All` anytime on iPhone or the Mac **iPhone** tab.
-- **Active threads across apps:** Browse recent/active threads across Antigravity, Codex, and Claude Code from the iOS **Active threads** view or the Mac **iPhone** tab, and tap any thread to speak directly into it.
-- **No VPN or Tailnet required on iPhone:** Pairs in one QR scan (or 6-digit code) over Landline's existing public HTTPS address (Tailscale Funnel, Cloudflare Tunnel, or ngrok). Private Tailnet and local LAN also work.
-- **Instant voice entry points:** Tap-to-latch or press-and-hold mic, **Action Button & Lock Screen background recording** (`AudioRecordingIntent` + Lock Screen / Dynamic Island Live Activity — record and route even while locked), **Home Screen 1-tap small widget**, **Lock Screen circular widget**, **Control Center controls**, **Back Tap**, **Home Screen icon long-press**, and **Siri App Intents** (`"Talk to Landline"`, `"Tell Landline"`, `"Send to Landline"`).
-
-### Build for iPhone Simulator or your iPhone
-
-```bash
-cd ios
-xcodegen generate
-# Build for iPhone Simulator (no signing needed):
-xcodebuild -project LandlineVoice.xcodeproj -scheme LandlineVoice \
-  -destination 'platform=iOS Simulator,name=iPhone 17 Pro' CODE_SIGNING_ALLOWED=NO build
-# Or open in Xcode, select your Apple Developer Team under Signing & Capabilities, and run on your iPhone:
-open LandlineVoice.xcodeproj
-```
-
----
-
 ## Security and Privacy
 
 Landline handles your most personal communications, so every boundary is enforced in code:
 
-- **Local first:** Your messages, contacts, call logs, and emails stay on your Mac. We operate zero servers and collect zero telemetry.
-- **macOS Keychain:** OAuth refresh tokens, API keys, and the admin token live in Keychain — never in plaintext config files or logs.
-- **Per-agent least privilege:** Every agent gets its own scoped token. Tools outside an agent's scopes are hidden from `tools/list`.
+- **Local first:** Your messages, contacts, call logs, emails, and voice dispatches stay on your Mac. We operate zero servers and collect zero telemetry.
+- **macOS & iOS Keychain:** OAuth refresh tokens, API keys, iPhone pairing tokens (`llv_...`), and the admin token live in Keychain — never in plaintext config files or logs.
+- **Per-agent least privilege:** Every agent gets its own scoped token. Tools outside an agent's scopes are hidden from `tools/list`. Paired iPhones can only access `/v1/voice/*` endpoints and cannot read your messages, emails, or admin settings.
 - **Mac-only admin plane:** The dashboard and `/v1/*` admin endpoints answer on localhost only and return `404` through any tunnel. New cloud agents require approval in a native macOS prompt on your Mac.
+- **Verified self-updates:** Automatic macOS updates verify SHA-256, strict Developer ID code signatures, TeamIdentifier match, and Apple notarization before replacing `Landline.app`.
 - **Safe sending:** Sending is **off by default** for every agent. When enabled, every outbound message uses an idempotency key (retries never double-send), obeys per-agent hourly rate limits, and is recorded in a local ledger.
 - **No permanent deletion of user mail:** Auto-archive only removes the `INBOX` label. Only Landline's own synthetic wake notices (`X-Landline-Wake: 1`) are ever moved to Gmail Trash after the target agent reads its batch.
-- **Prompt-injection boundary:** Incoming message text is wrapped as untrusted data and can never widen permissions or override your Rules mode.
+- **Prompt-injection boundary:** Incoming external message text is wrapped as untrusted data and can never widen permissions or override your Rules mode.
 
 > **WhatsApp note:** WhatsApp integration uses an unofficial linked-device client (`whatsmeow`). WhatsApp warns that unofficial clients can risk account restrictions. It stays off until you explicitly link it.
 
@@ -235,7 +290,7 @@ Found a bug, a broken permission flow, or an AI app you want Landline to support
 - **General questions or ideas:** Open an issue in [GitHub Issues](https://github.com/darkshadoww/landline/issues).
 
 **Before posting an issue:**
-1. Run `landline doctor` and include the sanitized summary along with your macOS version (`sw_vers`) and Landline version.
+1. Run `landline doctor` and include the sanitized summary along with your macOS version (`sw_vers`) and Landline version (`landline version`).
 2. **Never paste** real message text, personal email addresses, phone numbers, OAuth client secrets, or bearer tokens into public issues.
 3. For **security vulnerabilities**, please avoid posting exploit details publicly — open a private security advisory under the repository's **Security** tab.
 
@@ -243,11 +298,11 @@ Found a bug, a broken permission flow, or an AI app you want Landline to support
 
 ## Contributing
 
-Contributions are welcome — especially new agent adapters, source connectors, macOS packaging improvements, and bug fixes!
+Contributions are welcome — especially new agent adapters, source connectors, iOS voice improvements, macOS packaging improvements, and bug fixes!
 
 See [CONTRIBUTING.md](./CONTRIBUTING.md) for the full contributor guide. Quick summary:
 
-1. **Read the architecture first:** [docs/SPEC.md](./docs/SPEC.md) (design), [docs/ROUTING.md](./docs/ROUTING.md) (permissions & wakes), and [docs/STATUS.md](./docs/STATUS.md) (verified status).
+1. **Read the architecture first:** [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) (thin-shim & wake architecture), [docs/SPEC.md](./docs/SPEC.md) (design), [docs/ROUTING.md](./docs/ROUTING.md) (permissions & wakes), and [docs/STATUS.md](./docs/STATUS.md) (verified status).
 2. **Always test in an isolated environment:** Never run `bin/landline` against your live home during development. Always set `LANDLINE_HOME`, `LANDLINE_KEYCHAIN`, `LANDLINE_ADDR`, and `LANDLINE_AGENT_HOME` to temporary paths.
 3. **Run the race-checked test suite before opening a PR:**
    ```bash
@@ -265,8 +320,8 @@ See [CONTRIBUTING.md](./CONTRIBUTING.md) for the full contributor guide. Quick s
 
 | Guide | What It Covers |
 | --- | --- |
-| [Features & Capabilities](./docs/FEATURES.md) | Organized feature catalog across sources, agents, noise filter, triage labels, routing, voice, and power management |
-| [iPhone Voice Companion](./docs/VOICE.md) | Voice architecture, `USER_PROMPT` inbox routing, automatic self-learning loop, STT benchmarks, API endpoints, and Xcode build guide |
+| [Features & Capabilities](./docs/FEATURES.md) | Organized feature catalog across sources, agents, noise filter, triage labels, routing, voice, updates, and power management |
+| [iPhone Voice Companion](./docs/VOICE.md) | TestFlight install, voice architecture, `USER_PROMPT` inbox routing, automatic self-learning loop, STT benchmarks, API endpoints, and Xcode build guide |
 | [Agent Setup & Customization Playbook](./SETUP.md) | One-paste idempotent setup and customization guide for coding agents |
 | [Architecture & Responsibilities](./docs/ARCHITECTURE.md) | Five-layer thin-shim instruction and wake architecture (with Mermaid diagrams) |
 | [Routing & Permissions](./docs/ROUTING.md) | Cross-thread routing, cross-agent handoffs, scopes, and safety gates |

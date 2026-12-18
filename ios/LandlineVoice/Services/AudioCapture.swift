@@ -105,7 +105,12 @@ final class AudioCapture: @unchecked Sendable {
 
     private func configureSession() throws {
         let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.record, mode: .default, options: [.allowBluetoothHFP])
+        #if compiler(>=6.2)
+        let btOption: AVAudioSession.CategoryOptions = .allowBluetoothHFP
+        #else
+        let btOption: AVAudioSession.CategoryOptions = .allowBluetooth
+        #endif
+        try session.setCategory(.record, mode: .default, options: [btOption])
         try? session.setAllowHapticsAndSystemSoundsDuringRecording(true)
     }
 

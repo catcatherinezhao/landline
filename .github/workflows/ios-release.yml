@@ -1,0 +1,248 @@
+name: iOS Build & TestFlight Release
+
+on:
+  pull_request:
+    paths:
+      - "ios/**"
+      - ".github/workflows/ios-release.yml"
+  push:
+    branches: [main]
+    paths:
+      - "ios/**"
+      - ".github/workflows/ios-release.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ios-release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ios-build-check:
+    name: Build iOS App (Simulator) & Verify Intents
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Build iOS Simulator target
+        working-directory: ios
+        run: |
+          xcodebuild \
+            -project LandlineVoice.xcodeproj \
+            -scheme LandlineVoice \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/ios-sim" \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Verify Quick Record AppIntents metadata
+        run: |
+          python3 - <<'PY'
+          import json, sys, os
+          p = os.path.join(os.environ["RUNNER_TEMP"], "ios-sim/Build/Products/Debug-iphonesimulator/LandlineVoice.app/Metadata.appintents/extract.actionsdata")
+          data = json.load(open(p))
+          rv = data["actions"].get("RecordVoiceIntent", {})
+          protos = set(rv.get("systemProtocols", []))
+          need = {"com.apple.link.systemProtocol.SessionStarting", "com.apple.link.systemProtocol.AudioRecording"}
+          missing = need - protos
+          if missing:
+              print("ERROR: RecordVoiceIntent missing protocols:", missing)
+              sys.exit(1)
+          print("OK: RecordVoiceIntent protocols =", sorted(protos))
+          PY
+
+  testflight-upload:
+    name: Archive & Upload to TestFlight (Auto-Updates)
+    needs: ios-build-check
+    if: github.event_name != 'pull_request' && vars.APPLE_IOS_TEAM_ID != '' && vars.APPLE_IOS_BUNDLE_ID != ''
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Verify App Store Connect API secrets
+        env:
+          HAS_KEY: ${{ secrets.APPLE_ASC_KEY_P8_BASE64 != '' }}
+          HAS_KEY_ID: ${{ secrets.APPLE_ASC_KEY_ID != '' }}
+          HAS_ISSUER: ${{ secrets.APPLE_ASC_ISSUER_ID != '' }}
+        run: |
+          if [[ "$HAS_KEY" != "true" || "$HAS_KEY_ID" != "true" || "$HAS_ISSUER" != "true" ]]; then
+            echo "::error::Missing App Store Connect API secrets (APPLE_ASC_KEY_P8_BASE64, APPLE_ASC_KEY_ID, APPLE_ASC_ISSUER_ID)."
+            exit 1
+          fi
+
+      - name: Configure iOS signing and build number
+        env:
+          APPLE_IOS_TEAM_ID: ${{ vars.APPLE_IOS_TEAM_ID }}
+          APPLE_IOS_BUNDLE_ID: ${{ vars.APPLE_IOS_BUNDLE_ID }}
+          APPLE_ASC_KEY_P8_BASE64: ${{ secrets.APPLE_ASC_KEY_P8_BASE64 }}
+          APPLE_IOS_DIST_CERT_P12_BASE64: ${{ secrets.APPLE_IOS_DIST_CERT_P12_BASE64 }}
+          APPLE_IOS_DIST_CERT_PASSWORD: ${{ secrets.APPLE_IOS_DIST_CERT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          BUILD_NUM=$((GITHUB_RUN_NUMBER + 10))
+          echo "BUILD_NUM=${BUILD_NUM}" >> "$GITHUB_ENV"
+          cat > ios/Config/Local.xcconfig <<EOF
+          DEVELOPMENT_TEAM = ${APPLE_IOS_TEAM_ID}
+          LL_BUNDLE_ID = ${APPLE_IOS_BUNDLE_ID}
+          CURRENT_PROJECT_VERSION = ${BUILD_NUM}
+          EOF
+
+          ASC_KEY_PATH="$RUNNER_TEMP/AuthKey.p8"
+          printf '%s' "$APPLE_ASC_KEY_P8_BASE64" | base64 --decode > "$ASC_KEY_PATH"
+          chmod 600 "$ASC_KEY_PATH"
+          echo "ASC_KEY_PATH=$ASC_KEY_PATH" >> "$GITHUB_ENV"
+
+          # Optional: import an Apple Distribution certificate if provided; otherwise xcodebuild cloud-signs via ASC key.
+          if [[ -n "$APPLE_IOS_DIST_CERT_P12_BASE64" ]]; then
+            KEYCHAIN_PATH="$RUNNER_TEMP/ios-dist.keychain-db"
+            KEYCHAIN_PASS="$(openssl rand -hex 24)"
+            CERT_PATH="$RUNNER_TEMP/ios-dist.p12"
+            printf '%s' "$APPLE_IOS_DIST_CERT_P12_BASE64" | base64 --decode > "$CERT_PATH"
+            chmod 600 "$CERT_PATH"
+            security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+            security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            security import "$CERT_PATH" -P "$APPLE_IOS_DIST_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            security list-keychains -d user -s "$KEYCHAIN_PATH" login.keychain-db
+            security default-keychain -s "$KEYCHAIN_PATH"
+            echo "KEYCHAIN_PATH=$KEYCHAIN_PATH" >> "$GITHUB_ENV"
+            rm -f "$CERT_PATH"
+          fi
+
+      - name: Generate Xcode project
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Archive & upload to TestFlight
+        env:
+          APPLE_ASC_KEY_ID: ${{ secrets.APPLE_ASC_KEY_ID }}
+          APPLE_ASC_ISSUER_ID: ${{ secrets.APPLE_ASC_ISSUER_ID }}
+          APPLE_IOS_TEAM_ID: ${{ vars.APPLE_IOS_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          ARCHIVE_PATH="$RUNNER_TEMP/LandlineVoice.xcarchive"
+          EXPORT_PLIST="$RUNNER_TEMP/ExportOptions.plist"
+          cat > "$EXPORT_PLIST" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>teamID</key><string>${APPLE_IOS_TEAM_ID}</string>
+          </dict></plist>
+          EOF
+
+          xcodebuild archive \
+            -project ios/LandlineVoice.xcodeproj \
+            -scheme LandlineVoice \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$ARCHIVE_PATH" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$ASC_KEY_PATH" \
+            -authenticationKeyID "$APPLE_ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$APPLE_ASC_ISSUER_ID"
+
+          xcodebuild -exportArchive \
+            -archivePath "$ARCHIVE_PATH" \
+            -exportOptionsPlist "$EXPORT_PLIST" \
+            -exportPath "$RUNNER_TEMP/export" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$ASC_KEY_PATH" \
+            -authenticationKeyID "$APPLE_ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$APPLE_ASC_ISSUER_ID"
+
+      - name: Distribute build to Public Beta TestFlight group
+        if: vars.APPLE_IOS_APP_ID != '' && vars.APPLE_IOS_BETA_GROUP_ID != ''
+        env:
+          APPLE_ASC_KEY_ID: ${{ secrets.APPLE_ASC_KEY_ID }}
+          APPLE_ASC_ISSUER_ID: ${{ secrets.APPLE_ASC_ISSUER_ID }}
+          APPLE_IOS_APP_ID: ${{ vars.APPLE_IOS_APP_ID }}
+          APPLE_IOS_BETA_GROUP_ID: ${{ vars.APPLE_IOS_BETA_GROUP_ID }}
+        run: |
+          python3 - <<'PY'
+          import base64, json, os, subprocess, time, urllib.error, urllib.request
+
+          key_id = os.environ["APPLE_ASC_KEY_ID"]
+          issuer_id = os.environ["APPLE_ASC_ISSUER_ID"]
+          app_id = os.environ["APPLE_IOS_APP_ID"]
+          group_id = os.environ["APPLE_IOS_BETA_GROUP_ID"]
+          build_num = os.environ["BUILD_NUM"]
+          kp = os.environ["ASC_KEY_PATH"]
+
+          def b64u(b): return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+          def token():
+              hdr = b64u(json.dumps({"alg": "ES256", "kid": key_id, "typ": "JWT"}, separators=(",", ":")).encode())
+              pay = b64u(json.dumps({"iss": issuer_id, "iat": int(time.time()) - 10, "exp": int(time.time()) + 600, "aud": "appstoreconnect-v1"}, separators=(",", ":")).encode())
+              der = subprocess.check_output(["/usr/bin/openssl", "dgst", "-sha256", "-sign", kp], input=f"{hdr}.{pay}".encode())
+              idx = 2 if der[1] < 0x80 else 2 + (der[1] & 0x7f)
+              rlen = der[idx + 1]; r = int.from_bytes(der[idx + 2:idx + 2 + rlen], "big")
+              idx += 2 + rlen; slen = der[idx + 1]; s = int.from_bytes(der[idx + 2:idx + 2 + slen], "big")
+              return f"{hdr}.{pay}.{b64u(r.to_bytes(32, 'big') + s.to_bytes(32, 'big'))}"
+
+          def api(method, path, body=None):
+              data = json.dumps(body).encode() if body is not None else None
+              req = urllib.request.Request("https://api.appstoreconnect.apple.com" + path, data=data, method=method,
+                  headers={"Authorization": "Bearer " + token(), "Content-Type": "application/json"})
+              try:
+                  with urllib.request.urlopen(req, timeout=20) as resp:
+                      raw = resp.read().decode()
+                      return resp.status, (json.loads(raw) if raw else {})
+              except urllib.error.HTTPError as e:
+                  return e.code, json.loads(e.read().decode() or "{}")
+
+          build_id = None
+          for attempt in range(40):
+              code, res = api("GET", f"/v1/builds?filter[app]={app_id}&filter[version]={build_num}&limit=5")
+              rows = res.get("data", []) if code == 200 else []
+              if rows:
+                  state = rows[0]["attributes"].get("processingState", "")
+                  print(f"attempt {attempt + 1}: build {build_num} state={state}", flush=True)
+                  if state == "VALID":
+                      build_id = rows[0]["id"]
+                      break
+                  if state in ("FAILED", "INVALID"):
+                      raise SystemExit(f"Build {build_num} failed processing: {state}")
+              else:
+                  print(f"attempt {attempt + 1}: waiting for build {build_num} to appear...", flush=True)
+              time.sleep(15)
+
+          if not build_id:
+              print("Build still processing after 10 minutes; TestFlight will finish processing in App Store Connect.")
+              raise SystemExit(0)
+
+          c1, r1 = api("POST", f"/v1/betaGroups/{group_id}/relationships/builds", {
+              "data": [{"type": "builds", "id": build_id}]
+          })
+          print("Attach build to Public Beta group ->", c1)
+          c2, r2 = api("POST", "/v1/betaAppReviewSubmissions", {
+              "data": {
+                  "type": "betaAppReviewSubmissions",
+                  "relationships": {"build": {"data": {"type": "builds", "id": build_id}}}
+              }
+          })
+          print("Submit for Beta App Review ->", c2)
+          PY
+
+      - name: Clean up signing artifacts
+        if: always()
+        run: |
+          if [[ -n "${KEYCHAIN_PATH:-}" && -f "$KEYCHAIN_PATH" ]]; then
+            security delete-keychain "$KEYCHAIN_PATH" || true
+          fi
+          rm -f "${ASC_KEY_PATH:-}" ios/Config/Local.xcconfig

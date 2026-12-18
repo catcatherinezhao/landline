@@ -824,6 +824,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         let menu = NSMenu()
         menu.addItem(withTitle: "Open Landline", action: #selector(open), keyEquivalent: "o").target = self
         menu.addItem(withTitle: "Permissions…", action: #selector(openPermissions), keyEquivalent: ",").target = self
+        menu.addItem(withTitle: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "u").target = self
         menu.addItem(withTitle: "Send Test Event", action: #selector(test), keyEquivalent: "t").target = self
         pauseItem.target = self
         menu.addItem(pauseItem) // the kill switch
@@ -950,6 +951,58 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
     @objc func openPermissions() {
         ensurePermsController().show()
+    }
+
+    @objc func checkForUpdates() {
+        DispatchQueue.global().async {
+            let (code, json) = self.daemon.request(method: "POST", path: "/v1/update/check", body: [:], timeout: 20)
+            DispatchQueue.main.async {
+                NSApp.activate(ignoringOtherApps: true)
+                let alert = NSAlert()
+                alert.messageText = "Landline Updates"
+                guard code == 200, let st = json?["status"] as? [String: Any] else {
+                    let msg = (json?["error"] as? String) ?? "Could not reach the update server."
+                    alert.informativeText = msg
+                    alert.alertStyle = .warning
+                    alert.addButton(withTitle: "OK")
+                    alert.runModal()
+                    return
+                }
+                let avail = (st["update_available"] as? Bool) ?? false
+                let curVer = (st["current_version"] as? String) ?? ""
+                let curCommit = (st["current_commit"] as? String) ?? ""
+                let latest = st["latest"] as? [String: Any]
+                let newVer = (latest?["version"] as? String) ?? curVer
+                let newCommit = String(((latest?["commit"] as? String) ?? "").prefix(7))
+                if avail {
+                    alert.informativeText = "Landline v\(newVer) (\(newCommit)) is ready. Installed: v\(curVer) (\(String(curCommit.prefix(7))))."
+                    alert.alertStyle = .informational
+                    alert.addButton(withTitle: "Install & Restart")
+                    alert.addButton(withTitle: "Later")
+                    if alert.runModal() == .alertFirstButtonReturn {
+                        DispatchQueue.global().async {
+                            let (icode, ijson) = self.daemon.request(method: "POST", path: "/v1/update/install", body: [:], timeout: 120)
+                            if icode != 200 {
+                                DispatchQueue.main.async {
+                                    let errAlert = NSAlert()
+                                    errAlert.messageText = "Update Failed"
+                                    errAlert.informativeText = (ijson?["error"] as? String) ?? "Could not install the update."
+                                    errAlert.alertStyle = .warning
+                                    errAlert.addButton(withTitle: "OK")
+                                    errAlert.runModal()
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    let reason = (st["update_reason"] as? String) ?? "up to date"
+                    alert.informativeText = "Landline v\(curVer) (\(String(curCommit.prefix(7)))) is \(reason)."
+                    alert.alertStyle = .informational
+                    alert.addButton(withTitle: "OK")
+                    alert.runModal()
+                }
+            }
+        }
     }
 
     private func isLandlineURL(_ url: URL?) -> Bool {

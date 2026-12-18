@@ -24,6 +24,7 @@ struct SettingsView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.llMetrics) private var metrics
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.openURL) private var openURL
     private let model: SettingsModel
     @State private var sheet: SheetKind?
     @State private var reset: ResetKind?
@@ -297,6 +298,30 @@ struct SettingsView: View {
                         .font(.system(size: 15))
                         .foregroundStyle(LLColor.dim)
                         .lineLimit(1)
+                }
+                DashedDivider()
+                if model.updateAvailable, let url = model.updateURL {
+                    Button {
+                        openURL(url)
+                    } label: {
+                        SettingsRow(title: "Update") {
+                            HStack(spacing: 5) {
+                                Text("Available")
+                                    .font(.system(size: 15, weight: .medium))
+                                Image(systemName: "arrow.up.right")
+                                    .font(.system(size: 11, weight: .bold))
+                            }
+                            .foregroundStyle(LLColor.amberText)
+                        }
+                    }
+                    .buttonStyle(RowPressStyle())
+                } else {
+                    SettingsRow(title: "Version") {
+                        Text("\(model.appVersion) (\(model.appBuild))")
+                            .font(.system(size: 13, design: .monospaced))
+                            .foregroundStyle(LLColor.dim)
+                            .lineLimit(1)
+                    }
                 }
                 DashedDivider()
                 Button {

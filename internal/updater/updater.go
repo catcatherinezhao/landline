@@ -1,0 +1,653 @@
+// Package updater checks GitHub Releases for newer Landline builds, verifies SHA-256 and
+// Developer ID code signatures, atomically swaps Landline.app, and relaunches the app and daemon.
+package updater
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/delty/landline/internal/osx"
+	"github.com/delty/landline/internal/store"
+)
+
+const (
+	DefaultManifestURL = "https://github.com/darkshadoww/landline/releases/latest/download/latest.json"
+	maxManifestBytes   = 1 << 20   // 1 MiB
+	maxArchiveBytes    = 250 << 20 // 250 MiB
+	checkInterval      = 6 * time.Hour
+	startupDelay       = 30 * time.Second
+)
+
+type IOSManifest struct {
+	Version       string `json:"version"`
+	Build         string `json:"build"`
+	Commit        string `json:"commit"`
+	TestFlightURL string `json:"testflight_url,omitempty"`
+	ReleaseURL    string `json:"release_url,omitempty"`
+}
+
+type Manifest struct {
+	Version     string      `json:"version"`
+	Commit      string      `json:"commit"`
+	PublishedAt string      `json:"published_at"`
+	ZipURL      string      `json:"zip_url"`
+	DMGURL      string      `json:"dmg_url"`
+	SHA256      string      `json:"sha256"`
+	ReleaseURL  string      `json:"release_url"`
+	IOS         IOSManifest `json:"ios"`
+}
+
+type Status struct {
+	CurrentVersion  string    `json:"current_version"`
+	CurrentCommit   string    `json:"current_commit"`
+	BuildTime       string    `json:"build_time,omitempty"`
+	AppBundle       string    `json:"app_bundle,omitempty"`
+	CanSelfUpdate   bool      `json:"can_self_update"`
+	AutoUpdate      bool      `json:"auto_update"`
+	State           string    `json:"state"` // idle | checking | downloading | installing | restarting | error
+	LastCheck       string    `json:"last_check,omitempty"`
+	LastError       string    `json:"last_error,omitempty"`
+	UpdateAvailable bool      `json:"update_available"`
+	UpdateReason    string    `json:"update_reason"`
+	Latest          *Manifest `json:"latest,omitempty"`
+}
+
+type Manager struct {
+	S         *store.Store
+	Version   string
+	Commit    string
+	BuildTime string
+	// OnRestart overrides the detached relaunch helper in tests.
+	OnRestart func(appPath string)
+
+	mu         sync.Mutex
+	state      string
+	lastError  string
+	lastCheck  string
+	latest     *Manifest
+	installing bool
+}
+
+func New(s *store.Store, version, commit, buildTime string) *Manager {
+	m := &Manager{
+		S:         s,
+		Version:   strings.TrimSpace(version),
+		Commit:    strings.TrimSpace(commit),
+		BuildTime: strings.TrimSpace(buildTime),
+		state:     "idle",
+	}
+	if s != nil {
+		m.lastCheck = s.Get("update.last_check")
+		var cached Manifest
+		if s.GetJSON("update.latest_json", &cached) && cached.Version != "" {
+			m.latest = &cached
+		}
+	}
+	return m
+}
+
+func ManifestURL() string {
+	if u := strings.TrimSpace(os.Getenv("LANDLINE_UPDATE_MANIFEST_URL")); u != "" {
+		return u
+	}
+	return DefaultManifestURL
+}
+
+// AppBundlePath returns the .app bundle containing the current executable, or LANDLINE_APP_BUNDLE if set.
+func AppBundlePath() string {
+	if p := strings.TrimSpace(os.Getenv("LANDLINE_APP_BUNDLE")); p != "" {
+		if st, err := os.Stat(p); err == nil && st.IsDir() {
+			return p
+		}
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	if realExe, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = realExe
+	}
+	// Expect <App>.app/Contents/MacOS/<bin>
+	dir := filepath.Dir(exe)
+	if filepath.Base(dir) != "MacOS" {
+		return ""
+	}
+	contents := filepath.Dir(dir)
+	if filepath.Base(contents) != "Contents" {
+		return ""
+	}
+	bundle := filepath.Dir(contents)
+	if !strings.HasSuffix(bundle, ".app") {
+		return ""
+	}
+	return bundle
+}
+
+func (m *Manager) AutoUpdateEnabled() bool {
+	if m.S != nil {
+		switch m.S.Get("updates.auto") {
+		case "1", "true":
+			return true
+		case "0", "false":
+			return false
+		}
+	}
+	// Default ON for installed Landline.app bundles; OFF for standalone dev binaries.
+	return AppBundlePath() != ""
+}
+
+func (m *Manager) SetAutoUpdate(on bool) {
+	if m.S == nil {
+		return
+	}
+	if on {
+		m.S.Set("updates.auto", "1")
+	} else {
+		m.S.Set("updates.auto", "0")
+	}
+}
+
+func (m *Manager) Status() Status {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.statusLocked()
+}
+
+func (m *Manager) statusLocked() Status {
+	bundle := AppBundlePath()
+	canSelf := bundle != ""
+	if !canSelf {
+		if st, err := os.Stat("/Applications/Landline.app"); err == nil && st.IsDir() {
+			bundle = "/Applications/Landline.app"
+			canSelf = true
+		}
+	}
+	st := Status{
+		CurrentVersion: m.Version,
+		CurrentCommit:  m.Commit,
+		BuildTime:      m.BuildTime,
+		AppBundle:      bundle,
+		CanSelfUpdate:  canSelf,
+		AutoUpdate:     m.AutoUpdateEnabled(),
+		State:          m.state,
+		LastCheck:      m.lastCheck,
+		LastError:      m.lastError,
+		UpdateReason:   "not checked yet",
+	}
+	if m.latest != nil {
+		cp := *m.latest
+		st.Latest = &cp
+		avail, reason := Compare(m.Version, m.Commit, &cp)
+		st.UpdateAvailable = avail
+		st.UpdateReason = reason
+	}
+	return st
+}
+
+// Compare reports whether manifest m is newer than curVersion/curCommit.
+func Compare(curVersion, curCommit string, m *Manifest) (bool, string) {
+	if m == nil || strings.TrimSpace(m.Version) == "" {
+		return false, "no release metadata"
+	}
+	cmp := cmpSemver(m.Version, curVersion)
+	if cmp > 0 {
+		return true, fmt.Sprintf("version %s available", m.Version)
+	}
+	if cmp < 0 {
+		return false, "ahead of published release"
+	}
+	cc := normalizeCommit(curCommit)
+	rc := normalizeCommit(m.Commit)
+	if cc != "" && rc != "" && !sameCommit(cc, rc) {
+		return true, fmt.Sprintf("newer build (%s) available", shortSHA(rc))
+	}
+	return false, "up to date"
+}
+
+func normalizeCommit(c string) string {
+	c = strings.ToLower(strings.TrimSpace(c))
+	if c == "" || c == "dev" || c == "unknown" || c == "none" {
+		return ""
+	}
+	return c
+}
+
+func sameCommit(a, b string) bool {
+	return a == b || strings.HasPrefix(a, b) || strings.HasPrefix(b, a)
+}
+
+func shortSHA(c string) string {
+	if len(c) > 7 {
+		return c[:7]
+	}
+	return c
+}
+
+func cmpSemver(a, b string) int {
+	pa := parseSemver(a)
+	pb := parseSemver(b)
+	for i := 0; i < 3; i++ {
+		if pa[i] > pb[i] {
+			return 1
+		}
+		if pa[i] < pb[i] {
+			return -1
+		}
+	}
+	return 0
+}
+
+func parseSemver(s string) [3]int {
+	s = strings.TrimPrefix(strings.TrimSpace(s), "v")
+	if idx := strings.IndexAny(s, "-+"); idx >= 0 {
+		s = s[:idx]
+	}
+	parts := strings.Split(s, ".")
+	var out [3]int
+	for i := 0; i < 3 && i < len(parts); i++ {
+		n, _ := strconv.Atoi(parts[i])
+		out[i] = n
+	}
+	return out
+}
+
+// Check fetches latest.json from GitHub Releases and updates the cached state.
+func (m *Manager) Check(ctx context.Context) (Status, error) {
+	m.mu.Lock()
+	if m.installing {
+		st := m.statusLocked()
+		m.mu.Unlock()
+		return st, nil
+	}
+	m.state = "checking"
+	m.lastError = ""
+	m.mu.Unlock()
+
+	manifest, err := fetchManifest(ctx, ManifestURL(), m.Version)
+	now := store.Now()
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.lastCheck = now
+	if err != nil {
+		m.state = "error"
+		m.lastError = err.Error()
+		return m.statusLocked(), err
+	}
+	m.latest = manifest
+	m.state = "idle"
+	m.lastError = ""
+	if m.S != nil {
+		m.S.Set("update.last_check", now)
+		m.S.SetJSON("update.latest_json", manifest)
+	}
+	return m.statusLocked(), nil
+}
+
+func fetchManifest(ctx context.Context, rawURL, version string) (*Manifest, error) {
+	if err := validateDownloadURL(rawURL); err != nil {
+		return nil, err
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", "Landline/"+version)
+	resp, err := (&http.Client{Timeout: 15 * time.Second}).Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("could not reach update server: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return nil, fmt.Errorf("update manifest returned HTTP %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxManifestBytes))
+	if err != nil {
+		return nil, fmt.Errorf("could not read update manifest: %w", err)
+	}
+	var man Manifest
+	if err := json.Unmarshal(body, &man); err != nil {
+		return nil, fmt.Errorf("invalid update manifest JSON: %w", err)
+	}
+	if strings.TrimSpace(man.Version) == "" {
+		return nil, fmt.Errorf("update manifest missing version")
+	}
+	return &man, nil
+}
+
+func validateDownloadURL(raw string) error {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return fmt.Errorf("invalid update URL: %w", err)
+	}
+	scheme := strings.ToLower(u.Scheme)
+	host := strings.ToLower(u.Hostname())
+	if scheme == "https" {
+		return nil
+	}
+	if scheme == "http" && (host == "127.0.0.1" || host == "localhost") {
+		return nil
+	}
+	return fmt.Errorf("update URL must use https (got %q)", raw)
+}
+
+// Install downloads, SHA-256 checks, codesign verifies, atomically swaps Landline.app, and relaunches.
+func (m *Manager) Install(ctx context.Context, targetOverride string) (Status, error) {
+	m.mu.Lock()
+	if m.installing {
+		st := m.statusLocked()
+		m.mu.Unlock()
+		return st, fmt.Errorf("an update is already in progress")
+	}
+	m.installing = true
+	m.state = "checking"
+	m.lastError = ""
+	cached := m.latest
+	m.mu.Unlock()
+
+	failInstall := func(err error) (Status, error) {
+		m.mu.Lock()
+		m.installing = false
+		m.state = "error"
+		m.lastError = err.Error()
+		st := m.statusLocked()
+		m.mu.Unlock()
+		if m.S != nil {
+			m.S.Log("warn", "update", "update failed", map[string]any{"error": err.Error()})
+		}
+		return st, err
+	}
+
+	target := strings.TrimSpace(targetOverride)
+	if target == "" {
+		target = AppBundlePath()
+	}
+	if target == "" {
+		if st, err := os.Stat("/Applications/Landline.app"); err == nil && st.IsDir() {
+			target = "/Applications/Landline.app"
+		}
+	}
+	if target == "" || !strings.HasSuffix(target, ".app") {
+		return failInstall(fmt.Errorf("no installed Landline.app bundle found to update; install Landline.app in /Applications first"))
+	}
+
+	man := cached
+	if man == nil || man.ZipURL == "" {
+		fresh, err := fetchManifest(ctx, ManifestURL(), m.Version)
+		if err != nil {
+			return failInstall(err)
+		}
+		man = fresh
+		m.mu.Lock()
+		m.latest = man
+		m.lastCheck = store.Now()
+		m.mu.Unlock()
+		if m.S != nil {
+			m.S.Set("update.last_check", store.Now())
+			m.S.SetJSON("update.latest_json", man)
+		}
+	}
+	if err := validateDownloadURL(man.ZipURL); err != nil {
+		return failInstall(err)
+	}
+	wantSHA := strings.ToLower(strings.TrimSpace(man.SHA256))
+	if len(wantSHA) != 64 {
+		return failInstall(fmt.Errorf("update manifest is missing a valid SHA-256 checksum"))
+	}
+
+	m.mu.Lock()
+	m.state = "downloading"
+	m.mu.Unlock()
+
+	tmpDir, err := os.MkdirTemp("", "landline-update-*")
+	if err != nil {
+		return failInstall(fmt.Errorf("could not create temp directory: %w", err))
+	}
+	defer os.RemoveAll(tmpDir)
+
+	zipPath := filepath.Join(tmpDir, "Landline.zip")
+	gotSHA, err := downloadAndHash(ctx, man.ZipURL, zipPath, m.Version)
+	if err != nil {
+		return failInstall(err)
+	}
+	if gotSHA != wantSHA {
+		return failInstall(fmt.Errorf("checksum mismatch: expected %s, got %s", wantSHA[:12], gotSHA[:12]))
+	}
+
+	m.mu.Lock()
+	m.state = "installing"
+	m.mu.Unlock()
+
+	extractDir := filepath.Join(tmpDir, "extract")
+	if err := os.MkdirAll(extractDir, 0o755); err != nil {
+		return failInstall(err)
+	}
+	if out, err := exec.CommandContext(ctx, "/usr/bin/ditto", "-x", "-k", zipPath, extractDir).CombinedOutput(); err != nil {
+		return failInstall(fmt.Errorf("could not extract update archive: %s", strings.TrimSpace(string(out))))
+	}
+	stagedApp := filepath.Join(extractDir, "Landline.app")
+	if st, err := os.Stat(stagedApp); err != nil || !st.IsDir() {
+		return failInstall(fmt.Errorf("update archive did not contain Landline.app"))
+	}
+
+	if err := verifyBundleSignature(stagedApp, target); err != nil {
+		return failInstall(err)
+	}
+
+	if err := atomicSwapBundle(stagedApp, target); err != nil {
+		return failInstall(err)
+	}
+
+	m.mu.Lock()
+	m.installing = false
+	m.state = "restarting"
+	m.lastError = ""
+	st := m.statusLocked()
+	m.mu.Unlock()
+
+	if m.S != nil {
+		m.S.Set("update.last_installed_version", man.Version)
+		m.S.Set("update.last_installed_commit", man.Commit)
+		m.S.Log("info", "update", "installed update", map[string]any{"version": man.Version, "commit": shortSHA(man.Commit)})
+	}
+
+	if m.OnRestart != nil {
+		m.OnRestart(target)
+	} else {
+		scheduleRelaunch(target)
+	}
+	return st, nil
+}
+
+func downloadAndHash(ctx context.Context, rawURL, dstPath, version string) (string, error) {
+	reqCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("User-Agent", "Landline/"+version)
+	resp, err := (&http.Client{Timeout: 2 * time.Minute}).Do(req)
+	if err != nil {
+		return "", fmt.Errorf("download failed: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return "", fmt.Errorf("download returned HTTP %d", resp.StatusCode)
+	}
+	f, err := os.OpenFile(dstPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	limited := io.LimitReader(resp.Body, maxArchiveBytes+1)
+	n, err := io.Copy(io.MultiWriter(f, h), limited)
+	if err != nil {
+		return "", fmt.Errorf("download interrupted: %w", err)
+	}
+	if n > maxArchiveBytes {
+		return "", fmt.Errorf("update archive exceeds safety limit (%d MB)", maxArchiveBytes>>20)
+	}
+	if err := f.Close(); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+func verifyBundleSignature(stagedApp, currentApp string) error {
+	if out, err := exec.Command("/usr/bin/codesign", "--verify", "--deep", "--strict", stagedApp).CombinedOutput(); err != nil {
+		return fmt.Errorf("update signature invalid: %s", strings.TrimSpace(string(out)))
+	}
+	curTeam := teamIdentifier(currentApp)
+	if curTeam != "" {
+		newTeam := teamIdentifier(stagedApp)
+		if newTeam != curTeam {
+			return fmt.Errorf("update signing team mismatch (installed=%s, downloaded=%s)", curTeam, newTeam)
+		}
+		if os.Getenv("LANDLINE_SKIP_SPCTL") != "1" {
+			if out, err := exec.Command("/usr/sbin/spctl", "--assess", "--type", "execute", stagedApp).CombinedOutput(); err != nil {
+				return fmt.Errorf("update failed Apple notarization check: %s", strings.TrimSpace(string(out)))
+			}
+		}
+	}
+	return nil
+}
+
+func teamIdentifier(appPath string) string {
+	if appPath == "" {
+		return ""
+	}
+	if _, err := os.Stat(appPath); err != nil {
+		return ""
+	}
+	out, err := exec.Command("/usr/bin/codesign", "-dv", "--verbose=2", appPath).CombinedOutput()
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		if strings.HasPrefix(line, "TeamIdentifier=") {
+			v := strings.TrimSpace(strings.TrimPrefix(line, "TeamIdentifier="))
+			if v != "" && v != "not set" {
+				return v
+			}
+		}
+	}
+	return ""
+}
+
+// atomicSwapBundle copies stagedApp onto the same filesystem as target, then swaps via rename.
+func atomicSwapBundle(stagedApp, target string) error {
+	parent := filepath.Dir(target)
+	pid := strconv.Itoa(os.Getpid())
+	sameFS := filepath.Join(parent, ".Landline.app.staging."+pid)
+	backup := filepath.Join(parent, ".Landline.app.prev."+pid)
+	os.RemoveAll(sameFS)
+	os.RemoveAll(backup)
+
+	if out, err := exec.Command("/usr/bin/ditto", stagedApp, sameFS).CombinedOutput(); err != nil {
+		os.RemoveAll(sameFS)
+		return fmt.Errorf("could not stage update into %s (check folder permissions): %s", parent, strings.TrimSpace(string(out)))
+	}
+
+	hadTarget := false
+	if _, err := os.Stat(target); err == nil {
+		hadTarget = true
+		if err := os.Rename(target, backup); err != nil {
+			os.RemoveAll(sameFS)
+			return fmt.Errorf("could not replace %s: %w", target, err)
+		}
+	}
+	if err := os.Rename(sameFS, target); err != nil {
+		if hadTarget {
+			_ = os.Rename(backup, target)
+		}
+		os.RemoveAll(sameFS)
+		return fmt.Errorf("could not move new app into place: %w", err)
+	}
+	if hadTarget {
+		_ = os.RemoveAll(backup)
+	}
+	return nil
+}
+
+func scheduleRelaunch(targetApp string) {
+	uid := strconv.Itoa(os.Getuid())
+	label := osx.Label
+	script := fmt.Sprintf(
+		`sleep 1; if launchctl print "gui/%s/%s" >/dev/null 2>&1; then launchctl kickstart -k "gui/%s/%s" >/dev/null 2>&1 || true; fi; osascript -e 'tell application "Landline" to quit' >/dev/null 2>&1 || true; sleep 0.6; open -a %q >/dev/null 2>&1 || true`,
+		uid, label, uid, label, targetApp,
+	)
+	cmd := exec.Command("/bin/sh", "-c", script)
+	cmd.Stdin = nil
+	cmd.Stdout = nil
+	cmd.Stderr = nil
+	_ = cmd.Start()
+}
+
+// RunLoop checks for updates in the background and installs automatically when AutoUpdateEnabled is true.
+func (m *Manager) RunLoop(stop <-chan struct{}) {
+	if os.Getenv("LANDLINE_NO_UPDATE_CHECK") == "1" {
+		return
+	}
+	runOnce := func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+		defer cancel()
+		st, err := m.Check(ctx)
+		if err != nil {
+			return
+		}
+		if !st.UpdateAvailable || !st.AutoUpdate || !st.CanSelfUpdate || st.Latest == nil {
+			return
+		}
+		// Only auto-install when running from an installed .app bundle (never overwrite from a loose dev CLI).
+		if AppBundlePath() == "" {
+			return
+		}
+		sig := st.Latest.Version + ":" + shortSHA(st.Latest.Commit)
+		if m.S != nil && m.S.Get("update.attempted_release") == sig {
+			return
+		}
+		if m.S != nil {
+			m.S.Set("update.attempted_release", sig)
+			m.S.Log("info", "update", "auto-installing verified update", map[string]any{"version": st.Latest.Version, "commit": shortSHA(st.Latest.Commit)})
+		}
+		_, _ = m.Install(ctx, "")
+	}
+
+	timer := time.NewTimer(startupDelay)
+	defer timer.Stop()
+	select {
+	case <-stop:
+		return
+	case <-timer.C:
+		runOnce()
+	}
+
+	ticker := time.NewTicker(checkInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-stop:
+			return
+		case <-ticker.C:
+			runOnce()
+		}
+	}
+}

@@ -46,6 +46,7 @@ jobs:
             ./internal/osx \
             ./internal/store \
             ./internal/threads \
+            ./internal/updater \
             ./internal/wa \
             ./internal/webhook
           go test -race -run 'TestAddDots|TestAgentSend|TestSkillEndpoint|TestMacPermissions|TestMacEndpoints|TestRetention|TestMacPower' ./internal/api

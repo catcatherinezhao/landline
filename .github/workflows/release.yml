@@ -8,6 +8,7 @@ on:
       - "internal/**"
       - "app/**"
       - "web/**"
+      - "ios/**"
       - "go.mod"
       - "go.sum"
       - ".github/workflows/release.yml"
@@ -85,11 +86,38 @@ jobs:
       - name: Build, sign, notarize, and package Universal DMG
         env:
           LANDLINE_NOTARY_PROFILE: landline-notary
+          LANDLINE_BUILD_COMMIT: ${{ github.sha }}
+          IOS_TESTFLIGHT_URL: ${{ vars.IOS_TESTFLIGHT_URL }}
         run: |
           set -euo pipefail
           zsh app/build.sh --notarize
           VERSION=$(sed -n 's/^const Version = "\(.*\)"/\1/p' internal/api/api.go)
           cp "dist/Landline-$VERSION.dmg" "dist/Landline.dmg"
+          ZIP_SHA=$(shasum -a 256 "dist/Landline-$VERSION.zip" | awk '{print $1}')
+          IOS_VER=$(sed -n 's/^[[:space:]]*MARKETING_VERSION:[[:space:]]*"\([^"]*\)".*/\1/p' ios/project.yml | head -n 1)
+          IOS_BUILD=$(sed -n 's/^[[:space:]]*CURRENT_PROJECT_VERSION:[[:space:]]*"\([^"]*\)".*/\1/p' ios/project.yml | head -n 1)
+          TAG="v${VERSION}"
+          REPO="${GITHUB_REPOSITORY}"
+          PUBLISHED_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+          python3 - <<PY > dist/latest.json
+          import json, os
+          print(json.dumps({
+              "version": "${VERSION}",
+              "commit": "${GITHUB_SHA}"[:12],
+              "published_at": "${PUBLISHED_AT}",
+              "zip_url": "https://github.com/${REPO}/releases/download/${TAG}/Landline-${VERSION}.zip",
+              "dmg_url": "https://github.com/${REPO}/releases/download/${TAG}/Landline.dmg",
+              "sha256": "${ZIP_SHA}",
+              "release_url": "https://github.com/${REPO}/releases/tag/${TAG}",
+              "ios": {
+                  "version": "${IOS_VER}" or "0.1.0",
+                  "build": "${IOS_BUILD}" or "1",
+                  "commit": "${GITHUB_SHA}"[:12],
+                  "testflight_url": os.environ.get("IOS_TESTFLIGHT_URL", "").strip(),
+                  "release_url": "https://github.com/${REPO}/releases/tag/${TAG}",
+              },
+          }, indent=2))
+          PY
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
 
       - name: Publish or update GitHub Release
@@ -109,6 +137,8 @@ jobs:
           2. Open the DMG and drag **Landline.app** into **Applications**.
           3. Open **Landline** and follow the guided tabs (Permissions → Sources → Agents → Rules).
 
+          Existing installs auto-update in the background (or run \`landline update\` / **Settings → Updates**).
+
           ### SHA-256 Checksums
           \`\`\`
           $(cat dist/SHA256SUMS)
@@ -122,6 +152,7 @@ jobs:
               "dist/Landline-${VERSION}.zip" \
               "dist/landline-cli.zip" \
               "dist/SHA256SUMS" \
+              "dist/latest.json" \
               --clobber
             gh release edit "$TAG" --title "Landline ${TAG}" --notes "$NOTES" --latest
           else
@@ -131,6 +162,7 @@ jobs:
               "dist/Landline-${VERSION}.zip" \
               "dist/landline-cli.zip" \
               "dist/SHA256SUMS" \
+              "dist/latest.json" \
               --title "Landline ${TAG}" \
               --notes "$NOTES" \
               --latest

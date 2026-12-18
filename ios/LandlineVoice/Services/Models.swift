@@ -256,6 +256,14 @@ enum HarnessLabel {
     }
 }
 
+struct IOSUpdateInfo: Decodable, Equatable {
+    var latestVersion: String?
+    var latestBuild: String?
+    var latestCommit: String?
+    var testflightUrl: String?
+    var releaseUrl: String?
+}
+
 struct VoiceStatus: Decodable {
     var config: VoiceConfig
     var inboxAgent: InboxAgentInfo?
@@ -263,8 +271,9 @@ struct VoiceStatus: Decodable {
     var providers: [ProviderInfo]
     var pairedDevices: [PairedDevice]
     var recentDispatches: [Dispatch]
+    var iosUpdate: IOSUpdateInfo?
 
-    enum CodingKeys: String, CodingKey { case config, inboxAgent, effectiveProvider, providers, pairedDevices, recentDispatches }
+    enum CodingKeys: String, CodingKey { case config, inboxAgent, effectiveProvider, providers, pairedDevices, recentDispatches, iosUpdate }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -274,6 +283,7 @@ struct VoiceStatus: Decodable {
         providers = c.list(.providers)
         pairedDevices = c.list(.pairedDevices)
         recentDispatches = c.list(.recentDispatches)
+        iosUpdate = try? c.decodeIfPresent(IOSUpdateInfo.self, forKey: .iosUpdate)
     }
 }
 
@@ -281,14 +291,16 @@ struct ConfigResponse: Decodable {
     var config: VoiceConfig
     var effectiveProvider: String?
     var providers: [ProviderInfo]
+    var iosUpdate: IOSUpdateInfo?
 
-    enum CodingKeys: String, CodingKey { case config, effectiveProvider, providers }
+    enum CodingKeys: String, CodingKey { case config, effectiveProvider, providers, iosUpdate }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         config = try c.decode(VoiceConfig.self, forKey: .config)
         effectiveProvider = try? c.decodeIfPresent(String.self, forKey: .effectiveProvider)
         providers = c.list(.providers)
+        iosUpdate = try? c.decodeIfPresent(IOSUpdateInfo.self, forKey: .iosUpdate)
     }
 }
 

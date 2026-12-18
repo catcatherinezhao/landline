@@ -319,6 +319,8 @@ func (s *Server) voiceStatus(w http.ResponseWriter, r *http.Request, c *caller) 
 		"paired_devices":     s.loadVoiceDevices(),
 		"recent_dispatches":  mgr.Dispatches(10),
 		"has_ios_project":    findIOSXcodeProject() != "",
+		"ios_install":        currentIOSInstallStatus(),
+		"ios_update":         s.iosUpdateMetadata(),
 	})
 }
 
@@ -368,6 +370,7 @@ func (s *Server) voiceConfig(w http.ResponseWriter, r *http.Request, c *caller) 
 			"config":             cfg,
 			"effective_provider": voice.EffectiveProvider(cfg.Provider),
 			"providers":          voice.ProvidersStatus(),
+			"ios_update":         s.iosUpdateMetadata(),
 		})
 		return
 	}

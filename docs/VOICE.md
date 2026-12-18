@@ -124,7 +124,15 @@ Landline Voice pairs with your Mac over **Landline's existing public HTTPS addre
 
 ---
 
-## Building & running the iOS app
+## Installing & updating the iOS app
+
+### Option 1: TestFlight (Recommended — automatic updates, no Xcode needed)
+
+1. Install Apple's **TestFlight** app on your iPhone.
+2. Open **[https://testflight.apple.com/join/DXfap1Ku](https://testflight.apple.com/join/DXfap1Ku)** on your iPhone and tap **Install**.
+3. Keep **Automatic Updates** enabled in TestFlight for **Landline Voice**. Every push to `main` touching `ios/**` automatically builds, signs, and uploads a new TestFlight build.
+
+### Option 2: Building & running from source (Developers)
 
 Requires Xcode 16+ (or Xcode 26+) and [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`).
 

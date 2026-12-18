@@ -4,7 +4,7 @@ import AppIntents
 /// Siri asks for the message as a second turn.
 struct SendToLandlineIntent: AppIntent {
     static let title: LocalizedStringResource = "Send to Landline"
-    static let description = IntentDescription("Sends a message to Landline on your Mac.")
+    static let description = IntentDescription("Sends a voice prompt to Landline.")
     static let openAppWhenRun = false
 
     @Parameter(title: "Message", requestValueDialog: "What do you want to send?")

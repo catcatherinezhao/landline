@@ -18,17 +18,20 @@ fi
 PROFILE=${LANDLINE_NOTARY_PROFILE:-landline-notary}
 MODE=${1:-sign}
 VERSION=$(sed -n 's/^const Version = "\(.*\)"/\1/p' internal/api/api.go)
+BUILD_COMMIT=${LANDLINE_BUILD_COMMIT:-$(git rev-parse --short=12 HEAD 2>/dev/null || echo "dev")}
+BUILD_TIME=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+LDFLAGS="-s -w -X github.com/delty/landline/internal/api.BuildCommit=${BUILD_COMMIT} -X github.com/delty/landline/internal/api.BuildTime=${BUILD_TIME}"
 OUT=dist/Landline.app
 step(){ print -- "== $1"; }
 
-step "build $VERSION"
+step "build $VERSION ($BUILD_COMMIT)"
 [[ -d dist ]] && rm -r dist
 mkdir -p "$OUT/Contents/MacOS" "$OUT/Contents/Resources" bin
 rm -f bin/landline
 if [[ $MODE == --notarize || ${LANDLINE_UNIVERSAL:-0} == 1 ]]; then
   step "compile universal (arm64 + x86_64)"
-  CGO_ENABLED=1 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags "-s -w" -o dist/landline-arm64 ./cmd/landline
-  CGO_ENABLED=1 GOOS=darwin GOARCH=amd64 CC="clang -arch x86_64" CGO_CFLAGS="-arch x86_64" CGO_LDFLAGS="-arch x86_64" go build -trimpath -ldflags "-s -w" -o dist/landline-amd64 ./cmd/landline
+  CGO_ENABLED=1 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags "$LDFLAGS" -o dist/landline-arm64 ./cmd/landline
+  CGO_ENABLED=1 GOOS=darwin GOARCH=amd64 CC="clang -arch x86_64" CGO_CFLAGS="-arch x86_64" CGO_LDFLAGS="-arch x86_64" go build -trimpath -ldflags "$LDFLAGS" -o dist/landline-amd64 ./cmd/landline
   lipo -create -output bin/landline dist/landline-arm64 dist/landline-amd64
   rm -f dist/landline-arm64 dist/landline-amd64
   cp bin/landline "$OUT/Contents/MacOS/landline"
@@ -38,7 +41,7 @@ if [[ $MODE == --notarize || ${LANDLINE_UNIVERSAL:-0} == 1 ]]; then
   rm -f dist/LandlineApp-arm64 dist/LandlineApp-amd64
   lipo -info bin/landline "$OUT/Contents/MacOS/LandlineApp"
 else
-  go build -trimpath -ldflags "-s -w" -o bin/landline ./cmd/landline
+  go build -trimpath -ldflags "$LDFLAGS" -o bin/landline ./cmd/landline
   cp bin/landline "$OUT/Contents/MacOS/landline"
   swiftc -O -o "$OUT/Contents/MacOS/LandlineApp" app/Landline/main.swift -framework Cocoa -framework WebKit -framework Contacts
 fi
@@ -54,6 +57,7 @@ cat > "$OUT/Contents/Info.plist" <<P
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>$VERSION</string>
 <key>CFBundleVersion</key><string>$VERSION</string>
+<key>LandlineBuildCommit</key><string>$BUILD_COMMIT</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>LSUIElement</key><true/>
 <key>NSAppleEventsUsageDescription</key><string>Landline sends a text through Messages only when you allowed an agent to send and approved it.</string>

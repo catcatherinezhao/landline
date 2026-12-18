@@ -41,6 +41,7 @@ import (
 	"github.com/delty/landline/internal/ingress"
 	"github.com/delty/landline/internal/osx"
 	"github.com/delty/landline/internal/store"
+	"github.com/delty/landline/internal/updater"
 	"github.com/delty/landline/internal/wa"
 	"github.com/delty/landline/internal/webhook"
 	"github.com/delty/landline/web"
@@ -498,6 +499,8 @@ func serve() {
 		}
 	}
 	go p.Run(stop) // Run also starts the daily prune (store.PruneLoop): once now, then every 24 hours
+	srv.Updater = updater.New(s, api.Version, api.BuildCommit, api.BuildTime)
+	go srv.Updater.RunLoop(stop)
 	tunnel := &ingress.Supervisor{S: s, Addr: addr()}
 	tunnelDone := make(chan struct{})
 	go func() { tunnel.Run(stop); close(tunnelDone) }()
@@ -1559,6 +1562,61 @@ func agyBridgeCmd(args []string) {
 	}
 }
 
+func updateCmd(args []string) {
+	checkOnly := false
+	autoFlag := ""
+	for _, a := range args {
+		switch a {
+		case "--check", "check", "status":
+			checkOnly = true
+		case "--auto-on":
+			autoFlag = "on"
+		case "--auto-off":
+			autoFlag = "off"
+		}
+	}
+	if autoFlag != "" {
+		on := autoFlag == "on"
+		var resp struct {
+			Status updater.Status `json:"status"`
+		}
+		if err := call("POST", "/v1/update/config", map[string]any{"auto_update": on}, &resp); err != nil {
+			bad("%v", err)
+			os.Exit(1)
+		}
+		ok("automatic updates: %v", resp.Status.AutoUpdate)
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	mgr := updater.New(nil, api.Version, api.BuildCommit, api.BuildTime)
+	st, err := mgr.Check(ctx)
+	if err != nil {
+		bad("update check failed: %v", err)
+		os.Exit(1)
+	}
+	say("  installed: %s (%s)", st.CurrentVersion, firstNonEmpty(st.CurrentCommit, "dev"))
+	if st.Latest != nil {
+		say("  latest:    %s (%s)", st.Latest.Version, st.Latest.Commit)
+	}
+	if !st.UpdateAvailable {
+		ok("Landline is up to date (%s)", st.UpdateReason)
+		return
+	}
+	if checkOnly {
+		ok("update available: %s", st.UpdateReason)
+		say("  Run `landline update` to install.")
+		return
+	}
+	say("  downloading and verifying update...")
+	if _, err := mgr.Install(ctx, ""); err != nil {
+		bad("update failed: %v", err)
+		fix("download the latest Landline.dmg from GitHub Releases if automatic replacement failed")
+		os.Exit(1)
+	}
+	ok("update installed; restarting Landline")
+}
+
 func contains(xs []string, x string) bool {
 	for _, v := range xs {
 		if v == x {
@@ -1596,6 +1654,7 @@ const usage = `landline: real-time texts, calls, email and contacts for your AI 
   landline logs       debug log   (-f, --level error)
   landline skill      print the skill file for paste-in agents   (--install codex|claude|gemini)
   landline telemetry  inspect or toggle local telemetry   (on | off)
+  landline update     check or install the latest Landline.app   (--check | --auto-on | --auto-off)
   landline agy-bridge Antigravity App sidecar bridge   (install | uninstall | status)
   landline open       open the dashboard in a browser
   landline reset      remove everything Landline created
@@ -1651,6 +1710,8 @@ func main() {
 		skillCmd(args)
 	case "telemetry":
 		telemetryCmd(args)
+	case "update":
+		updateCmd(args)
 	case "agy-bridge":
 		agyBridgeCmd(args)
 	case "mcp":
@@ -1679,7 +1740,15 @@ func main() {
 		}
 		fmt.Println(l.Code)
 	case "version", "--version", "-v":
-		fmt.Println("landline", api.Version)
+		if api.BuildCommit != "" && api.BuildCommit != "dev" {
+			c := api.BuildCommit
+			if len(c) > 7 {
+				c = c[:7]
+			}
+			fmt.Printf("landline %s (%s)\n", api.Version, c)
+		} else {
+			fmt.Println("landline", api.Version)
+		}
 	case "help", "--help", "-h":
 		fmt.Print(usage)
 	default:
