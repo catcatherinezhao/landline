@@ -66,6 +66,12 @@ Higher boxes override lower boxes. For example, `Notify only` stops external rep
 | **4. User Policy** | *What does the user want for their inbox?* | Autonomy Mode (`Notify only`, `Assist`, `Act automatically`), `## Exceptions`, `LEARNINGS.md`, and noise-filter rules (`GATE-*.md`). | Transport details or agent-specific setup steps. | `INSTRUCTIONS.md`, `LEARNINGS.md`, `GATE-*.md` in `LANDLINE_HOME`; served live via `rules_read` (`internal/api/tools.go`) and authenticated/local `GET /skill.md`. |
 | **5. Global Agent Instructions** | *How does the user work on this Mac?* | Credentials/vault skills, browser setup, writing style, coding conventions, and project context. | Landline inbox triage Mode overrides. | User's own `AGENTS.md`, `GEMINI.md`, `CLAUDE.md`, and installed skills (referenced by path, never copied into Landline). |
 
+### General infra (Layers 1–3) vs. custom user prompts (Layers 4–5)
+
+- **General infra (Layers 1–3, public repo):** Generic product behavior any Landline user should get — tool contracts, triage label semantics (`⚠️ Action` = strictly user-only action, never agent-doable checks or FYIs), Mode mechanics, routing rules, and security guards. Must never include personal names, accounts, domains, or local machine paths.
+- **Custom user prompts (Layers 4–5, local files):** Personal choices — selected Mode, sender/topic exceptions, local tools/accounts/records, personal approval thresholds, writing style, and project owners. Never duplicate generic Layer 3 procedure prose here; reference `/skill.md` instead.
+- **Decision rule:** Before changing a prompt, ask: *"Would another Landline user want this exact rule unchanged?"* If yes, put it in Layers 1–3; otherwise put it in Layers 4–5.
+
 ## How rule changes propagate automatically
 
 When the user edits **What your agent does** (Mode or Exceptions) in the Landline UI or edits `INSTRUCTIONS.md`:

@@ -930,7 +930,7 @@ func (s *Server) baseTools() []toolBase {
 			func(a *store.Agent, args map[string]any) (any, error) {
 				return s.send(a, "email", asStr(args["to"]), asStr(args["subject"]), asStr(args["text"]), asStr(args["idempotency_key"]), asStr(args["account"]), asStr(args["in_reply_to"]))
 			}},
-		{"email_label", "Apply or clear Gmail triage labels on a thread and update read/unread state. Auto-creates missing colored labels on first use. status=\"handled\": adds green \"✅ <Agent>\", removes \"⚠️ Action\", marks read (call ONLY after work is completely done). status=\"action_required\": adds red-orange \"⚠️ Action\", removes all \"✅ <Agent>\" labels, ensures unread. status=\"unhandled\": removes all triage labels and marks unread (reopens thread). status=\"clear\": removes all triage labels without changing unread.",
+		{"email_label", "Apply or clear Gmail triage labels on a thread and update read/unread state. Auto-creates missing colored labels on first use. status=\"handled\": adds green \"✅ <Agent>\", removes \"⚠️ Action\", marks read (call ONLY after work is completely done). status=\"action_required\": adds red-orange \"⚠️ Action\", removes all \"✅ <Agent>\" labels, ensures unread — use ONLY when the user personally must decide, approve, supply a missing fact, or take a human-only step (never for FYIs or tasks an agent can verify or handle itself). status=\"unhandled\": removes all triage labels and marks unread (reopens thread). status=\"clear\": removes all triage labels without changing unread.",
 			obj(map[string]any{
 				"thread_id": str("Gmail thread_id (or gmail_id) from the event metadata or email_search"),
 				"status":    str("handled | action_required | unhandled | clear"),

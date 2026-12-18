@@ -26,6 +26,7 @@ Read `docs/ARCHITECTURE.md` (separation of responsibilities for triggers, wakes,
 ## Code
 
 - **No duplicate instructions (thin shims only):** Setup prompts, agent automations, webhook routines, and thread seeds must stay thin shims pointing to `/skill.md` (or local `SKILL.md`) and `rules_read`. Never copy Mode, user exceptions, or Landline procedures into setup prompts or wake payloads. See `docs/ARCHITECTURE.md`.
+- **General infra vs. personal custom prompts:** Put generic product semantics, tool contracts, Mode mechanics, label definitions (`⚠️ Action` = user-only action), and security boundaries in this repo (`Procedure`, tool schemas, `/skill.md`, `docs/ARCHITECTURE.md`). Keep user-specific rules (chosen Mode, personal senders/exceptions, local tools/accounts, personal risk thresholds, writing style, project owners) in local user files (`INSTRUCTIONS.md`, `LEARNINGS.md`, `GATE-*.md`, global `AGENTS.md`/`CLAUDE.md`). Litmus test: *would another Landline user want this exact rule unchanged?* Never put personal names, accounts, domains, or local machine paths into this repo.
 - The store has **one** SQLite connection. Never call the store while a `rows` loop is open: read all rows, close, then query. A violation stops the whole daemon.
 - Secrets go to the Keychain, on stdin or in the environment of a child process. Never in arguments, logs, config files or chat.
 - Logs hold metadata only: no message text, no tokens, no query strings.
