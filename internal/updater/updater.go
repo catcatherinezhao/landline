@@ -190,15 +190,15 @@ func (m *Manager) statusLocked() Status {
 	if m.latest != nil {
 		cp := *m.latest
 		st.Latest = &cp
-		avail, reason := Compare(m.Version, m.Commit, &cp)
+		avail, reason := Compare(m.Version, m.Commit, m.BuildTime, &cp)
 		st.UpdateAvailable = avail
 		st.UpdateReason = reason
 	}
 	return st
 }
 
-// Compare reports whether manifest m is newer than curVersion/curCommit.
-func Compare(curVersion, curCommit string, m *Manifest) (bool, string) {
+// Compare reports whether manifest m is newer than curVersion/curCommit/curBuildTime.
+func Compare(curVersion, curCommit, curBuildTime string, m *Manifest) (bool, string) {
 	if m == nil || strings.TrimSpace(m.Version) == "" {
 		return false, "no release metadata"
 	}
@@ -212,9 +212,28 @@ func Compare(curVersion, curCommit string, m *Manifest) (bool, string) {
 	cc := normalizeCommit(curCommit)
 	rc := normalizeCommit(m.Commit)
 	if cc != "" && rc != "" && !sameCommit(cc, rc) {
+		if bt, okCur := parseReleaseTime(curBuildTime); okCur {
+			if pt, okRel := parseReleaseTime(m.PublishedAt); okRel && !pt.After(bt) {
+				return false, "local build is newer than or equal to release"
+			}
+		}
 		return true, fmt.Sprintf("newer build (%s) available", shortSHA(rc))
 	}
 	return false, "up to date"
+}
+
+func parseReleaseTime(s string) (time.Time, bool) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return time.Time{}, false
+	}
+	if t, err := time.Parse(time.RFC3339Nano, s); err == nil {
+		return t, true
+	}
+	if t, err := time.Parse(time.RFC3339, s); err == nil {
+		return t, true
+	}
+	return time.Time{}, false
 }
 
 func normalizeCommit(c string) string {

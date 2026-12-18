@@ -44,17 +44,52 @@ func makeSignedFakeApp(t *testing.T, dir, marker string) string {
 }
 
 func TestCompare(t *testing.T) {
-	if avail, _ := Compare("0.2.0", "abc1234", &Manifest{Version: "0.2.1", Commit: "abc1234"}); !avail {
+	if avail, _ := Compare("0.2.0", "abc1234", "", &Manifest{Version: "0.2.1", Commit: "abc1234"}); !avail {
 		t.Fatal("expected newer semver to trigger update")
 	}
-	if avail, _ := Compare("0.2.0", "abc1234", &Manifest{Version: "0.2.0", Commit: "def5678"}); !avail {
+	if avail, _ := Compare("0.2.0", "abc1234", "", &Manifest{Version: "0.2.0", Commit: "def5678"}); !avail {
 		t.Fatal("expected newer commit on same version to trigger update")
 	}
-	if avail, _ := Compare("0.2.0", "abc1234", &Manifest{Version: "0.2.0", Commit: "abc1234deadbeef"}); avail {
+	if avail, _ := Compare("0.2.0", "abc1234", "", &Manifest{Version: "0.2.0", Commit: "abc1234deadbeef"}); avail {
 		t.Fatal("expected matching commit prefix to be up to date")
 	}
-	if avail, _ := Compare("0.2.0", "dev", &Manifest{Version: "0.2.0", Commit: "def5678"}); avail {
+	if avail, _ := Compare("0.2.0", "dev", "", &Manifest{Version: "0.2.0", Commit: "def5678"}); avail {
 		t.Fatal("expected dev build on same version not to force update")
+	}
+}
+
+func TestCompareBuildTimePreventsDowngrade(t *testing.T) {
+	// Same version, different commit, local BuildTime newer than release PublishedAt -> no downgrade.
+	avail, reason := Compare("0.2.0", "729f560", "2026-12-18T05:22:00Z", &Manifest{
+		Version:     "0.2.0",
+		Commit:      "95e5568b48b7",
+		PublishedAt: "2026-12-18T04:48:46Z",
+	})
+	if avail {
+		t.Fatalf("expected newer local build not to downgrade, got available=true reason=%q", reason)
+	}
+	if !strings.Contains(reason, "local build is newer than or equal to release") {
+		t.Fatalf("unexpected reason for newer local build: %q", reason)
+	}
+
+	// Same version, different commit, equal BuildTime and PublishedAt -> no downgrade.
+	avail, _ = Compare("0.2.0", "729f560", "2026-12-18T04:48:46Z", &Manifest{
+		Version:     "0.2.0",
+		Commit:      "95e5568b48b7",
+		PublishedAt: "2026-12-18T04:48:46Z",
+	})
+	if avail {
+		t.Fatal("expected equal-age local build not to downgrade")
+	}
+
+	// Same version, different commit, remote PublishedAt newer than local BuildTime -> update available.
+	avail, reason = Compare("0.2.0", "95e5568", "2026-12-18T04:48:46Z", &Manifest{
+		Version:     "0.2.0",
+		Commit:      "729f560abc12",
+		PublishedAt: "2026-12-18T05:22:00Z",
+	})
+	if !avail {
+		t.Fatalf("expected newer remote release to trigger update, got available=false reason=%q", reason)
 	}
 }
 
