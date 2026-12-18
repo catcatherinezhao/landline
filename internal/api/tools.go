@@ -1209,7 +1209,7 @@ func (s *Server) emailLabel(a *store.Agent, args map[string]any) (any, error) {
 		}
 	}
 	s.S.Log(map[bool]string{true: "info", false: "warn"}[err == nil], "email", "email_label", map[string]any{
-		"agent": a.ID, "account": m.Email, "status": status, "label": res.Label, "created": res.LabelCreated, "marked_read": res.MarkedRead, "ok": err == nil,
+		"agent": a.ID, "account": m.Email, "thread_id": res.ThreadID, "status": status, "label": res.Label, "created": res.LabelCreated, "marked_read": res.MarkedRead, "ok": err == nil,
 	})
 	if err != nil {
 		return nil, &apiErr{502, "label_failed", err.Error(), "check the Gmail API connection and modify scope for " + m.Email, true}
