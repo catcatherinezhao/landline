@@ -38,6 +38,10 @@ final class PendingDispatchStore {
         directory = base.appending(path: "PendingDispatches", directoryHint: .isDirectory)
         indexURL = directory.appending(path: "index.json")
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try? FileManager.default.setAttributes(
+            [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+            ofItemAtPath: directory.path
+        )
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
         var dir = directory
@@ -92,7 +96,7 @@ final class PendingDispatchStore {
 
     private func save() {
         guard let data = try? JSONEncoder().encode(items) else { return }
-        try? data.write(to: indexURL, options: .atomic)
+        try? data.write(to: indexURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 
     private func removeOrphans() {

@@ -8,6 +8,7 @@ struct ControlsBundle: WidgetBundle {
         ListenHomeWidget()
         RecordingLiveActivity()
         if #available(iOS 18.0, *) {
+            QuickRecordWidget()
             ListenControl()
             BackgroundListenControl()
         }

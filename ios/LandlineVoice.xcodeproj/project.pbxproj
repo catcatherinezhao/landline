@@ -36,6 +36,7 @@
 		44A4003A21B8BB70424C254E /* HarnessBadge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10D25263080A821FB7E225FA /* HarnessBadge.swift */; };
 		45FB7FDD581E57F188A9AB73 /* FlowLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 16C36F77B77DAC3D1AC071D4 /* FlowLayout.swift */; };
 		4AF60E4656111CBA152ECBEE /* BackgroundListenControl.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B5C3655A58CF5A8816012EE /* BackgroundListenControl.swift */; };
+		50539FF4196C8CECA67E5424 /* QuickRecordWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A70133072DE1CE4287DDD56 /* QuickRecordWidget.swift */; };
 		5070CD1BA4C87F57C469CD3D /* SectionLabel.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABA5000529AFAF25B6185E65 /* SectionLabel.swift */; };
 		526A8D55649771399019C490 /* WidgetPalette.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05602ECF61689A951DAE8862 /* WidgetPalette.swift */; };
 		55AC837015563FEB253D95B2 /* SettingsModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB7A4BF3CA032EFFF95EDA0F /* SettingsModel.swift */; };
@@ -148,6 +149,7 @@
 		25D579CCAAE02694374D1F0A /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
 		27BB8F5F96B9A8E9926D24EE /* TermsListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TermsListView.swift; sourceTree = "<group>"; };
 		29CF077AFA0BE954DA5A33FA /* TargetPill.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TargetPill.swift; sourceTree = "<group>"; };
+		2A70133072DE1CE4287DDD56 /* QuickRecordWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickRecordWidget.swift; sourceTree = "<group>"; };
 		2AB05179AEE59886B306276D /* ListenHomeWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListenHomeWidget.swift; sourceTree = "<group>"; };
 		3BA494866B0C05D512158D07 /* ActionCapsule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActionCapsule.swift; sourceTree = "<group>"; };
 		3DB80C6E2BAC5A4631F35FAF /* ShortcutGuideView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShortcutGuideView.swift; sourceTree = "<group>"; };
@@ -246,6 +248,7 @@
 				BD56FBAFFD058A0158FE7001 /* ListenAccessoryWidget.swift */,
 				F5F74CF8542C5F56C3FF52B7 /* ListenControl.swift */,
 				2AB05179AEE59886B306276D /* ListenHomeWidget.swift */,
+				2A70133072DE1CE4287DDD56 /* QuickRecordWidget.swift */,
 				EED973F706AC2CC0C1762087 /* RecordingLiveActivity.swift */,
 				05602ECF61689A951DAE8862 /* WidgetPalette.swift */,
 			);
@@ -578,6 +581,7 @@
 				726847641D40F98AB48B6C5E /* ListenControl.swift in Sources */,
 				96585A2B53D7884B1C1D12D1 /* ListenHomeWidget.swift in Sources */,
 				2089A71B40B3C0195D9B5BFB /* ListenIntent.swift in Sources */,
+				50539FF4196C8CECA67E5424 /* QuickRecordWidget.swift in Sources */,
 				1EB8E753BDB67057A182F214 /* RecordingActivityAttributes.swift in Sources */,
 				8D1269A8FCEED7D1E22893A1 /* RecordingIntents.swift in Sources */,
 				E0CE3B924EB5D7389C94EE47 /* RecordingLiveActivity.swift in Sources */,

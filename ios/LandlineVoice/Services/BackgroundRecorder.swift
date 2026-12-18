@@ -2,6 +2,7 @@
 import ActivityKit
 import AppIntents
 import Foundation
+import os
 import UIKit
 
 /// Voice capture that starts from `RecordVoiceIntent` with no screen of the app in front:
@@ -16,6 +17,15 @@ import UIKit
 @MainActor
 final class BackgroundRecorder {
     static let shared = BackgroundRecorder()
+
+    enum ToggleOutcome: Equatable {
+        case started
+        case routed
+        case busy
+        case openForeground
+    }
+
+    private static let log = Logger(subsystem: "app.landline.voice", category: "quickrecord")
 
     /// The intent cannot show a Live Activity, so the system would stop the audio.
     enum StartError: Error, CustomLocalizedStringResourceConvertible {
@@ -70,30 +80,33 @@ final class BackgroundRecorder {
     // MARK: Entry points
 
     /// One press starts a recording. The next press routes it.
-    func toggle() async throws {
+    /// Returns `.openForeground` when background capture cannot start (unpaired, no mic permission,
+    /// Live Activities off, or background visibility blocked) so the intent can open the hot mic instead of doing nothing.
+    func toggle() async -> ToggleOutcome {
         switch state {
-        case .idle: try await start()
-        case .recording: await commitAndRoute()
-        case .routing: break
+        case .idle:
+            return await start()
+        case .recording:
+            await commitAndRoute()
+            return .routed
+        case .routing:
+            return .busy
         }
     }
 
-    func start() async throws {
-        guard state == .idle, !foregroundCaptureActive else { return }
+    func start() async -> ToggleOutcome {
+        guard state == .idle, !foregroundCaptureActive else {
+            Self.log.notice("start ignored: state=\(String(describing: self.state), privacy: .public) fg=\(self.foregroundCaptureActive)")
+            return .busy
+        }
         await endOrphans()
         guard let pairing = KeychainStore.load() else {
-            try await flash(LandlineError.notPaired.message + " " + LandlineError.notPaired.fix)
-            return
+            Self.log.notice("start: not paired, falling back to foreground")
+            return .openForeground
         }
-        switch AudioCapture.permission {
-        case .granted:
-            break
-        case .undetermined:
-            try await flash("Open Landline one time to allow the microphone.")
-            return
-        default:
-            try await flash(LandlineError.micDenied.message + " " + LandlineError.micDenied.fix)
-            return
+        guard AudioCapture.permission == .granted else {
+            Self.log.notice("start: mic permission not granted, falling back to foreground")
+            return .openForeground
         }
 
         generation += 1
@@ -107,8 +120,14 @@ final class BackgroundRecorder {
 
         // The Live Activity comes first. Without it the system stops background audio.
         content = Content(startedAt: startedAt, phase: .recording, preview: "", targetTitle: target.title)
-        try request(staleAfter: Self.limit + 120)
+        do {
+            try request(staleAfter: Self.limit + 120)
+        } catch {
+            Self.log.error("start: Live Activity request failed: \(error.localizedDescription, privacy: .public); falling back to foreground")
+            return .openForeground
+        }
         state = .recording
+        Haptics.shared.micDown()
 
         let session = AppRouter.shared.session
         let store = session?.pending ?? fallbackStore()
@@ -132,13 +151,14 @@ final class BackgroundRecorder {
                     Task { @MainActor in self?.interrupted(generation: gen) }
                 })
         } catch {
-            guard gen == generation else { return }
+            Self.log.error("start: audio capture failed: \(error.localizedDescription, privacy: .public)")
+            guard gen == generation else { return .busy }
             live.cancel()
             store.discardFile(id: record.id)
             await finish(.failed, preview: "The microphone did not start. Close other audio apps, then try again.")
-            return
+            return .busy
         }
-        guard gen == generation, state == .recording else { return }
+        guard gen == generation, state == .recording else { return .busy }
 
         limitTask?.cancel()
         limitTask = Task { [weak self] in
@@ -146,6 +166,8 @@ final class BackgroundRecorder {
             guard let self, !Task.isCancelled, self.generation == gen else { return }
             await self.commitAndRoute()
         }
+        Self.log.notice("start: background recording active")
+        return .started
     }
 
     /// Ends the audio and sends the prompt. The work continues after this function returns.
@@ -155,6 +177,7 @@ final class BackgroundRecorder {
             return
         }
         state = .routing
+        Haptics.shared.route()
         limitTask?.cancel()
         pushTask?.cancel()
         pushTask = nil
@@ -182,6 +205,7 @@ final class BackgroundRecorder {
             if state == .idle { await endOrphans() }
             return
         }
+        Haptics.shared.cancel()
         generation += 1
         limitTask?.cancel()
         pushTask?.cancel()
@@ -306,6 +330,12 @@ final class BackgroundRecorder {
 
     /// Shows the result for 2 s, then ends the Live Activity.
     private func finish(_ phase: RecordingActivityAttributes.Phase, preview: String? = nil, targetTitle: String? = nil) async {
+        switch phase {
+        case .routed: Haptics.shared.routed()
+        case .queued: Haptics.shared.queued()
+        case .failed: Haptics.shared.failed()
+        default: break
+        }
         content.phase = phase
         content.stoppedAt = content.stoppedAt ?? Date()
         if let preview { content.preview = preview }
@@ -335,13 +365,9 @@ final class BackgroundRecorder {
     private func request(staleAfter seconds: TimeInterval?) throws {
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { throw StartError.liveActivitiesOff }
         let stale = seconds.map { Date().addingTimeInterval($0) }
-        do {
-            activity = try Activity.request(attributes: RecordingActivityAttributes(),
-                                            content: ActivityContent(state: content, staleDate: stale),
-                                            pushType: nil)
-        } catch {
-            throw StartError.liveActivitiesOff
-        }
+        activity = try Activity.request(attributes: RecordingActivityAttributes(),
+                                        content: ActivityContent(state: content, staleDate: stale),
+                                        pushType: nil)
     }
 
     /// A short Live Activity that tells why the recording did not start.

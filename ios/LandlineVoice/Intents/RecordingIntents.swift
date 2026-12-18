@@ -1,24 +1,38 @@
 import AppIntents
+import os
 
 /// Background recording intents. Members of the app target and the controls extension:
-/// the control and the Live Activity buttons name these intents, and the system runs them in the app.
+/// the controls, widgets and Live Activity buttons name these intents, and `LiveActivityIntent`
+/// guarantees the system runs them in the main app process with permission to start a Live Activity.
 
-/// Starts a recording, or routes the recording that is in progress. It works on a locked iPhone.
+/// Starts a recording, or routes the recording that is in progress. Works on a locked iPhone with no unlock.
 ///
-/// The type exists on iOS 17 so that `LandlineShortcuts` can name it with no availability check:
-/// `AppShortcutsBuilder` has no `if #available`, and the build reads the phrases only from the builder.
-/// The `AudioRecordingIntent` conformance, which permits background audio, starts with iOS 18.
-struct RecordVoiceIntent: AppIntent {
+/// Conforms to `LiveActivityIntent` (iOS 17+, main-app execution + background `Activity.request`)
+/// and `AudioRecordingIntent` (iOS 18+, background microphone capture with system recording indicator).
+@available(iOS 17.0, *)
+struct RecordVoiceIntent: LiveActivityIntent {
     static let title: LocalizedStringResource = "Quick Record"
     static let description = IntentDescription("Starts or routes a voice prompt to Landline in the background, even when locked.")
     static let openAppWhenRun = false
     static let authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed
 
+    private static let log = Logger(subsystem: "app.landline.voice", category: "quickrecord")
+
     @MainActor
     func perform() async throws -> some IntentResult {
         guard #available(iOS 18.0, *) else { throw QuickRecordUnavailable() }
         #if LANDLINE_APP
-        try await BackgroundRecorder.shared.toggle()
+        Self.log.notice("RecordVoiceIntent.perform entered in main app")
+        let outcome = await BackgroundRecorder.shared.toggle()
+        Self.log.notice("RecordVoiceIntent.perform outcome=\(String(describing: outcome), privacy: .public)")
+        if outcome == .openForeground {
+            if #available(iOS 18.2, *) {
+                return .result(opensIntent: ListenIntent())
+            }
+            throw BackgroundRecorder.StartError.liveActivitiesOff
+        }
+        #else
+        Self.log.error("RecordVoiceIntent.perform unexpectedly ran outside main app target")
         #endif
         return .result()
     }

@@ -191,7 +191,8 @@ final class AudioCapture: @unchecked Sendable {
             AVNumberOfChannelsKey: 1,
             AVEncoderAudioQualityKey: AVAudioQuality.medium.rawValue,
         ]
-        let newFile = try AVAudioFile(forWriting: url, settings: settings, commonFormat: .pcmFormatFloat32, interleaved: false)
+        // Local m4a is an offline fallback; if file creation is ever blocked while locked, live PCM streaming still runs.
+        let newFile = try? AVAudioFile(forWriting: url, settings: settings, commonFormat: .pcmFormatFloat32, interleaved: false)
         stateLock.lock()
         onPCM = handler
         file = newFile

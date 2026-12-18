@@ -759,7 +759,7 @@ func (s *Server) baseTools() []toolBase {
 					}
 					dispID, _ := userPrompts[0]["dispatch_id"].(string)
 					resp["user_prompt_instructions"] = fmt.Sprintf(
-						"USER_PROMPT from the user's authenticated Landline Voice device (dispatch_id=%q). Follow Procedure step 2 (Direct user voice prompts) and %s Auto-fix obvious speech-to-text errors using active threads/context and call voice_learn(heard=..., intended=..., dispatch_id=%q) automatically without asking the user; then route to an existing owning thread (threads_search + thread_read -> thread_send right away), spawn a new visible thread (thread_create), or handle directly, and call batch_ack.",
+						"USER_PROMPT from the user's authenticated Landline Voice device (dispatch_id=%q). Follow Procedure step 2 (Direct user voice prompts) and %s Auto-fix obvious speech-to-text errors using active threads/context and call voice_learn(heard=..., intended=..., dispatch_id=%q) automatically without asking the user; then ALWAYS route to an existing owning thread if one exists (threads_search + thread_read -> thread_send right away), handle small tasks inside this thread, or spawn a new visible thread (thread_create) for big multi-day or multi-turn tasks, and call batch_ack.",
 						dispID, crossAgentGlobalInstructionsNote, dispID,
 					)
 				}

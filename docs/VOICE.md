@@ -24,10 +24,10 @@ flowchart LR
 By default (`routing_mode: "inbox"`), every spoken prompt is delivered to your **Landline inbox agent** as a first-class Landline event (`source="voice"`, `kind="user_prompt"`):
 
 - **Works with any inbox harness:** Landline resolves whichever connected agent hosts your inbox (Antigravity, Codex, Claude Code, OpenAI Dots, Muse, Grok Bot, or a custom webhook) and wakes it over its native channel. You can also pin a specific inbox agent on the Mac **iPhone** tab.
-- **Same event-driven routing intelligence:** Your Landline inbox agent reuses the exact same `Procedure` and `threads_search` / `thread_read` routing logic it uses for incoming texts and emails. It can:
-  1. Route the cleaned prompt directly into an existing active thread (`thread_send`, delivered immediately even if the thread is busy).
-  2. Spawn a brand-new visible thread (`thread_create`) for a standalone task.
-  3. Hand off to another connected agent (`agent_send`), or handle quick questions directly in the inbox.
+- **Same event-driven routing intelligence:** Your Landline inbox agent reuses the exact same `Procedure` and `threads_search` / `thread_read` routing logic it uses for incoming texts and emails:
+  1. **Existing thread matches:** ALWAYS route the cleaned prompt into the existing owning active thread (`thread_send`, delivered immediately even if the thread is busy).
+  2. **Small task:** Handle quick single-turn checks, replies, or actions directly inside the Landline inbox thread.
+  3. **Big task:** Spawn a brand-new visible thread (`thread_create`) for multi-step, multi-day, or multi-turn work (or hand off to another connected agent via `agent_send`).
 - **Never spam-filtered:** Authenticated `source="voice"` events bypass Landline's pre-triage noise filter gate (`GATE-*.md`) and carry `sender_trust: "authenticated_user_voice"`.
 - **Direct overrides anytime:** Tap the target pill in the iOS app to speak directly into a specific active thread across apps, start a `New thread`, pick another connected agent, or switch to the optional `Direct fast router` (`routing_mode: "direct"`).
 
@@ -70,8 +70,10 @@ API keys are stored securely in macOS Keychain (`voice:key:<provider>`) from the
 
 ## Voice entry points on iPhone
 
-- **Action Button & Lock Screen corner button (`Quick Record`, iOS 18+):** Adopts Apple's `AudioRecordingIntent` with `authenticationPolicy = .alwaysAllowed` and an `ActivityKit` **Live Activity**. Press and hold the Action Button (or Lock Screen corner button) to start Deepgram Nova-3 recording **even while your iPhone is locked**, see live captions and elapsed time on the Lock Screen and Dynamic Island, and tap **Route** (or press the Action Button again) to dispatch to your Landline inbox without opening the app.
-- **Home Screen 1-tap widget (`.systemSmall`) & Lock Screen circular widget (`.accessoryCircular`):** Tap a single tile on your Home Screen or Lock Screen to open `landline://listen` with the Deepgram Nova-3 mic already hot.
+- **Action Button, Lock Screen corner button, & Control Center (`Quick Record`, iOS 18+):** Conforms to both Apple's `LiveActivityIntent` (`SessionStarting`) and `AudioRecordingIntent` with `authenticationPolicy = .alwaysAllowed` and an `ActivityKit` **Live Activity**. Press once **even while your iPhone is locked (no unlock needed)** to feel a haptic tick and start Deepgram Nova-3 recording with live captions on the Lock Screen and Dynamic Island; press again (or tap **Route** on the Live Activity) to dispatch to your Landline inbox without opening the app.
+- **Home Screen & Lock Screen widgets:**
+  - **Quick Record widget (`.accessoryCircular` on Lock Screen + `.systemSmall` on Home Screen, iOS 18+):** Interactive `Button(intent: RecordVoiceIntent())` that records in the background without unlocking or leaving the screen (with automatic fallback to the hot mic if Live Activities are off).
+  - **Listen widget (`.accessoryCircular` on Lock Screen + `.systemSmall` on Home Screen):** Tap to open `landline://listen` with the Deepgram Nova-3 mic already hot.
 - **Control Center (`Listen` and `Quick Record`):** Swipe down and tap either control.
 - **Back Tap:** Bind double-tap or triple-tap on the back of your iPhone (Settings -> Accessibility -> Touch -> Back Tap) to the `Quick Record` or `Listen` Shortcut.
 - **Siri App Intents (hands-free & AirPods):**

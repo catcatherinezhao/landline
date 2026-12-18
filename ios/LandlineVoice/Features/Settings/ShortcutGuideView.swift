@@ -24,8 +24,8 @@ struct ShortcutGuideView: View {
                 case .lockScreen:
                     if DeviceInfo.hasControls {
                         steps(["Touch and hold the Lock Screen, then tap Customize.",
-                               "Replace a corner button with Quick Record or Listen from Landline.",
-                               "Or tap the widget area and add the round Landline mic."])
+                               "Replace a corner button with Quick Record to record while locked with no unlock.",
+                               "Or add the round Quick Record widget below the clock."])
                     } else {
                         steps(["Touch and hold the Lock Screen, then tap Customize.",
                                "Tap the widget area.",
@@ -34,7 +34,7 @@ struct ShortcutGuideView: View {
                 case .homeWidget:
                     steps(["Touch and hold an empty area of the Home Screen.",
                            "Tap Edit, then Add Widget.",
-                           "Search for Landline, then add the small Listen widget."])
+                           "Search for Landline, then add Quick Record (background) or Listen (opens app)."])
                     widgetPreview
                 case .controlCenter:
                     if isReady {
