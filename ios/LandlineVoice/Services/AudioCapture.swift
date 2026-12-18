@@ -25,6 +25,9 @@ final class AudioCapture: @unchecked Sendable {
     private var capturing = false
     private let stateLock = NSLock()
     private var observers: [NSObjectProtocol] = []
+    #if DEBUG && targetEnvironment(simulator)
+    private var simAudioTask: Task<Void, Never>?
+    #endif
 
     private static let chunkBytes = 1600
     private let target = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false)!
@@ -116,6 +119,55 @@ final class AudioCapture: @unchecked Sendable {
 
     private func startLocked(url: URL, onPCM handler: @escaping (Data) -> Void) throws {
         guard !running else { return }
+        #if DEBUG && targetEnvironment(simulator)
+        if let path = UserDefaults.standard.string(forKey: "LLTestAudio"),
+           !path.isEmpty,
+           FileManager.default.fileExists(atPath: path) {
+            let inputURL = URL(fileURLWithPath: path)
+            let srcFile = try AVAudioFile(forReading: inputURL)
+            let settings: [String: Any] = [
+                AVFormatIDKey: kAudioFormatMPEG4AAC,
+                AVSampleRateKey: 16_000,
+                AVNumberOfChannelsKey: 1,
+                AVEncoderAudioQualityKey: AVAudioQuality.medium.rawValue,
+            ]
+            let newFile = try AVAudioFile(forWriting: url, settings: settings, commonFormat: .pcmFormatFloat32, interleaved: false)
+            stateLock.lock()
+            onPCM = handler
+            file = newFile
+            converter = nil
+            chunk.removeAll(keepingCapacity: true)
+            capturing = true
+            stateLock.unlock()
+            running = true
+
+            let fmt = srcFile.processingFormat
+            let framesPerStep = AVAudioFrameCount(max(1, Int(fmt.sampleRate * 0.05)))
+            simAudioTask?.cancel()
+            simAudioTask = Task.detached(priority: .userInitiated) { [weak self] in
+                while !Task.isCancelled {
+                    guard let self else { break }
+                    guard let buf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: framesPerStep) else { break }
+                    do {
+                        try srcFile.read(into: buf, frameCount: framesPerStep)
+                    } catch {
+                        break
+                    }
+                    if buf.frameLength == 0 {
+                        // Feed gentle silence after clip ends until the user taps Route.
+                        if let silence = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: framesPerStep) {
+                            silence.frameLength = framesPerStep
+                            self.process(silence)
+                        }
+                    } else {
+                        self.process(buf)
+                    }
+                    try? await Task.sleep(for: .milliseconds(50))
+                }
+            }
+            return
+        }
+        #endif
         try configureSession()
         try AVAudioSession.sharedInstance().setActive(true, options: [])
         if engine == nil || engineIsStale { makeEngine() }
@@ -208,6 +260,10 @@ final class AudioCapture: @unchecked Sendable {
     }
 
     private func teardown(deactivate: Bool) {
+        #if DEBUG && targetEnvironment(simulator)
+        simAudioTask?.cancel()
+        simAudioTask = nil
+        #endif
         let wasRunning = running
         running = false
         stateLock.lock()

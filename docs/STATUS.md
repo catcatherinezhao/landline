@@ -146,6 +146,17 @@ Closed later the same day: the admin token is now a Keychain item; a proxy secre
 5. A `kill -9` left the tunnel process running; the next start now stops it.
 6. A LaunchAgent with a custom port lost the port; the plist now carries it.
 
+## iPhone Voice Companion & `USER_PROMPT` Inbox Routing (2026-12-17)
+
+| Part | State | How it was tested |
+|---|---|---|
+| Pairing (`POST /v1/voice/pair/start`, `/pair/complete`, QR + 6-digit single-use code, remote admin block) | Verified | `go test -race ./internal/api` + live iPhone 17 Pro Simulator pairing against isolated test daemon; reused code returns 401; remote admin endpoints return 404 |
+| Live WebSocket streaming (`/v1/voice/stream` -> Deepgram Nova-3 with `keyterm` biasing) + multipart long audio (`/v1/voice/dispatch`) | Verified | Live Simulator button-press tests: 120 ms STT (319 ms total) on short prompt, 138 ms STT (320 ms total) after learning, 467 ms STT (676 ms total) on 62.6s 188-word prompt (`long_1.m4a`) |
+| Default `USER_PROMPT` routing (`source="voice"`, `kind="user_prompt"`) to Landline Inbox across any harness | Verified | `go test -race ./internal/api` (Codex -> Claude Code inbox switch) + live Simulator test waking a real webhook-backed Claude inbox agent and switching to a second inbox harness |
+| Automatic inbox transcription self-correction (`voice_learn` + `dispatch_id`) & inspect/reset loop | Verified | Live end-to-end: real inbox agent read `USER_PROMPT` batch, auto-fixed `"Kube control"` -> `"kubectl"` via `voice_learn(..., dispatch_id=...)` with zero manual edits, updated dispatch transcript + routed title, called `batch_ack`; next live button-press transcribed `"kubectl"` directly from raw audio via Deepgram `keyterm`; `Reset Learned` kept manual entries and `Reset All` cleared all entries |
+| Active threads across apps (`GET /v1/voice/targets`, iOS `ActiveThreadsView`, Mac `iPhone` tab) | Verified | Live Simulator tap-through (light & dark, harness filter pills, thread selection updating target pill, `Settings` showing `AGENT` badge) + live Mac dashboard Chrome verification (0 console errors) |
+| Native iOS app + Siri App Intents + Lock Screen / Control Center widgets (`ios/`) | Verified (Simulator) | Clean `xcodebuild` on iPhone 17 Pro iOS 26.5 Simulator with 0 errors and 0 warnings; physical iPhone install requires selecting your Apple Developer Team in Xcode |
+
 ## What needs you
 
 - **An app password** (or permission to create one) for the real email test.

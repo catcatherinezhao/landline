@@ -16,9 +16,11 @@ import (
 
 // AgentCandidate is a connected Landline agent available for routing.
 type AgentCandidate struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-	Kind string `json:"kind"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Kind        string `json:"kind"`
+	WakeChannel string `json:"wake_channel,omitempty"`
+	IsInbox     bool   `json:"is_inbox,omitempty"`
 }
 
 // RouteRequest holds the transcript and live target candidates for fast routing.
@@ -74,7 +76,7 @@ func ChooseTarget(ctx context.Context, req RouteRequest) (DispatchTarget, int64)
 			Kind: "new_thread", Harness: h, Title: shortTitle(text), Reason: "New thread requested",
 		}, time.Since(t0).Milliseconds()
 	}
-	if strings.EqualFold(req.Mode, "inbox") {
+	if strings.EqualFold(req.Mode, "inbox") || strings.TrimSpace(req.Mode) == "" {
 		return fallbackInbox(req), time.Since(t0).Milliseconds()
 	}
 
@@ -94,24 +96,37 @@ func ChooseTarget(ctx context.Context, req RouteRequest) (DispatchTarget, int64)
 
 func fallbackInbox(req RouteRequest) DispatchTarget {
 	if req.DefaultAgent != "" {
-		return DispatchTarget{Kind: "agent", AgentID: req.DefaultAgent, Title: req.DefaultAgent, Reason: "Default inbox agent"}
+		name := req.DefaultAgent
+		for _, a := range req.Agents {
+			if strings.EqualFold(a.ID, req.DefaultAgent) {
+				name = a.Name
+				break
+			}
+		}
+		return DispatchTarget{Kind: "agent", AgentID: req.DefaultAgent, Title: name, Reason: "Landline inbox (USER_PROMPT)"}
 	}
-	// Prefer a primary local agent (antigravity, codex, claude-code) over cloud/other agents.
+	// Prefer the resolved Landline inbox agent (any harness hosting the user's inbox).
+	for _, a := range req.Agents {
+		if a.IsInbox {
+			return DispatchTarget{Kind: "agent", AgentID: a.ID, Title: a.Name, Reason: "Landline inbox (USER_PROMPT)"}
+		}
+	}
+	// Next prefer a primary local agent (antigravity, codex, claude-code) over cloud/other agents.
 	for _, pref := range []string{"antigravity", "codex", "claude-code"} {
 		for _, a := range req.Agents {
 			if strings.EqualFold(a.ID, pref) || strings.EqualFold(a.Kind, pref) {
-				return DispatchTarget{Kind: "agent", AgentID: a.ID, Title: a.Name, Reason: "Primary Landline inbox"}
+				return DispatchTarget{Kind: "agent", AgentID: a.ID, Title: a.Name, Reason: "Landline inbox (USER_PROMPT)"}
 			}
 		}
 	}
 	if len(req.Agents) > 0 {
-		return DispatchTarget{Kind: "agent", AgentID: req.Agents[0].ID, Title: req.Agents[0].Name, Reason: "Connected Landline agent"}
+		return DispatchTarget{Kind: "agent", AgentID: req.Agents[0].ID, Title: req.Agents[0].Name, Reason: "Landline inbox (USER_PROMPT)"}
 	}
 	h := strings.TrimSpace(req.DefaultHarness)
 	if h == "" {
 		h = "antigravity-app"
 	}
-	return DispatchTarget{Kind: "new_thread", Harness: h, Title: shortTitle(req.Transcript), Reason: "New thread"}
+	return DispatchTarget{Kind: "new_thread", Harness: h, Title: ShortTitle(req.Transcript), Reason: "New thread"}
 }
 
 var reNewThreadIntent = regexp.MustCompile(`(?i)\b(start|open|create)\s+a?\s*new\s+(thread|chat|task)\b`)
@@ -314,6 +329,9 @@ func distinctiveTokens(s string) []string {
 	}
 	return out
 }
+
+// ShortTitle returns a compact 7-word subject from a voice transcript.
+func ShortTitle(s string) string { return shortTitle(s) }
 
 func shortTitle(s string) string {
 	words := strings.Fields(strings.TrimSpace(s))

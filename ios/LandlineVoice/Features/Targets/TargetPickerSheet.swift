@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The sheet from the pill: Auto-route, New thread, Inbox, then Threads and Agents.
+/// The sheet from the pill: Landline inbox, New thread, Direct fast router, then Threads and Agents.
 struct TargetPickerSheet: View {
     let session: PairedSession
     let model: TargetsModel
@@ -12,18 +12,18 @@ struct TargetPickerSheet: View {
         let all = model.targets.threads
         let needle = query.trimmingCharacters(in: .whitespaces).lowercased()
         guard !needle.isEmpty else { return all }
-        return all.filter { $0.displayTitle.lowercased().contains(needle) || $0.meta.lowercased().contains(needle) }
+        return all.filter { $0.matches(needle) }
     }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 VStack(spacing: 0) {
-                    row(.auto, title: "Auto-route", symbol: "arrow.triangle.branch")
+                    row(.inbox, symbol: "tray.full", trailing: session.inboxAgent?.displayName ?? "")
                     DashedDivider()
-                    row(.newThread, title: "New thread", symbol: "plus.bubble")
+                    row(.newThread, symbol: "plus.bubble")
                     DashedDivider()
-                    row(.inbox, title: "Inbox", symbol: "tray")
+                    row(.auto, symbol: "arrow.triangle.branch")
                 }
                 .llGroup()
 
@@ -33,14 +33,13 @@ struct TargetPickerSheet: View {
                     }
                     .padding(.top, 8)
                     if model.targets.threads.count > 8 {
-                        searchField.padding(.bottom, 10)
+                        SearchField(text: $query).padding(.bottom, 10)
                     }
                     if !threads.isEmpty {
                         TimelineView(.periodic(from: .now, by: 30)) { timeline in
                             DashedRows(data: threads) { thread in
-                                row(.thread(harness: thread.harness, id: thread.threadId, title: thread.displayTitle),
-                                    title: thread.displayTitle, meta: thread.meta,
-                                    time: LLDate.relative(thread.date, now: timeline.date))
+                                row(thread.selection, meta: thread.meta,
+                                    trailing: LLDate.relative(thread.date, now: timeline.date))
                             }
                             .llGroup()
                         }
@@ -54,7 +53,7 @@ struct TargetPickerSheet: View {
                 if !model.targets.agents.isEmpty {
                     GroupHeader("Agents").padding(.top, 8)
                     DashedRows(data: model.targets.agents) { agent in
-                        row(.agent(id: agent.id, name: agent.name), title: agent.name.isEmpty ? agent.id : agent.name, meta: agent.kind ?? "")
+                        row(.agent(id: agent.id, name: agent.name), meta: agent.kind ?? "")
                     }
                     .llGroup()
                 }
@@ -80,76 +79,16 @@ struct TargetPickerSheet: View {
         .task { await model.load(session: session) }
     }
 
-    private var searchField: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(LLColor.dim)
-            TextField("", text: $query, prompt: Text("Search").foregroundStyle(LLColor.placeholder))
-                .llFont(.row)
-                .foregroundStyle(LLColor.ink)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-                .submitLabel(.search)
-        }
-        .padding(.horizontal, 12)
-        .frame(height: 44)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(LLColor.panel))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(LLColor.rule2, lineWidth: 1))
-    }
-
-    private func row(_ selection: TargetSelection, title: String, symbol: String? = nil, meta: String = "", time: String = "") -> some View {
-        let selected = isSelected(selection)
+    private func row(_ selection: TargetSelection, symbol: String? = nil, meta: String = "", trailing: String = "") -> some View {
+        let selected = selection.isSameTarget(as: session.target)
         return Button {
             session.target = selection
             Haptics.shared.cancelZone()
             dismiss()
         } label: {
-            HStack(spacing: 10) {
-                if let symbol {
-                    Image(systemName: symbol)
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(LLColor.ink2)
-                        .frame(width: 22)
-                }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .llFont(.row)
-                        .foregroundStyle(LLColor.ink)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    if !meta.isEmpty {
-                        Text(meta)
-                            .llFont(.meta)
-                            .foregroundStyle(LLColor.dim)
-                            .lineLimit(1)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                if !time.isEmpty {
-                    Text(time).llFont(.meta).foregroundStyle(LLColor.dim)
-                }
-                if selected {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(LLColor.amberText)
-                }
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, meta.isEmpty ? 0 : 8)
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
+            TargetRow(title: selection.title, symbol: symbol, meta: meta, trailing: trailing, selected: selected)
         }
         .buttonStyle(RowPressStyle())
         .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-
-    /// A saved thread stays selected when its title changes.
-    private func isSelected(_ selection: TargetSelection) -> Bool {
-        switch (selection, session.target) {
-        case (.thread(let h1, let id1, _), .thread(let h2, let id2, _)): return h1 == h2 && id1 == id2
-        case (.agent(let id1, _), .agent(let id2, _)): return id1 == id2
-        default: return selection == session.target
-        }
     }
 }

@@ -1,6 +1,7 @@
 import AppIntents
 
-/// Sends a spoken message as text without opening the app. Siri asks for the message as a second turn.
+/// Sends a spoken message as text to the Landline inbox without opening the app.
+/// Siri asks for the message as a second turn.
 struct SendToLandlineIntent: AppIntent {
     static let title: LocalizedStringResource = "Send to Landline"
     static let description = IntentDescription("Sends a message to Landline on your Mac.")
@@ -15,7 +16,7 @@ struct SendToLandlineIntent: AppIntent {
             throw $message.needsValueError("What do you want to send?")
         }
         do {
-            let sent = try await LandlineClient.fromKeychain().dispatch(text: text)
+            let sent = try await LandlineClient.fromKeychain().dispatch(text: text, target: .inbox)
             if sent.status == .routed || sent.status == .transcribed {
                 return .result(dialog: "Sent to \(sent.target.displayTitle).")
             }

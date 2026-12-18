@@ -110,8 +110,8 @@ struct LandlineClient: Sendable {
         return list.dispatches
     }
 
-    /// Text dispatch (Siri). `POST /v1/voice/dispatch {text, auto_route: true}`.
-    func dispatch(text: String, target: TargetSelection = .auto, source: String = "siri") async throws -> Dispatch {
+    /// Text dispatch (Siri). `POST /v1/voice/dispatch {text, mode: "inbox"}`.
+    func dispatch(text: String, target: TargetSelection = .inbox, source: String = "siri") async throws -> Dispatch {
         var body: [String: Any] = ["text": text, "auto_route": target.autoRoute, "source": source]
         for (key, value) in target.fields { body[key] = value }
         let envelope: DispatchEnvelope = try await send("POST", "v1/voice/dispatch", json: body, timeout: 60)

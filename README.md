@@ -10,9 +10,10 @@
   <a href="https://github.com/darkshadoww/landline/releases/latest/download/Landline.dmg"><strong>Download for Mac (.dmg)</strong></a> ·
   <a href="#demo">Watch Demo</a> ·
   <a href="#support-matrix">Support Matrix</a> ·
+  <a href="#iphone-voice-companion-app-ios">iPhone Voice</a> ·
   <a href="#quick-setup">Quick Setup</a> ·
+  <a href="#documentation">Docs</a> ·
   <a href="#security-and-privacy">Security</a> ·
-  <a href="#reporting-issues">Report an Issue</a> ·
   <a href="#contributing">Contributing</a>
 </p>
 
@@ -40,8 +41,9 @@ Your AI apps can write code, plan trips, and research anything — but they cann
 
 - **Real-time wakes, not timers.** When an important text, WhatsApp message, call, or email arrives, Landline wakes the AI app you chose in seconds.
 - **One place for every channel.** iMessage, SMS/RCS, WhatsApp, Contacts, Call History, Voicemail, Gmail/Workspace, and IMAP behind one consistent MCP and REST interface.
-- **Smart spam filtering.** An optional lightweight decision model screens out login codes, promos, reactions, and group chatter before waking your main agent — and can safely auto-archive junk mail (`Send`, `Skip`, or `Skip + Archive`).
-- **Cross-agent handoffs ($N^2$ routing).** Any connected AI app (local or cloud) can discover your other connected AI apps (`agents_list`), hand off tasks (`agent_send`), or route updates into the exact project thread on your Mac (`threads_search` + `thread_send`).
+- **Smart spam filtering.** An optional lightweight decision model screens out login codes, promos, reactions, and group chatter before waking your main agent — and can safely auto-archive junk mail (`Send`, `Skip`, or `Skip + Archive`), evaluating mail with or without attachments consistently.
+- **Cross-agent handoffs ($N^2$ routing).** Any connected AI app (local or cloud) can discover your other connected AI apps (`agents_list`), hand off tasks (`agent_send`), or route updates into the exact project thread on your Mac (`threads_search` + `thread_send`, delivered immediately even when busy, with new threads visible in the sidebar automatically).
+- **Voice-first iPhone companion (`ios/`).** Speak short or long instructions from your iPhone, Siri, Action Button, or Lock Screen. Prompts flow into your Landline inbox as `USER_PROMPT` events (whichever harness hosts your inbox), where the inbox automatically repairs transcription errors via `voice_learn` and routes or spawns threads — plus lets you view active threads across all local apps.
 - **Per-app permissions and your own rules.** Every AI app gets its own OAuth/scoped token and Read/Send switches. Sending is **off by default** and controlled per channel on the Agents tab. Behavior is controlled by plain-text rules (`INSTRUCTIONS.md` and `LEARNINGS.md`) in **Notify only**, **Assist**, or **Act automatically** mode.
 - **100% local and open source.** Landline runs on your Mac with zero cloud servers operated by us. Secrets stay in the macOS Keychain.
 
@@ -50,8 +52,8 @@ Your AI apps can write code, plan trips, and research anything — but they cann
   WhatsApp ─────────────┤     ┌───────────────────┐     ├─ Local MCP (stdio) ─────▶ Claude Desktop, custom local apps
   Contacts ─────────────┼────▶│  Landline (Mac)   │─────┼─ Cloud wake + MCP ──────▶ OpenAI Dots, Grok Bot, Muse, Claude.ai
   Calls & Voicemail ────┤     │ filter · batch    │     ├─ Web OAuth MCP ─────────▶ ChatGPT, Gemini, Grok
-  Gmail API / IMAP ─────┘     │ route · permissions│    └─ Cross-agent handoffs ──▶ Any agent <-> any agent / project thread
-                              └───────────────────┘
+  Gmail API / IMAP ─────┤     │ route · permissions│    └─ Cross-agent handoffs ──▶ Any agent <-> any agent / project thread
+  iPhone Voice / Siri ──┘     └───────────────────┘
 ```
 
 ---
@@ -68,6 +70,7 @@ Your AI apps can write code, plan trips, and research anything — but they cann
 | **Gmail & Google Workspace** (Gmail API) | ✅ Supported | ✅ | ✅ (Push & Pull) | ✅ + Labels & Auto-Archive | Recommended email mode; 3-state filter (`Send` / `Skip` / `Skip + Archive`), triage labels (`✅ <Agent>`, `⚠️ Action`) |
 | **Email via IMAP / SMTP** (iCloud, Fastmail, etc.) | ✅ Supported | ✅ | ✅ (IMAP IDLE) | ✅ (SMTP) | Works with any IMAP/SMTP provider or Google OAuth |
 | **WhatsApp** (Linked Device) | ✅ Supported | ✅ | ✅ | ✅ (with approval) | Optional; uses an unofficial linked-device client (off by default) |
+| **iPhone Voice & Siri (`USER_PROMPT`)** | ✅ Supported | ✅ Dispatches & vocab | ✅ Live WS + HTTPS | — | Routes to your Landline inbox (any harness) with auto-learning transcription |
 | **Custom Local Events** (`landline events publish`) | ✅ Supported | ✅ | ✅ | — | Pipe any local script, webhook, or sensor into Landline |
 | **Apple Calendar & Reminders** | 🗓️ Planned | — | — | — | Native macOS EventKit read/schedule events |
 | **Slack / Discord / Telegram / Signal** | 🗓️ Planned | — | — | — | Community contributions welcome |
@@ -185,11 +188,13 @@ open dist/Landline.app
 
 ## iPhone Voice Companion App (`ios/`)
 
-Talk to Landline from your iPhone and route short or long voice prompts straight to the most relevant thread on your Mac (Antigravity, Codex, Claude Code, or any connected agent).
+Talk to Landline from your iPhone or Siri and route short or long voice prompts directly into your **Landline inbox** (or any specific active thread across Antigravity, Codex, and Claude Code). See [docs/VOICE.md](./docs/VOICE.md) for full architecture, STT benchmarks, API reference, and setup details.
 
-- **No VPN or Tailnet required on iPhone:** Pairs in one scan over Landline's existing public HTTPS address (Tailscale Funnel, Cloudflare Tunnel, or ngrok) using a single-use 6-digit code and QR from the **iPhone** tab in your Mac dashboard. Also works over private Tailnet or local LAN.
-- **Instant voice entry points:** Tap-to-latch or press-and-hold mic on a calm, minimal homepage, plus **Siri App Intents** (`"Send to Landline"`, `"Tell Landline"`, `"Talk to Landline"`), **Home Screen long-press quick action**, **Action Button**, and **Control Center / Lock Screen widgets**.
-- **Fast transcription + self-learning vocabulary loop:** Defaults to **Deepgram Nova-3** (live WebSocket streaming + native `keyterm` biasing; sub-second even on 60+ second prompts) with selectable fallbacks (`OpenAI GPT-4o Mini Transcribe`, `OpenAI GPT-4o Transcribe`, `Gemini 2.5 Flash`, `Apple On-Device`). Editing any misheard word teaches the loop (`heard -> intended`) immediately; agents can also call the `voice_learn` MCP tool. Inspect, delete, or reset learned entries anytime in the iOS app or the Mac **iPhone** tab.
+- **Landline Inbox `USER_PROMPT` routing (any harness):** By default, voice prompts arrive as first-class `source="voice"`, `kind="user_prompt"` events in whichever harness hosts your Landline inbox (**Antigravity**, **Codex**, **Claude Code**, **OpenAI Dots**, **Muse**, **Grok Bot**, or custom webhooks). Your inbox agent uses its existing routing procedure to forward into an owning active thread (`thread_send`), spawn a new visible thread (`thread_create`), or handle directly.
+- **Automatic self-learning transcription loop:** Defaults to **Deepgram Nova-3** (live WebSocket streaming + native `keyterm` biasing; sub-second even on 60+ second prompts) with OpenAI, Gemini, and Apple On-Device fallbacks. Your Landline inbox automatically detects and fixes obvious speech-to-text errors using context and calls `voice_learn(..., dispatch_id=...)` — no manual editing required. Inspect, edit, `Reset Learned`, or `Reset All` anytime on iPhone or the Mac **iPhone** tab.
+- **Active threads across apps:** Browse recent/active threads across Antigravity, Codex, and Claude Code from the iOS **Active threads** view or the Mac **iPhone** tab, and tap any thread to speak directly into it.
+- **No VPN or Tailnet required on iPhone:** Pairs in one QR scan (or 6-digit code) over Landline's existing public HTTPS address (Tailscale Funnel, Cloudflare Tunnel, or ngrok). Private Tailnet and local LAN also work.
+- **Instant voice entry points:** Tap-to-latch or press-and-hold mic, **Siri App Intents** (`"Send to Landline"`, `"Tell Landline"`, `"Talk to Landline"`), **Home Screen long-press quick action**, **Action Button**, and **Control Center / Lock Screen widgets**.
 
 ### Build for iPhone Simulator or your iPhone
 
@@ -258,12 +263,16 @@ See [CONTRIBUTING.md](./CONTRIBUTING.md) for the full contributor guide. Quick s
 
 ## Documentation
 
-- [Agent Setup & Customization Playbook](./SETUP.md)
-- [Architecture & Responsibilities](./docs/ARCHITECTURE.md)
-- [Product Specification](./docs/SPEC.md)
-- [Verification Status](./docs/STATUS.md)
-- [Routing & Permissions](./docs/ROUTING.md)
-- [Corner Cases](./docs/CORNER-CASES.md)
+| Guide | What It Covers |
+| --- | --- |
+| [Features & Capabilities](./docs/FEATURES.md) | Organized feature catalog across sources, agents, noise filter, triage labels, routing, voice, and power management |
+| [iPhone Voice Companion](./docs/VOICE.md) | Voice architecture, `USER_PROMPT` inbox routing, automatic self-learning loop, STT benchmarks, API endpoints, and Xcode build guide |
+| [Agent Setup & Customization Playbook](./SETUP.md) | One-paste idempotent setup and customization guide for coding agents |
+| [Architecture & Responsibilities](./docs/ARCHITECTURE.md) | Five-layer thin-shim instruction and wake architecture (with Mermaid diagrams) |
+| [Routing & Permissions](./docs/ROUTING.md) | Cross-thread routing, cross-agent handoffs, scopes, and safety gates |
+| [Product Specification](./docs/SPEC.md) | Detailed technical specification of daemon, store, and adapters |
+| [Verification Status](./docs/STATUS.md) | Verified live end-to-end test status by capability |
+| [Corner Cases](./docs/CORNER-CASES.md) | Edge cases, failure modes, and recovery guarantees |
 
 ## License
 

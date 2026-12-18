@@ -45,6 +45,7 @@ struct RootView: View {
         switch route {
         case .history: HistoryView()
         case .settings: SettingsView(session: session)
+        case .threads: ActiveThreadsView(session: session)
         case .dispatch(let id): DispatchDetailView(dispatchID: id)
         }
     }

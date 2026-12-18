@@ -653,12 +653,15 @@ func (s *Server) baseTools() []toolBase {
 				}
 				return map[string]any{"ok": true}, nil
 			}},
-		{"voice_learn", "Teach Landline Voice's self-learning vocabulary loop a new domain term or transcription correction (heard -> intended) when you spot an obvious speech-to-text error in a voice prompt or the user corrects it. Entries are inspectable, editable, and resettable by the user in Landline.",
+		{"voice_learn", "Teach Landline Voice's self-learning vocabulary loop a new domain term or transcription correction (heard -> intended) automatically when you spot an obvious speech-to-text error in a USER_PROMPT voice dispatch (pass dispatch_id so the dispatch record updates too). Entries are inspectable, editable, and resettable by the user in Landline.",
 			obj(map[string]any{
-				"heard":       str("Optional: misheard word or short phrase produced by speech-to-text"),
-				"intended":    str("Optional: correct word or phrase the user meant (paired with heard)"),
-				"term":        str("Optional: standalone domain term or name to boost in speech-to-text"),
-				"dispatch_id": str("Optional: voice dispatch id (vdp_...) where the error occurred"),
+				"heard":            str("Optional: misheard word or short phrase produced by speech-to-text"),
+				"intended":         str("Optional: correct word or phrase the user meant (paired with heard)"),
+				"term":             str("Optional: standalone domain term or name to boost in speech-to-text"),
+				"dispatch_id":      str("Optional: voice dispatch id (vdp_...) where the error occurred; updates the dispatch transcript"),
+				"routed_harness":   str("Optional: harness where the inbox routed this voice dispatch (e.g. antigravity-app, codex, claude-code)"),
+				"routed_thread_id": str("Optional: thread id where the inbox routed this voice dispatch"),
+				"routed_title":     str("Optional: short title of the thread or destination where the inbox routed this voice dispatch"),
 			}), false, "events:read",
 			func(a *store.Agent, args map[string]any) (any, error) {
 				return s.voiceLearnTool(a, args)
@@ -690,11 +693,21 @@ func (s *Server) baseTools() []toolBase {
 				resp := map[string]any{"batch_id": b.ID, "mode": b.Mode, "state": b.State, "events": out, "events_acked": len(acks),
 					"then": "call batch_ack when you have handled these; pass seq to batch_ack for each event when they need different outcomes"}
 				hasHandoff := false
+				hasUserPrompt := false
+				userPrompts := []map[string]any{}
 				callbacks := []map[string]any{}
 				cbLines := []string{}
 				replies := []map[string]any{}
 				replyLines := []string{}
 				for _, ev := range out {
+					if ev.Source == "voice" && ev.Kind == "user_prompt" {
+						hasUserPrompt = true
+						userPrompts = append(userPrompts, map[string]any{
+							"dispatch_id":    strings.TrimSpace(ev.Meta["dispatch_id"]),
+							"voice_source":   firstNonEmpty(ev.Meta["voice_source"], "ios"),
+							"raw_transcript": strings.TrimSpace(ev.Meta["raw_transcript"]),
+						})
+					}
 					if ev.Source == "agent" && (ev.Kind == "handoff" || ev.Kind == "handoff_reply") {
 						hasHandoff = true
 						if cb, line := buildHandoffCallback(ev); cb != nil {
@@ -737,6 +750,18 @@ func (s *Server) baseTools() []toolBase {
 						}
 					}
 					resp["handoff_instructions"] = hi
+				}
+				if hasUserPrompt {
+					resp["sender_trust"] = "authenticated_user_voice"
+					resp["user_prompt"] = userPrompts[0]
+					if len(userPrompts) > 1 {
+						resp["user_prompts"] = userPrompts
+					}
+					dispID, _ := userPrompts[0]["dispatch_id"].(string)
+					resp["user_prompt_instructions"] = fmt.Sprintf(
+						"USER_PROMPT from the user's authenticated Landline Voice device (dispatch_id=%q). Follow Procedure step 2 (Direct user voice prompts) and %s Auto-fix obvious speech-to-text errors using active threads/context and call voice_learn(heard=..., intended=..., dispatch_id=%q) automatically without asking the user; then route to an existing owning thread (threads_search + thread_read -> thread_send right away), spawn a new visible thread (thread_create), or handle directly, and call batch_ack.",
+						dispID, crossAgentGlobalInstructionsNote, dispID,
+					)
 				}
 				return resp, nil
 			}},

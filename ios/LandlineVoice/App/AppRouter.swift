@@ -10,6 +10,7 @@ enum EntryAction: Equatable {
 enum AppRoute: Hashable {
     case history
     case settings
+    case threads
     case dispatch(String)
 }
 

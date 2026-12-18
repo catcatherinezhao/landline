@@ -9,13 +9,15 @@ struct HomeView: View {
 
     let session: PairedSession
     @State private var model: HomeModel
-    @State private var targets = TargetsModel()
     @State private var showTargets = false
     @Namespace private var dockSpace
 
     init(session: PairedSession) {
         self.session = session
         _model = State(initialValue: HomeModel(session: session))
+        #if DEBUG
+        _showTargets = State(initialValue: DebugLaunch.opensTargets)
+        #endif
     }
 
     var body: some View {
@@ -69,7 +71,7 @@ struct HomeView: View {
         .toolbar(.hidden, for: .navigationBar)
         .animation(LLMotion.fade, value: model.phase == .idle)
         .sheet(isPresented: $showTargets) {
-            TargetPickerSheet(session: session, model: targets)
+            TargetPickerSheet(session: session, model: session.targets)
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
                 .presentationBackground(LLColor.paper)
@@ -97,23 +99,30 @@ struct HomeView: View {
             TargetPill(title: session.target.pillTitle, lamp: session.lamp) { showTargets = true }
             Spacer(minLength: 8)
             if model.phase == .idle {
-                Button {
-                    appState.path.append(AppRoute.settings)
-                } label: {
-                    Image(systemName: "slider.horizontal.3")
-                        .font(.system(size: 20, weight: .medium))
-                        .foregroundStyle(LLColor.ink2)
-                        .frame(width: LLSpace.hitTarget, height: LLSpace.hitTarget)
-                        .contentShape(Rectangle())
+                HStack(spacing: 0) {
+                    barButton("bubble.left.and.bubble.right", size: 17, label: "Active threads", route: .threads)
+                    barButton("slider.horizontal.3", size: 20, label: "Settings", route: .settings)
                 }
-                .buttonStyle(PressScaleStyle())
-                .accessibilityLabel("Settings")
                 .transition(.opacity)
             }
         }
         .padding(.leading, metrics.screenMargin)
         .padding(.trailing, 12)
         .frame(height: metrics.topBarHeight)
+    }
+
+    private func barButton(_ symbol: String, size: CGFloat, label: String, route: AppRoute) -> some View {
+        Button {
+            appState.path.append(route)
+        } label: {
+            Image(systemName: symbol)
+                .font(.system(size: size, weight: .medium))
+                .foregroundStyle(LLColor.ink2)
+                .frame(width: LLSpace.hitTarget, height: LLSpace.hitTarget)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PressScaleStyle())
+        .accessibilityLabel(label)
     }
 
     /// The dispatch on the receipt card is not in Recent until the card goes away.

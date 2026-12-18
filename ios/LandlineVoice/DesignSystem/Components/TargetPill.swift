@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The one pill for connection and target: `● Auto-route ⌄`.
+/// The one pill for connection and target: `● Landline inbox ⌄`.
 struct TargetPill: View {
     let title: String
     let lamp: LampState

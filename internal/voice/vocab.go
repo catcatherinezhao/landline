@@ -23,16 +23,18 @@ const (
 // Config holds user-configurable voice & transcription settings (no secrets stored here; API keys live in Keychain/env).
 type Config struct {
 	Provider       string `json:"provider"`        // "auto" | "deepgram-nova3" | "openai-gpt4o-mini-transcribe" | "openai-gpt4o-transcribe" | "gemini-2.5-flash" | "gemini-2.5-flash-lite" | "apple-on-device"
-	AutoRoute      bool   `json:"auto_route"`      // route automatically to best matching thread
-	AutoLearn      bool   `json:"auto_learn"`      // automatically learn vocabulary/corrections from edits & agent feedback
-	DefaultAgent   string `json:"default_agent"`   // fallback inbox agent id when no existing thread matches
+	RoutingMode    string `json:"routing_mode"`    // "inbox" (default: send USER_PROMPT to Landline inbox agent) | "direct" (fast direct thread match)
+	AutoRoute      bool   `json:"auto_route"`      // synced mirror of routing_mode=="direct" for backward compatibility
+	AutoLearn      bool   `json:"auto_learn"`      // automatically learn vocabulary/corrections from agent feedback & edits
+	DefaultAgent   string `json:"default_agent"`   // optional override for which connected agent receives Landline inbox USER_PROMPT events
 	DefaultHarness string `json:"default_harness"` // default local harness when creating a new thread (antigravity-app | codex | claude-code)
 }
 
 func DefaultConfig() Config {
 	return Config{
 		Provider:       "auto",
-		AutoRoute:      true,
+		RoutingMode:    "inbox",
+		AutoRoute:      false,
 		AutoLearn:      true,
 		DefaultAgent:   "",
 		DefaultHarness: "antigravity-app",
@@ -145,6 +147,14 @@ func (m *Manager) Config() Config {
 	if strings.TrimSpace(cfg.Provider) == "" {
 		cfg.Provider = "auto"
 	}
+	switch strings.ToLower(strings.TrimSpace(cfg.RoutingMode)) {
+	case "direct":
+		cfg.RoutingMode = "direct"
+		cfg.AutoRoute = true
+	default:
+		cfg.RoutingMode = "inbox"
+		cfg.AutoRoute = false
+	}
 	return cfg
 }
 
@@ -153,6 +163,13 @@ func (m *Manager) SaveConfig(cfg Config) Config {
 	defer m.mu.Unlock()
 	if strings.TrimSpace(cfg.Provider) == "" {
 		cfg.Provider = "auto"
+	}
+	if strings.EqualFold(strings.TrimSpace(cfg.RoutingMode), "direct") {
+		cfg.RoutingMode = "direct"
+		cfg.AutoRoute = true
+	} else {
+		cfg.RoutingMode = "inbox"
+		cfg.AutoRoute = false
 	}
 	if m.S != nil {
 		m.S.SetJSON(configKVKey, cfg)

@@ -288,6 +288,16 @@ func (s *Server) voiceStatus(w http.ResponseWriter, r *http.Request, c *caller) 
 	cfg := mgr.Config()
 	vocab := mgr.Vocab()
 	pubURL, prefURL := s.voiceServerURL()
+	var inboxInfo map[string]any
+	if ag := s.resolveVoiceInboxAgent(cfg.DefaultAgent); ag != nil {
+		ch, _ := s.wakeChannelOf(*ag)
+		inboxInfo = map[string]any{
+			"id":           ag.ID,
+			"name":         firstNonEmpty(ag.Name, ag.ID),
+			"kind":         ag.Kind,
+			"wake_channel": ch,
+		}
+	}
 	writeJSON(w, 200, map[string]any{
 		"ok":                 true,
 		"connected":          true,
@@ -295,6 +305,7 @@ func (s *Server) voiceStatus(w http.ResponseWriter, r *http.Request, c *caller) 
 		"public_url":         pubURL,
 		"has_public_url":     pubURL != "",
 		"config":             cfg,
+		"inbox_agent":        inboxInfo,
 		"effective_provider": voice.EffectiveProvider(cfg.Provider),
 		"providers":          voice.ProvidersStatus(),
 		"vocab_version":      vocab.Version,
@@ -325,6 +336,7 @@ func (s *Server) voiceConfig(w http.ResponseWriter, r *http.Request, c *caller) 
 	var req struct {
 		Provider       *string `json:"provider"`
 		STTProvider    *string `json:"stt_provider"`
+		RoutingMode    *string `json:"routing_mode"`
 		AutoRoute      *bool   `json:"auto_route"`
 		AutoLearn      *bool   `json:"auto_learn"`
 		DefaultAgent   *string `json:"default_agent"`
@@ -361,8 +373,14 @@ func (s *Server) voiceConfig(w http.ResponseWriter, r *http.Request, c *caller) 
 	if req.Provider != nil {
 		cfg.Provider = strings.TrimSpace(*req.Provider)
 	}
-	if req.AutoRoute != nil {
-		cfg.AutoRoute = *req.AutoRoute
+	if req.RoutingMode != nil {
+		cfg.RoutingMode = strings.TrimSpace(*req.RoutingMode)
+	} else if req.AutoRoute != nil {
+		if *req.AutoRoute {
+			cfg.RoutingMode = "direct"
+		} else {
+			cfg.RoutingMode = "inbox"
+		}
 	}
 	if req.AutoLearn != nil {
 		cfg.AutoLearn = *req.AutoLearn
@@ -374,9 +392,20 @@ func (s *Server) voiceConfig(w http.ResponseWriter, r *http.Request, c *caller) 
 		cfg.DefaultHarness = strings.TrimSpace(*req.DefaultHarness)
 	}
 	cfg = mgr.SaveConfig(cfg)
+	var inboxInfo map[string]any
+	if ag := s.resolveVoiceInboxAgent(cfg.DefaultAgent); ag != nil {
+		ch, _ := s.wakeChannelOf(*ag)
+		inboxInfo = map[string]any{
+			"id":           ag.ID,
+			"name":         firstNonEmpty(ag.Name, ag.ID),
+			"kind":         ag.Kind,
+			"wake_channel": ch,
+		}
+	}
 	writeJSON(w, 200, map[string]any{
 		"ok":                 true,
 		"config":             cfg,
+		"inbox_agent":        inboxInfo,
 		"effective_provider": voice.EffectiveProvider(cfg.Provider),
 		"providers":          voice.ProvidersStatus(),
 	})
@@ -387,36 +416,258 @@ func (s *Server) voiceTargets(w http.ResponseWriter, r *http.Request, c *caller)
 		fail(w, 405, "use GET", "")
 		return
 	}
+	cfg := s.voiceMgr().Config()
 	cands, agents := s.liveVoiceTargets()
+	var inboxInfo map[string]any
+	if ag := s.resolveVoiceInboxAgent(cfg.DefaultAgent); ag != nil {
+		ch, _ := s.wakeChannelOf(*ag)
+		inboxInfo = map[string]any{
+			"id":           ag.ID,
+			"name":         firstNonEmpty(ag.Name, ag.ID),
+			"kind":         ag.Kind,
+			"wake_channel": ch,
+		}
+	}
 	writeJSON(w, 200, map[string]any{
-		"ok":      true,
-		"threads": cands,
-		"agents":  agents,
+		"ok":          true,
+		"inbox_agent": inboxInfo,
+		"harnesses":   threads.DetectedHarnesses(),
+		"threads":     cands,
+		"agents":      agents,
 	})
 }
 
+// resolveVoiceInboxAgent resolves whichever connected Landline agent currently hosts the user's inbox,
+// regardless of harness (Antigravity, Codex, Claude Code, Dots, Muse, Grok Bot, webhooks, etc.).
+func (s *Server) resolveVoiceInboxAgent(defaultAgentID string) *store.Agent {
+	all := s.S.Agents()
+	candidates := make([]store.Agent, 0, len(all))
+	for _, ag := range all {
+		if ag.Kind == "ios-voice" || ag.Config["product"] == "ios-voice" || ag.Config["product"] == "local-threads" {
+			continue
+		}
+		candidates = append(candidates, ag)
+	}
+	if len(candidates) == 0 {
+		return nil
+	}
+	// 1. Explicit user override from Voice settings.
+	if want := strings.TrimSpace(defaultAgentID); want != "" {
+		for i := range candidates {
+			if strings.EqualFold(candidates[i].ID, want) {
+				cp := candidates[i]
+				return &cp
+			}
+		}
+	}
+	hasWake := func(ag store.Agent) bool {
+		return s.P != nil && s.P.WakeKind(&ag) != ""
+	}
+	hasInboxScope := func(ag store.Agent) bool {
+		return core.HasScope(ag.Scopes, "messages:read") || core.HasScope(ag.Scopes, "email:read") || core.HasScope(ag.Scopes, "email:notify")
+	}
+	isLocalInbox := func(ag store.Agent) bool {
+		switch strings.ToLower(ag.Kind) {
+		case "antigravity", "codex", "claude-code":
+			return true
+		}
+		return false
+	}
+	// 2. Wake-capable local inbox harness holding inbox scopes (preferred: whichever local harness runs the user's inbox).
+	for _, pref := range []string{"antigravity", "codex", "claude-code"} {
+		for i := range candidates {
+			ag := candidates[i]
+			if hasWake(ag) && hasInboxScope(ag) && (strings.EqualFold(ag.Kind, pref) || strings.EqualFold(ag.ID, pref)) {
+				return &ag
+			}
+		}
+	}
+	// 3. Any wake-capable agent holding inbox scopes (e.g. cloud/webhook/email-wake inbox like Dots, Muse, Grok Bot).
+	for i := range candidates {
+		ag := candidates[i]
+		if hasWake(ag) && hasInboxScope(ag) {
+			return &ag
+		}
+	}
+	// 4. Any local inbox harness (even if wake adapter not initialized yet or minimal scopes).
+	for _, pref := range []string{"antigravity", "codex", "claude-code"} {
+		for i := range candidates {
+			ag := candidates[i]
+			if isLocalInbox(ag) && (strings.EqualFold(ag.Kind, pref) || strings.EqualFold(ag.ID, pref)) {
+				return &ag
+			}
+		}
+	}
+	// 5. Any wake-capable agent, then first connected non-voice agent.
+	for i := range candidates {
+		ag := candidates[i]
+		if hasWake(ag) {
+			return &ag
+		}
+	}
+	cp := candidates[0]
+	return &cp
+}
+
 func (s *Server) liveVoiceTargets() ([]threads.Candidate, []voice.AgentCandidate) {
+	cfg := s.voiceMgr().Config()
+	inboxAg := s.resolveVoiceInboxAgent(cfg.DefaultAgent)
+	inboxID := ""
+	if inboxAg != nil {
+		inboxID = inboxAg.ID
+	}
 	exclude := map[string]bool{}
 	agents := []voice.AgentCandidate{}
 	for _, ag := range s.S.Agents() {
 		if tid := strings.TrimSpace(ag.Config["thread_id"]); tid != "" {
 			exclude[tid] = true
 		}
-		if ag.Kind == "ios-voice" {
+		if ag.Kind == "ios-voice" || ag.Config["product"] == "ios-voice" || ag.Config["product"] == "local-threads" {
 			continue
 		}
+		ch, _ := s.wakeChannelOf(ag)
 		agents = append(agents, voice.AgentCandidate{
-			ID:   ag.ID,
-			Name: firstNonEmpty(ag.Name, ag.ID),
-			Kind: ag.Kind,
+			ID:          ag.ID,
+			Name:        firstNonEmpty(ag.Name, ag.ID),
+			Kind:        ag.Kind,
+			WakeChannel: ch,
+			IsInbox:     ag.ID == inboxID,
 		})
 	}
 	res := threads.Search(threads.SearchOpts{
 		Days:       14,
-		Limit:      20,
+		Limit:      30,
 		ExcludeIDs: exclude,
 	})
 	return res.Candidates, agents
+}
+
+func (s *Server) resolveVoiceMode(requestedMode string, autoRouteOverride *bool, cfg voice.Config, explicitThread, explicitAgent string) string {
+	if explicitThread != "" || explicitAgent != "" {
+		return ""
+	}
+	m := strings.ToLower(strings.TrimSpace(requestedMode))
+	switch m {
+	case "new_thread":
+		return "new_thread"
+	case "direct":
+		return "auto"
+	case "inbox":
+		return "inbox"
+	case "auto", "":
+		if autoRouteOverride != nil && !*autoRouteOverride {
+			return "inbox"
+		}
+		if cfg.RoutingMode == "direct" {
+			return "auto"
+		}
+		return "inbox"
+	default:
+		return "inbox"
+	}
+}
+
+// deliverVoicePromptToInbox publishes a first-class USER_PROMPT event (source="voice", kind="user_prompt")
+// directly to the target Landline inbox agent and wakes it via its native adapter (works across any harness:
+// Antigravity, Codex, Claude Code, Dots, Muse, Grok Bot, webhooks, or polling).
+func (s *Server) deliverVoicePromptToInbox(target *store.Agent, d voice.Dispatch) (string, error) {
+	if s.S.Get("paused") == "1" {
+		return "", fmt.Errorf("Landline is paused by its owner")
+	}
+	if target == nil {
+		return "", fmt.Errorf("no connected Landline inbox agent found")
+	}
+	src := firstNonEmpty(strings.TrimSpace(d.Source), "ios")
+	meta := map[string]string{
+		"user_prompt":    "1",
+		"dispatch_id":    d.ID,
+		"voice_source":   src,
+		"provider":       d.Provider,
+		"raw_transcript": store.Clip(d.RawTranscript, 4000),
+		"to_agent":       target.ID,
+	}
+	e := &store.Event{
+		ID:           core.NewID("evt"),
+		Source:       "voice",
+		Kind:         "user_prompt",
+		Bucket:       "people",
+		Actor:        "me",
+		ActorName:    "User (Voice)",
+		Conversation: "voice|" + target.ID,
+		Subject:      "USER_PROMPT: " + voice.ShortTitle(d.Transcript),
+		Text:         store.Clip(d.Transcript, 16000),
+		Idem:         "voice:user_prompt:" + d.ID,
+		At:           store.Now(),
+		Meta:         meta,
+	}
+	if _, err := s.S.InsertEvent(e); err != nil {
+		return "", err
+	}
+	batchID := core.NewID("bat")
+	s.S.AddToBatchMax(target.ID, "voice|"+d.ID, "user_prompt", batchID, e.Seq, 1)
+	s.S.UpdateBatch(batchID, map[string]any{"state": "ready"})
+
+	wk := ""
+	if s.P != nil {
+		wk = s.P.WakeKind(target)
+	}
+	isSlowWake := wk == "codex" || wk == "claude-code" || wk == "antigravity"
+	if s.P != nil {
+		if isSlowWake {
+			go s.P.DeliverBatch(batchID)
+			time.Sleep(150 * time.Millisecond)
+		} else {
+			if !s.P.DeliverBatch(batchID) {
+				time.Sleep(150 * time.Millisecond)
+			}
+		}
+	}
+	if b := s.S.Batch(batchID); b != nil && b.LastError != "" {
+		return batchID, fmt.Errorf("wake delivery failed: %s", b.LastError)
+	}
+	return batchID, nil
+}
+
+func (s *Server) deliverVoiceDispatch(d voice.Dispatch) voice.Dispatch {
+	dctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	deliverBody := fmt.Sprintf("[USER_PROMPT via Landline Voice (%s) | dispatch: %s]\n\n%s\n\n(If you notice an obvious voice transcription error here, fix it silently and call voice_learn(heard=..., intended=..., dispatch_id=%q) so future voice prompts auto-correct.)",
+		firstNonEmpty(d.Source, "ios"), d.ID, d.Transcript, d.ID)
+	var derr error
+	switch d.Target.Kind {
+	case "thread":
+		_, derr = s.sendThread(dctx, d.Target.Harness, d.Target.ThreadID, "USER_PROMPT", deliverBody)
+	case "new_thread":
+		res, err := s.createThread(dctx, d.Target.Harness, d.Target.Title, "", deliverBody)
+		derr = err
+		if err == nil && res != nil && res.ThreadID != "" {
+			d.Target.ThreadID = res.ThreadID
+			d.Target.Kind = "thread"
+		}
+	case "agent":
+		targetAg := s.resolveTargetAgent(d.Target.AgentID)
+		if targetAg == nil {
+			targetAg = s.resolveVoiceInboxAgent("")
+		}
+		if targetAg == nil {
+			derr = fmt.Errorf("no connected Landline inbox agent found")
+		} else {
+			d.Target.AgentID = targetAg.ID
+			if d.Target.Title == "" {
+				d.Target.Title = firstNonEmpty(targetAg.Name, targetAg.ID)
+			}
+			_, derr = s.deliverVoicePromptToInbox(targetAg, d)
+		}
+	}
+	if derr != nil {
+		d.Status = "failed"
+		d.Error = store.Clip(derr.Error(), 240)
+		s.S.Log("warn", "voice", "voice dispatch delivery failed", map[string]any{"dispatch_id": d.ID, "kind": d.Target.Kind, "error": d.Error})
+	} else {
+		d.Status = "routed"
+		s.S.Log("info", "voice", "voice dispatch delivered", map[string]any{"dispatch_id": d.ID, "kind": d.Target.Kind, "target": firstNonEmpty(d.Target.ThreadID, d.Target.AgentID), "stt_ms": d.Latency.STTMs})
+	}
+	return s.voiceMgr().RecordDispatch(d)
 }
 
 // POST /v1/voice/dispatch — accepts multipart audio (short or long prompts up to 32 MB) OR JSON text (Siri/on-device).
@@ -507,13 +758,7 @@ func (s *Server) voiceDispatch(w http.ResponseWriter, r *http.Request, c *caller
 		fail(w, 400, "audio file or text is required", "record audio or pass text in JSON")
 		return
 	}
-	if mode == "" {
-		if cfg.AutoRoute {
-			mode = "auto"
-		} else {
-			mode = "inbox"
-		}
-	}
+	mode = s.resolveVoiceMode(mode, nil, cfg, explicitThread, explicitAgent)
 
 	// 1. Speech-to-text (if audio uploaded) with native vocabulary biasing.
 	rawTranscript := directText
@@ -582,46 +827,10 @@ func (s *Server) voiceDispatch(w http.ResponseWriter, r *http.Request, c *caller
 	dispatch = mgr.RecordDispatch(dispatch)
 
 	// 4. Fire-and-forget dispatch to the chosen target (never blocks the iPhone UI waiting for a multi-minute turn).
-	deliverBody := fmt.Sprintf("[Voice prompt via Landline %s | dispatch: %s]\n\n%s\n\n(If you notice an obvious voice transcription error here, call voice_learn(heard=..., intended=..., dispatch_id=%q) so future voice prompts auto-correct.)",
-		source, dispatch.ID, finalTranscript, dispatch.ID)
-	callerAgent := c.agent
-	runDeliver := func() {
-		dctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-		defer cancel()
-		var derr error
-		switch target.Kind {
-		case "thread":
-			_, derr = s.sendThread(dctx, target.Harness, target.ThreadID, "Voice prompt", deliverBody)
-		case "new_thread":
-			res, err := s.createThread(dctx, target.Harness, target.Title, "", deliverBody)
-			derr = err
-			if err == nil && res != nil && res.ThreadID != "" {
-				dispatch.Target.ThreadID = res.ThreadID
-				dispatch.Target.Kind = "thread"
-			}
-		case "agent":
-			_, derr = s.agentSendHandoff(callerAgent, map[string]any{
-				"agent_id":     target.AgentID,
-				"title":        "Voice prompt",
-				"message":      deliverBody,
-				"expect_reply": false,
-			})
-		}
-		if derr != nil {
-			dispatch.Status = "failed"
-			dispatch.Error = store.Clip(derr.Error(), 240)
-			s.S.Log("warn", "voice", "voice dispatch delivery failed", map[string]any{"dispatch_id": dispatch.ID, "kind": target.Kind, "error": dispatch.Error})
-		} else {
-			dispatch.Status = "routed"
-			s.S.Log("info", "voice", "voice dispatch delivered", map[string]any{"dispatch_id": dispatch.ID, "kind": target.Kind, "target": firstNonEmpty(target.ThreadID, target.AgentID), "stt_ms": sttMs})
-		}
-		mgr.RecordDispatch(dispatch)
-	}
-
 	if syncDelivery {
-		runDeliver()
+		dispatch = s.deliverVoiceDispatch(dispatch)
 	} else {
-		go runDeliver()
+		go s.deliverVoiceDispatch(dispatch)
 	}
 
 	writeJSON(w, 200, map[string]any{
@@ -690,21 +899,7 @@ func (s *Server) voiceDispatchOne(w http.ResponseWriter, r *http.Request, c *cal
 
 	if req.ReRoute {
 		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-			defer cancel()
-			msg := fmt.Sprintf("[Correction to voice dispatch %s]\n\n%s", d.ID, corrected)
-			switch d.Target.Kind {
-			case "thread":
-				if d.Target.ThreadID != "" {
-					_, _ = s.sendThread(ctx, d.Target.Harness, d.Target.ThreadID, "Voice transcript correction", msg)
-				}
-			case "agent":
-				if d.Target.AgentID != "" {
-					_, _ = s.agentSendHandoff(c.agent, map[string]any{
-						"agent_id": d.Target.AgentID, "title": "Voice transcript correction", "message": msg, "expect_reply": false,
-					})
-				}
-			}
+			s.deliverVoiceDispatch(d)
 		}()
 	}
 	s.S.Log("info", "voice", "learned corrections from transcript edit", map[string]any{
@@ -847,13 +1042,17 @@ func (s *Server) voiceDeviceOne(w http.ResponseWriter, r *http.Request, ) {
 }
 
 // voiceLearnTool powers the MCP `voice_learn` tool so inbox/child agents can feed transcription
-// corrections directly into Landline's self-learning vocabulary loop.
+// corrections directly into Landline's self-learning vocabulary loop and update the originating dispatch.
 func (s *Server) voiceLearnTool(a *store.Agent, args map[string]any) (any, error) {
 	heard := strings.TrimSpace(asStr(args["heard"]))
 	intended := strings.TrimSpace(asStr(args["intended"]))
 	term := strings.TrimSpace(asStr(args["term"]))
-	if heard == "" && intended == "" && term == "" {
-		return nil, &apiErr{400, "invalid_request", "provide heard+intended or term", "example: voice_learn(heard=\"cube control\", intended=\"kubectl\")", false}
+	dispatchID := strings.TrimSpace(asStr(args["dispatch_id"]))
+	routedHarness := strings.TrimSpace(asStr(args["routed_harness"]))
+	routedThreadID := strings.TrimSpace(asStr(args["routed_thread_id"]))
+	routedTitle := strings.TrimSpace(asStr(args["routed_title"]))
+	if heard == "" && intended == "" && term == "" && routedTitle == "" && routedThreadID == "" {
+		return nil, &apiErr{400, "invalid_request", "provide heard+intended, term, or routed_* metadata", "example: voice_learn(heard=\"cube control\", intended=\"kubectl\", dispatch_id=\"vdp_...\")", false}
 	}
 	src := "agent"
 	if a != nil && a.ID != "" {
@@ -871,7 +1070,39 @@ func (s *Server) voiceLearnTool(a *store.Agent, args map[string]any) (any, error
 		out["term"] = t
 		out["term_created"] = created
 	}
-	s.S.Log("info", "voice", "agent taught voice vocabulary", map[string]any{"source": src, "has_correction": heard != "" && intended != "", "has_term": term != ""})
+	if dispatchID != "" {
+		if d, ok := mgr.GetDispatch(dispatchID); ok {
+			changed := false
+			if heard != "" && intended != "" {
+				fixed, applied := mgr.ApplyCorrections(d.Transcript)
+				if fixed != d.Transcript {
+					d.Transcript = fixed
+					d.AppliedCorrections = append(d.AppliedCorrections, applied...)
+					d.CorrectedAt = store.Now()
+					changed = true
+				}
+			}
+			if routedThreadID != "" || routedTitle != "" || routedHarness != "" {
+				if routedThreadID != "" {
+					d.Target.Kind = "thread"
+					d.Target.ThreadID = routedThreadID
+				}
+				if routedHarness != "" {
+					d.Target.Harness = routedHarness
+				}
+				if routedTitle != "" {
+					d.Target.Title = routedTitle
+				}
+				d.Target.Reason = "Routed by Landline inbox"
+				changed = true
+			}
+			if changed {
+				d = mgr.RecordDispatch(d)
+				out["dispatch"] = d
+			}
+		}
+	}
+	s.S.Log("info", "voice", "agent taught voice vocabulary", map[string]any{"source": src, "dispatch_id": dispatchID, "has_correction": heard != "" && intended != "", "has_term": term != ""})
 	return out, nil
 }
 

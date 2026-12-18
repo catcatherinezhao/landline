@@ -81,8 +81,8 @@ struct DispatchTarget: Codable, Hashable {
         switch kind {
         case "new_thread": return "New thread"
         case "thread": return threadId ?? "Thread"
-        case "agent": return agentId ?? "Inbox"
-        default: return "Inbox"
+        case "agent": return agentId ?? "Landline inbox"
+        default: return "Landline inbox"
         }
     }
 }
@@ -199,6 +199,8 @@ enum VocabSource: Hashable {
 
 struct VoiceConfig: Codable, Hashable {
     var provider: String?
+    /// `inbox` (default) or `direct`.
+    var routingMode: String?
     var autoRoute: Bool?
     var autoLearn: Bool?
     var defaultAgent: String?
@@ -222,18 +224,52 @@ struct PairedDevice: Codable, Identifiable, Hashable {
     var lastSeen: String?
 }
 
+/// The agent that hosts the Landline inbox. Voice prompts in `inbox` mode go to it.
+struct InboxAgentInfo: Codable, Hashable {
+    var id: String
+    var name: String
+    var kind: String?
+    var wakeChannel: String?
+
+    var displayName: String {
+        if !name.isEmpty { return name }
+        if let kind, !kind.isEmpty { return HarnessLabel.name(kind) }
+        return id
+    }
+}
+
+/// Display names for the apps that host threads.
+enum HarnessLabel {
+    /// `antigravity-app` and `antigravity-cli` are Antigravity, `codex` is Codex, `claude-code` is Claude Code.
+    static func name(_ harness: String) -> String {
+        let value = harness.lowercased()
+        if value.hasPrefix("antigravity") { return "Antigravity" }
+        if value.hasPrefix("codex") { return "Codex" }
+        if value.hasPrefix("claude") { return "Claude Code" }
+        return harness
+    }
+
+    /// Known apps first, then the others by name.
+    static func sorted(_ names: Set<String>) -> [String] {
+        let known = ["Antigravity", "Codex", "Claude Code"]
+        return known.filter(names.contains) + names.subtracting(known).sorted()
+    }
+}
+
 struct VoiceStatus: Decodable {
     var config: VoiceConfig
+    var inboxAgent: InboxAgentInfo?
     var effectiveProvider: String?
     var providers: [ProviderInfo]
     var pairedDevices: [PairedDevice]
     var recentDispatches: [Dispatch]
 
-    enum CodingKeys: String, CodingKey { case config, effectiveProvider, providers, pairedDevices, recentDispatches }
+    enum CodingKeys: String, CodingKey { case config, inboxAgent, effectiveProvider, providers, pairedDevices, recentDispatches }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         config = ((try? c.decodeIfPresent(VoiceConfig.self, forKey: .config)) ?? nil) ?? VoiceConfig()
+        inboxAgent = try? c.decodeIfPresent(InboxAgentInfo.self, forKey: .inboxAgent)
         effectiveProvider = try? c.decodeIfPresent(String.self, forKey: .effectiveProvider)
         providers = c.list(.providers)
         pairedDevices = c.list(.pairedDevices)
@@ -269,10 +305,15 @@ struct ThreadCandidate: Codable, Identifiable, Hashable {
     var id: String { harness + ":" + threadId }
     var date: Date? { LLDate.parse(lastMessageAt) ?? LLDate.parse(updatedAt) }
     var displayTitle: String { title.isEmpty ? threadId : title }
-    /// The last path component of the workspace, then the harness.
-    var meta: String {
-        let folder = (workspace ?? "").split(separator: "/").last.map(String.init) ?? ""
-        return [folder, harness].filter { !$0.isEmpty }.joined(separator: " · ")
+    var harnessLabel: String { HarnessLabel.name(harness) }
+    /// The last path component of the workspace.
+    var folder: String { (workspace ?? "").split(separator: "/").last.map(String.init) ?? "" }
+    /// The workspace folder, then the app.
+    var meta: String { [folder, harnessLabel].filter { !$0.isEmpty }.joined(separator: " · ") }
+    var selection: TargetSelection { .thread(harness: harness, id: threadId, title: displayTitle) }
+
+    func matches(_ needle: String) -> Bool {
+        displayTitle.lowercased().contains(needle) || meta.lowercased().contains(needle)
     }
 }
 
@@ -280,21 +321,26 @@ struct AgentCandidate: Codable, Identifiable, Hashable {
     var id: String
     var name: String
     var kind: String?
+    var wakeChannel: String?
+    var isInbox: Bool?
 }
 
 struct VoiceTargets: Decodable {
+    var inboxAgent: InboxAgentInfo?
     var threads: [ThreadCandidate]
     var agents: [AgentCandidate]
 
-    enum CodingKeys: String, CodingKey { case threads, agents }
+    enum CodingKeys: String, CodingKey { case inboxAgent, threads, agents }
 
-    init(threads: [ThreadCandidate] = [], agents: [AgentCandidate] = []) {
+    init(inboxAgent: InboxAgentInfo? = nil, threads: [ThreadCandidate] = [], agents: [AgentCandidate] = []) {
+        self.inboxAgent = inboxAgent
         self.threads = threads
         self.agents = agents
     }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        inboxAgent = try? c.decodeIfPresent(InboxAgentInfo.self, forKey: .inboxAgent)
         threads = c.list(.threads)
         agents = c.list(.agents)
     }
@@ -357,18 +403,21 @@ struct StreamEvent: Decodable {
 }
 
 /// The target that the pill shows. It maps to the `mode` and `target_*` fields of the API.
+/// The case names are the saved format. Do not rename them.
 enum TargetSelection: Codable, Hashable {
+    /// Direct fast router: the server matches the prompt to a thread without the inbox agent.
     case auto
     case newThread
+    /// Landline inbox: the inbox agent gets the prompt and routes it. This is the default.
     case inbox
     case thread(harness: String, id: String, title: String)
     case agent(id: String, name: String)
 
     var title: String {
         switch self {
-        case .auto: return "Auto-route"
+        case .auto: return "Direct fast router"
         case .newThread: return "New thread"
-        case .inbox: return "Inbox"
+        case .inbox: return "Landline inbox"
         case .thread(_, let id, let title): return title.isEmpty ? id : title
         case .agent(let id, let name): return name.isEmpty ? id : name
         }
@@ -385,7 +434,7 @@ enum TargetSelection: Codable, Hashable {
 
     var mode: String {
         switch self {
-        case .auto: return "auto"
+        case .auto: return "direct"
         case .newThread: return "new_thread"
         case .inbox: return "inbox"
         case .thread, .agent: return ""
@@ -404,11 +453,20 @@ enum TargetSelection: Codable, Hashable {
         }
     }
 
+    /// A saved thread or agent stays the same target when its title changes.
+    func isSameTarget(as other: TargetSelection) -> Bool {
+        switch (self, other) {
+        case (.thread(let h1, let id1, _), .thread(let h2, let id2, _)): return h1 == h2 && id1 == id2
+        case (.agent(let id1, _), .agent(let id2, _)): return id1 == id2
+        default: return self == other
+        }
+    }
+
     var localTarget: DispatchTarget {
         switch self {
-        case .auto: return DispatchTarget(kind: "none", title: "Auto-route")
-        case .newThread: return DispatchTarget(kind: "new_thread", title: "New thread")
-        case .inbox: return DispatchTarget(kind: "agent", title: "Inbox")
+        case .auto: return DispatchTarget(kind: "none", title: title)
+        case .newThread: return DispatchTarget(kind: "new_thread", title: title)
+        case .inbox: return DispatchTarget(kind: "agent", title: title)
         case .thread(let harness, let id, let title): return DispatchTarget(kind: "thread", harness: harness, threadId: id, title: title)
         case .agent(let id, let name): return DispatchTarget(kind: "agent", agentId: id, title: name)
         }

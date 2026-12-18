@@ -16,9 +16,12 @@ final class PairedSession {
     @ObservationIgnored let audio = AudioCapture()
     /// One vocabulary and settings model for Settings and the screens below it.
     @ObservationIgnored lazy var settings = SettingsModel(session: self)
+    /// One list of threads and agents for the target picker and the active threads screen.
+    @ObservationIgnored let targets = TargetsModel()
 
     var lamp: LampState = .connecting
     var status: VoiceStatus?
+    @ObservationIgnored private var statusAt: Date?
     /// Dispatches from the server, newest first.
     private(set) var server: [Dispatch] = []
     /// Corrections learned from edits in this session, by dispatch id. They become the Learned chips.
@@ -42,8 +45,14 @@ final class PairedSession {
            let saved = try? JSONDecoder().decode(TargetSelection.self, from: data) {
             target = saved
         } else {
-            target = .auto
+            target = .inbox
         }
+    }
+
+    /// The agent that hosts the Landline inbox, from the newest answer of the server.
+    var inboxAgent: InboxAgentInfo? {
+        if targets.isNewer(than: statusAt) { return targets.targets.inboxAgent }
+        return status?.inboxAgent ?? targets.targets.inboxAgent
     }
 
     // MARK: Dispatch list
@@ -73,6 +82,7 @@ final class PairedSession {
         do {
             let fresh = try await client.status()
             status = fresh
+            statusAt = Date()
             lamp = .connected
             upsert(fresh.recentDispatches)
             await flushPending()

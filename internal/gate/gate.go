@@ -206,8 +206,8 @@ func ForBatchDecision(s *store.Store, a store.Agent, events []store.Event) (Deci
 	if !s.GetJSON("gate.config", &cfg) || !cfg.Enabled {
 		return Decision{Wake: true}, nil
 	}
-	for i := range events { // real security incidents and self-tests are never gated; a routine sign-in notice is
-		if events[i].Source == "landline" || core.IsIncident(&events[i]) {
+	for i := range events { // real security incidents, self-tests, and authenticated voice USER_PROMPTs are never gated
+		if events[i].Source == "landline" || events[i].Source == "voice" || core.IsIncident(&events[i]) {
 			return Decision{Wake: true}, nil
 		}
 	}

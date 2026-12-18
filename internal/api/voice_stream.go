@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -11,7 +10,6 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/delty/landline/internal/store"
 	"github.com/delty/landline/internal/voice"
 )
 
@@ -191,16 +189,7 @@ func (s *Server) voiceStream(w http.ResponseWriter, r *http.Request, c *caller) 
 		finalTxt, applied := mgr.ApplyCorrections(raw)
 		corrMs := time.Since(tCorr).Milliseconds()
 
-		mode := strings.TrimSpace(ctrl.Mode)
-		if mode == "" {
-			if ctrl.AutoRoute != nil && !*ctrl.AutoRoute {
-				mode = "inbox"
-			} else if cfg.AutoRoute {
-				mode = "auto"
-			} else {
-				mode = "inbox"
-			}
-		}
+		mode := s.resolveVoiceMode(ctrl.Mode, ctrl.AutoRoute, cfg, ctrl.TargetThreadID, ctrl.TargetAgentID)
 		cands, agents := s.liveVoiceTargets()
 		target, routeMs := voice.ChooseTarget(ctx, voice.RouteRequest{
 			Transcript:      finalTxt,
@@ -233,34 +222,7 @@ func (s *Server) voiceStream(w http.ResponseWriter, r *http.Request, c *caller) 
 				TotalMs:   time.Since(tCommit).Milliseconds(),
 			},
 		})
-		deliverBody := fmt.Sprintf("[Voice prompt via Landline ios | dispatch: %s]\n\n%s\n\n(If you notice an obvious voice transcription error here, call voice_learn(heard=..., intended=..., dispatch_id=%q) so future voice prompts auto-correct.)",
-			dispatch.ID, finalTxt, dispatch.ID)
-		callerAgent := c.agent
-		go func(d voice.Dispatch) {
-			dctx, dcancel := context.WithTimeout(context.Background(), 3*time.Minute)
-			defer dcancel()
-			var derr error
-			switch d.Target.Kind {
-			case "thread":
-				_, derr = s.sendThread(dctx, d.Target.Harness, d.Target.ThreadID, "Voice prompt", deliverBody)
-			case "new_thread":
-				res, err := s.createThread(dctx, d.Target.Harness, d.Target.Title, "", deliverBody)
-				derr = err
-				if err == nil && res != nil && res.ThreadID != "" {
-					d.Target.ThreadID = res.ThreadID
-					d.Target.Kind = "thread"
-				}
-			case "agent":
-				_, derr = s.agentSendHandoff(callerAgent, map[string]any{
-					"agent_id": d.Target.AgentID, "title": "Voice prompt", "message": deliverBody, "expect_reply": false,
-				})
-			}
-			if derr != nil {
-				d.Status = "failed"
-				d.Error = store.Clip(derr.Error(), 240)
-			}
-			mgr.RecordDispatch(d)
-		}(dispatch)
+		go s.deliverVoiceDispatch(dispatch)
 
 		_ = writeWSJSON(ctx, clientConn, map[string]any{
 			"type":     "routed",

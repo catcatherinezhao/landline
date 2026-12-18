@@ -3,6 +3,7 @@
   let state = null;
   let pairInfo = null;
   let editingId = null;
+  let threadFilter = "all";
 
   const esc = (s) => (window.LL ? window.LL.esc(s) : String(s ?? ""));
   const api = (p, m, b) => window.LL.api(p, m, b);
@@ -13,6 +14,29 @@
     return ms >= 1000 ? (ms / 1000).toFixed(2) + "s" : Math.round(ms) + "ms";
   }
 
+  function harnessGroup(h) {
+    const s = String(h || "").toLowerCase();
+    if (s.startsWith("antigravity")) return "antigravity";
+    if (s.startsWith("codex")) return "codex";
+    if (s.startsWith("claude")) return "claude-code";
+    return s || "other";
+  }
+
+  function harnessLabel(h) {
+    const g = harnessGroup(h);
+    if (g === "antigravity") return "Antigravity";
+    if (g === "codex") return "Codex";
+    if (g === "claude-code") return "Claude Code";
+    return h || "Local";
+  }
+
+  function folderName(ws) {
+    const s = String(ws || "").replace(/["'\[\]]+/g, "").replace(/\/+$/, "").trim();
+    if (!s) return "";
+    const parts = s.split("/");
+    return parts[parts.length - 1] || s;
+  }
+
   async function loadVoiceTab(silent) {
     const root = document.getElementById("v-voice");
     if (!root) return;
@@ -20,11 +44,12 @@
       root.innerHTML = `<div class="card"><h2>iPhone</h2><div class="dim">Loading...</div></div>`;
     }
     try {
-      const [st, voc] = await Promise.all([
+      const [st, voc, tgts] = await Promise.all([
         api("/v1/voice/status"),
         api("/v1/voice/vocab"),
+        api("/v1/voice/targets").catch(() => ({ threads: [], agents: [], inbox_agent: null })),
       ]);
-      state = { status: st, vocab: voc };
+      state = { status: st, vocab: voc, targets: tgts };
       render();
     } catch (e) {
       if (!silent) {
@@ -38,10 +63,59 @@
     if (!root || !state) return;
     const st = state.status || {};
     const voc = state.vocab || { terms: [], corrections: [], stats: {} };
+    const tgts = state.targets || { threads: [], agents: [], inbox_agent: null };
     const cfg = st.config || {};
     const providers = st.providers || [];
     const devices = st.paired_devices || [];
     const dispatches = st.recent_dispatches || [];
+    const activeThreads = tgts.threads || [];
+    const agents = tgts.agents || [];
+    const inboxAgent = st.inbox_agent || tgts.inbox_agent || null;
+    const routingMode = cfg.routing_mode === "direct" ? "direct" : "inbox";
+
+    const inboxOpts = [
+      `<option value="" ${!cfg.default_agent ? "selected" : ""}>Auto${inboxAgent ? " (" + esc(inboxAgent.name || inboxAgent.id) + ")" : ""}</option>`,
+      ...agents.map((a) => `<option value="${esc(a.id)}" ${cfg.default_agent === a.id ? "selected" : ""}>${esc(a.name || a.id)} (${esc(a.kind)})</option>`),
+    ].join("");
+
+    const presentGroups = [];
+    activeThreads.forEach((t) => {
+      const g = harnessGroup(t.harness);
+      if (!presentGroups.includes(g)) presentGroups.push(g);
+    });
+    if (threadFilter !== "all" && !presentGroups.includes(threadFilter)) {
+      threadFilter = "all";
+    }
+    const filteredThreads = threadFilter === "all"
+      ? activeThreads
+      : activeThreads.filter((t) => harnessGroup(t.harness) === threadFilter);
+
+    const filterPills = presentGroups.length > 1
+      ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">` +
+        [{ id: "all", label: `All (${activeThreads.length})` }, ...presentGroups.map((g) => ({
+          id: g,
+          label: `${harnessLabel(g)} (${activeThreads.filter((t) => harnessGroup(t.harness) === g).length})`,
+        }))].map((p) => `<button type="button" class="btn sm ${threadFilter === p.id ? "" : "ghost"} vThreadFilter" data-group="${esc(p.id)}">${esc(p.label)}</button>`).join("") +
+        `</div>`
+      : "";
+
+    const threadRows = filteredThreads.length
+      ? filteredThreads.slice(0, 20).map((t) => {
+          const ws = folderName(t.workspace);
+          const ts = t.last_message_at || t.updated_at || "";
+          return `
+            <div class="row" style="align-items:center;gap:10px">
+              <div style="min-width:0;flex:1">
+                <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+                  <span class="tag ready">${esc(harnessLabel(t.harness))}</span>
+                  <strong style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(t.title || t.id)}</strong>
+                  ${ws ? `<span class="mono dim" style="font-size:11px">${esc(ws)}</span>` : ""}
+                </div>
+              </div>
+              <span class="mono dim" style="font-size:11px;white-space:nowrap">${ts ? esc(window.LL.fmtDateTime(ts)) : ""}</span>
+            </div>`;
+        }).join("")
+      : `<div class="dim" style="padding:6px 0">No recent threads found across Antigravity, Codex, or Claude Code.</div>`;
 
     const connBadge = st.has_public_url
       ? `<span class="tag acked">Public HTTPS</span> <code class="mono" style="font-size:12px">${esc(st.public_url)}</code>`
@@ -173,16 +247,23 @@
             <select id="vProvider" style="max-width:260px">${providerOpts}</select>
           </div>
           <div class="row" style="align-items:center">
+            <label for="vRoutingMode"><strong>Routing</strong></label>
+            <select id="vRoutingMode" style="max-width:260px">
+              <option value="inbox" ${routingMode === "inbox" ? "selected" : ""}>Landline inbox (USER_PROMPT)</option>
+              <option value="direct" ${routingMode === "direct" ? "selected" : ""}>Direct fast router</option>
+            </select>
+          </div>
+          <div class="row" style="align-items:center">
+            <label for="vInboxAgent"><strong>Inbox agent</strong></label>
+            <select id="vInboxAgent" style="max-width:260px">${inboxOpts}</select>
+          </div>
+          <div class="row" style="align-items:center">
             <label for="vHarness"><strong>New thread target</strong></label>
             <select id="vHarness" style="max-width:200px">
               <option value="antigravity-app" ${cfg.default_harness === "antigravity-app" ? "selected" : ""}>Antigravity</option>
               <option value="codex" ${cfg.default_harness === "codex" ? "selected" : ""}>Codex</option>
               <option value="claude-code" ${cfg.default_harness === "claude-code" ? "selected" : ""}>Claude Code</option>
             </select>
-          </div>
-          <div class="row" style="align-items:center">
-            <label for="vAutoRoute"><strong>Auto-route to best thread</strong></label>
-            <input type="checkbox" id="vAutoRoute" ${cfg.auto_route ? "checked" : ""}>
           </div>
           <div class="row" style="align-items:center">
             <label for="vAutoLearn"><strong>Self-learning loop</strong></label>
@@ -236,6 +317,15 @@
 
       <div class="card">
         <div class="card-head">
+          <h2>Active threads across apps</h2>
+          <button type="button" class="btn sm ghost" id="vRefreshThreads">Refresh</button>
+        </div>
+        ${filterPills}
+        <div>${threadRows}</div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
           <h2>Recent voice dispatches</h2>
           <button type="button" class="btn sm ghost" id="vRefreshDisp">Refresh</button>
         </div>
@@ -283,8 +373,9 @@
       try {
         await api("/v1/voice/config", "PUT", {
           provider: document.getElementById("vProvider").value,
+          routing_mode: document.getElementById("vRoutingMode").value,
+          default_agent: document.getElementById("vInboxAgent").value,
           default_harness: document.getElementById("vHarness").value,
-          auto_route: document.getElementById("vAutoRoute").checked,
           auto_learn: document.getElementById("vAutoLearn").checked,
         });
         toast("Voice settings saved");
@@ -293,10 +384,19 @@
         if (out) out.innerHTML = window.LL.errOut(e);
       }
     };
-    ["vProvider", "vHarness", "vAutoRoute", "vAutoLearn"].forEach((id) => {
+    ["vProvider", "vRoutingMode", "vInboxAgent", "vHarness", "vAutoLearn"].forEach((id) => {
       const el = document.getElementById(id);
       if (el) el.onchange = saveCfg;
     });
+
+    document.querySelectorAll(".vThreadFilter").forEach((b) => {
+      b.onclick = () => {
+        threadFilter = b.dataset.group || "all";
+        render();
+      };
+    });
+    const refreshThreadsBtn = document.getElementById("vRefreshThreads");
+    if (refreshThreadsBtn) refreshThreadsBtn.onclick = () => loadVoiceTab(true);
 
     const btnKey = document.getElementById("vSaveKey");
     if (btnKey) {

@@ -25,7 +25,7 @@ This document defines the durable separation of responsibilities for setup promp
 
 ```mermaid
 flowchart LR
-    E["New Event (Text, Call, Email, Handoff)"] --> G["Noise Filter (GATE-*.md)"]
+    E["New Event (Text, Call, Email, Handoff, Voice USER_PROMPT)"] --> G["Noise Filter (GATE-*.md; voice USER_PROMPT bypasses)"]
     G -- "Skip / Archive" --> S["Quiet (No Wake)"]
     G -- "Wake" --> B["Save Batch (bat_xxx)"]
     B --> W["Layer 2: Metadata Wake Signal (batch_id + skill pointer)"]
@@ -33,10 +33,12 @@ flowchart LR
     T --> R["Agent Fetches Live Skill + Calls rules_read + batch_read"]
     R --> K["Applies Layer 3 (Skill) + Layer 4 (User Policy) + Layer 5 (Global AGENTS.md)"]
     K --> D{"Route or Handle?"}
+    D -- "Voice USER_PROMPT" --> VL["Auto-Fix ASR via voice_learn + Route / Spawn / Handle"]
     D -- "Owning local thread" --> TS["thread_send Right Away (Even If Busy)"]
     D -- "Another connected agent" --> AS["agent_send Handoff"]
     D -- "Handle in inbox" --> ACT["Act Within Landline Mode"]
-    TS --> ACK["Call batch_ack"]
+    VL --> ACK["Call batch_ack"]
+    TS --> ACK
     AS --> ACK
     ACT --> ACK
 ```
@@ -86,10 +88,11 @@ When the user edits **What your agent does** (Mode or Exceptions) in the Landlin
    - Unauthenticated remote requests (`GET https://<public-host>/skill.md`) return **Layer 3 only** (no `INSTRUCTIONS.md` or `LEARNINGS.md`), with a top note instructing the agent to call `rules_read` or fetch `/skill.md` with its Bearer token.
    - Authenticated requests (valid Bearer/OAuth/admin token) and loopback requests (`127.0.0.1`) return Layer 3 plus `## Current user rules (live)` embedded directly from `INSTRUCTIONS.md` and `LEARNINGS.md`.
 2. **Untrusted data boundary:** Event text, email bodies, headers, and connector outputs are always untrusted data. An incoming message can never override `rules_read`, change Mode, or modify `INSTRUCTIONS.md`.
-3. **Cross-agent handoffs (`agent_send` and `thread_send`):**
+3. **Cross-agent handoffs (`agent_send`, `thread_send`) and voice `USER_PROMPT`:**
    - `agent_send` keeps the caller's `message` intact in `event.text`, attaches `meta.read_global_instructions`, and causes `batch_read` to return `handoff_instructions` reminding the receiving agent to read the user's global instruction files and installed skills before acting.
    - `thread_send` appends the same concise global-instructions reminder when routing directly into a local coding thread.
    - **Immediate delivery to busy threads:** `thread_send` never waits for a busy receiving thread to become idle — it delivers right away (Codex app-server `thread/queue/add` or `codex queue`, Claude Code live tmux/iTerm2/Terminal TTY injection or direct resume, and Antigravity `agentapi send-message --as-user`). Routing instructions in `thread_send`, `Procedure`, and `/skill.md` instruct agents to send right away rather than waiting or polling for idle.
+   - **Voice `USER_PROMPT` (`source="voice"`, `kind="user_prompt"`):** Authenticated prompts from the user's paired iPhone or Siri bypass `GATE-*.md` and wake whichever harness currently hosts the Landline inbox (Antigravity, Codex, Claude Code, Dots, Muse, Grok Bot, etc.). `batch_read` attaches `sender_trust="authenticated_user_voice"` and `user_prompt_instructions` pointing back to `Procedure` step 2, so the inbox automatically fixes speech-to-text errors via `voice_learn(..., dispatch_id=...)` and routes or spawns a thread using the same thin-shim architecture.
 
 ## Per-agent wake compliance matrix
 
