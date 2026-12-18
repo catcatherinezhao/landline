@@ -42,6 +42,8 @@ func (s *Server) casesRoutes(mux *http.ServeMux) {
 	for _, pref := range []string{"/v1/cases", "/v1/lifeline"} {
 		mux.HandleFunc(pref+"/status", s.admin(s.casesStatus))
 		mux.HandleFunc(pref+"/onboarding", s.admin(s.casesOnboarding))
+		mux.HandleFunc(pref+"/map/events", s.admin(s.casesMapEvents))
+		mux.HandleFunc(pref+"/map/prune", s.admin(s.casesMapPrune))
 		mux.HandleFunc(pref+"/map", s.admin(s.casesMap))
 		mux.HandleFunc(pref+"/enable", s.admin(s.casesEnable))
 		mux.HandleFunc(pref+"/daemon/start", s.admin(s.casesDaemonStart))
@@ -258,6 +260,70 @@ func (s *Server) casesMap(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, cases.InspectLifeMap(s.casesDir()))
+}
+
+func (s *Server) casesMapEvents(w http.ResponseWriter, r *http.Request) {
+	if !s.casesEnabled() {
+		writeErr(w, &apiErr{400, "cases_not_enabled", "Lifeline is not enabled yet", "Enable it in the Lifeline tab or run: landline lifeline init", false})
+		return
+	}
+	dir := s.casesDir()
+	switch r.Method {
+	case http.MethodGet:
+		events, _ := cases.ParseLifeMapEvents(dir, time.Now())
+		expired := 0
+		for _, ev := range events {
+			if ev.State == "expired" {
+				expired++
+			}
+		}
+		writeJSON(w, 200, map[string]any{
+			"events":        events,
+			"count":         len(events),
+			"expired_count": expired,
+		})
+	case http.MethodPost:
+		var ev cases.LifeMapEvent
+		body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		if err := json.Unmarshal(body, &ev); err != nil {
+			fail(w, 400, "body is not valid JSON", "send {\"title\":\"...\",\"start_date\":\"YYYY-MM-DD\"}")
+			return
+		}
+		created, err := cases.UpsertLifeMapEvent(dir, ev)
+		if err != nil {
+			fail(w, 400, err.Error(), "")
+			return
+		}
+		writeJSON(w, 200, map[string]any{
+			"ok":      true,
+			"created": created,
+			"map":     cases.InspectLifeMap(dir),
+		})
+	default:
+		fail(w, 405, "use GET or POST", "")
+	}
+}
+
+func (s *Server) casesMapPrune(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		fail(w, 405, "use POST", "")
+		return
+	}
+	if !s.casesEnabled() {
+		writeErr(w, &apiErr{400, "cases_not_enabled", "Lifeline is not enabled yet", "Enable it in the Lifeline tab or run: landline lifeline init", false})
+		return
+	}
+	dir := s.casesDir()
+	pruned, err := cases.PruneExpiredLifeEvents(dir, time.Now())
+	if err != nil {
+		fail(w, 500, err.Error(), "")
+		return
+	}
+	writeJSON(w, 200, map[string]any{
+		"ok":     true,
+		"pruned": pruned,
+		"map":    cases.InspectLifeMap(dir),
+	})
 }
 
 func (s *Server) casesEnable(w http.ResponseWriter, r *http.Request) {
@@ -848,7 +914,7 @@ func (s *Server) casesTools() []toolBase {
 		},
 		{
 			Name:        "cases_map",
-			Description: "Read-only access to the living entity-relationship Life Map (INDEX.md, decisions.md, and entities/{people,orgs,projects,accounts}/*.md). Reality-check proposed Cases against life-map/ before acting.",
+			Description: "Read-only access to the living entity-relationship Life Map (INDEX.md, events.md, decisions.md, and entities/{people,orgs,projects,accounts}/*.md). Reality-check proposed Cases against life-map/ before acting.",
 			Schema: obj(map[string]any{
 				"action": str("status | read | search | lint (default status)"),
 				"path":   str("Relative path inside life-map/ when action=read (e.g. INDEX.md, decisions.md, entities/projects/foo.md)"),

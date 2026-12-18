@@ -62,7 +62,8 @@
     mapFilter: "",
     mapDocs: {},
     mapDocLoading: false,
-    mapDocError: null
+    mapDocError: null,
+    mapPruning: false
   };
 
   let factsTimer = 0;
@@ -84,6 +85,45 @@
       return s;
     }
     return LL().fmtDate ? LL().fmtDate(s) : s;
+  }
+
+  function parseISODate(iso) {
+    const s = String(iso || "").trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
+    const d = new Date(s + "T12:00:00");
+    if (isNaN(d.getTime())) return null;
+    return {
+      y: d.getFullYear(),
+      m: d.getMonth(),
+      d: d.getDate(),
+      mon: d.toLocaleDateString([], { month: "short" })
+    };
+  }
+
+  function fmtEventRange(startIso, endIso) {
+    const s = parseISODate(startIso);
+    if (!s) return String(startIso || "");
+    const e = parseISODate(endIso);
+    const curY = new Date().getFullYear();
+    const yrS = s.y !== curY ? `, ${s.y}` : "";
+    if (!e || (e.y === s.y && e.m === s.m && e.d === s.d)) {
+      return `${s.mon} ${s.d}${yrS}`;
+    }
+    if (e.y === s.y && e.m === s.m) {
+      return `${s.mon} ${s.d}–${e.d}${yrS}`;
+    }
+    if (e.y === s.y) {
+      return `${s.mon} ${s.d}–${e.mon} ${e.d}${yrS}`;
+    }
+    return `${s.mon} ${s.d}–${e.mon} ${e.d}`;
+  }
+
+  function eventStateBadge(st) {
+    const k = String(st || "").toLowerCase();
+    if (k === "active") return `<span class="cs-badge ev-active">Active</span>`;
+    if (k === "upcoming") return `<span class="cs-badge ev-upcoming">Upcoming</span>`;
+    if (k === "expired") return `<span class="cs-badge s-warn">Expired</span>`;
+    return `<span class="cs-badge s-dim">Recent</span>`;
   }
 
   function fmtUSD(v) {
@@ -446,7 +486,7 @@
         const res = await api("/v1/lifeline/map");
         state.lifeMap = res || {};
         state.mapLoading = false;
-        if (state.mapSel && state.mapSel !== "INDEX.md" && state.mapSel !== "decisions.md" && !state.mapDocs[state.mapSel]) {
+        if (state.mapSel && state.mapSel !== "INDEX.md" && state.mapSel !== "decisions.md" && state.mapSel !== "events.md" && !state.mapDocs[state.mapSel]) {
           loadMapDoc(state.mapSel);
         }
       } else if (sub === "goals") {
@@ -472,7 +512,7 @@
   }
 
   async function loadMapDoc(relPath) {
-    if (!relPath || relPath === "INDEX.md" || relPath === "decisions.md") {
+    if (!relPath || relPath === "INDEX.md" || relPath === "decisions.md" || relPath === "events.md") {
       state.mapSel = relPath || "INDEX.md";
       state.mapDocLoading = false;
       state.mapDocError = null;
@@ -489,7 +529,7 @@
     state.mapDocLoading = true;
     render();
     try {
-      const doc = await api("/v1/cases/map?path=" + encodeURIComponent(relPath));
+      const doc = await api("/v1/lifeline/map?path=" + encodeURIComponent(relPath));
       state.mapDocs[relPath] = doc;
       if (state.mapSel !== relPath) return;
       state.mapDocLoading = false;
@@ -1124,12 +1164,90 @@
     ];
 
     const entityById = {};
+    const entityByPath = {};
     for (const g of mapGroups) {
       const list = Array.isArray(groups[g.key]) ? groups[g.key] : [];
       for (const ent of list) {
-        if (ent && ent.id) entityById[ent.id] = ent;
+        if (ent && ent.id) {
+          entityById[ent.id] = ent;
+          entityById[String(ent.id).toLowerCase()] = ent;
+        }
+        if (ent && ent.path) {
+          entityByPath[ent.path] = ent;
+          entityByPath[String(ent.path).toLowerCase()] = ent;
+          const stem = String(ent.path).split("/").pop().replace(/\.md$/i, "").toLowerCase();
+          if (stem && !entityById[stem]) entityById[stem] = ent;
+        }
       }
     }
+
+    const resolveEventEntity = (raw) => {
+      const s = String(raw || "").trim();
+      if (!s) return null;
+      const low = s.toLowerCase();
+      if (entityByPath[s] || entityByPath[low]) return entityByPath[s] || entityByPath[low];
+      if (entityById[s] || entityById[low]) return entityById[s] || entityById[low];
+      if (s.includes(":")) {
+        const after = s.split(":").slice(1).join(":").trim();
+        if (entityById[after] || entityById[after.toLowerCase()]) return entityById[after] || entityById[after.toLowerCase()];
+      }
+      const stem = s.split("/").pop().replace(/\.md$/i, "").toLowerCase();
+      return entityById[stem] || null;
+    };
+
+    const rawEvents = Array.isArray(m.events) ? m.events : [];
+    const eventsTotal = Number(m.events_count) || rawEvents.length;
+    const expiredCount = typeof m.expired_events_count === "number"
+      ? m.expired_events_count
+      : rawEvents.filter((ev) => String(ev.state || "").toLowerCase() === "expired").length;
+    const filteredEvents = q ? rawEvents.filter((ev) => {
+      const ents = Array.isArray(ev.entities) ? ev.entities.join(" ") : "";
+      return `${ev.title || ""} ${ev.kind || ""} ${ev.state || ""} ${ev.note || ""} ${ents} ${ev.start_date || ""} ${ev.end_date || ""}`.toLowerCase().includes(q);
+    }) : rawEvents;
+
+    const eventsBodyHTML = filteredEvents.length ? `<div class="cs-events-list">${filteredEvents.map((ev) => {
+      const evState = String(ev.state || "recent").toLowerCase();
+      const rangeTxt = fmtEventRange(ev.start_date, ev.end_date);
+      const dateTip = ev.keep_until
+        ? `${ev.start_date || ""}${ev.end_date && ev.end_date !== ev.start_date ? " .. " + ev.end_date : ""} (keep until ${ev.keep_until})`
+        : `${ev.start_date || ""}${ev.end_date && ev.end_date !== ev.start_date ? " .. " + ev.end_date : ""}`;
+      const kindTxt = String(ev.kind || "").trim();
+      const entList = Array.isArray(ev.entities) ? ev.entities.filter(Boolean) : [];
+      const entChips = entList.map((raw) => {
+        const ent = resolveEventEntity(raw);
+        if (ent && ent.path) {
+          const on = state.mapSel === ent.path ? "on" : "";
+          return `<button type="button" class="cs-ev-ent ${on}" data-map-path="${esc(ent.path)}" title="${esc(ent.path)}">${esc(ent.name || raw)}</button>`;
+        }
+        return `<span class="cs-ev-ent-tag">${esc(raw)}</span>`;
+      }).join("");
+      const noteTxt = cleanText(ev.note, "");
+      return `<div class="cs-ev-row">
+        <span class="cs-ev-state">${eventStateBadge(evState)}</span>
+        <span class="cs-ev-dates" title="${esc(dateTip)}">${esc(rangeTxt)}</span>
+        <div class="cs-ev-main">
+          <div class="cs-ev-top">
+            <span class="cs-ev-title">${esc(cleanText(ev.title, "Event"))}</span>
+            ${kindTxt ? `<span class="cs-badge s-dim">${esc(kindTxt)}</span>` : ""}
+            ${entChips}
+          </div>
+          ${noteTxt ? `<div class="cs-ev-note">${esc(noteTxt)}</div>` : ""}
+        </div>
+      </div>`;
+    }).join("")}</div>` : `<div class="empty" style="padding:10px 0">${rawEvents.length ? "No matching events" : "No active or upcoming events"}</div>`;
+
+    const eventsPanelHTML = `<div class="cs-events-card">
+      <div class="cs-events-head">
+        <div class="cs-events-head-l">
+          <span class="cs-group-title">Now &amp; Upcoming</span>
+          <span class="cs-count">${filteredEvents.length}</span>
+        </div>
+        <div class="cs-events-head-r">
+          ${expiredCount > 0 ? `<button type="button" class="kill primary" id="csPruneEventsBtn" ${state.mapPruning ? "disabled" : ""}>${state.mapPruning ? "Pruning…" : `Prune Expired (${expiredCount})`}</button>` : ""}
+        </div>
+      </div>
+      ${eventsBodyHTML}
+    </div>`;
 
     const groupHTML = mapGroups.map((g) => {
       const all = Array.isArray(groups[g.key]) ? groups[g.key] : [];
@@ -1160,6 +1278,14 @@
       readerTitle = "Index";
       readerPath = "life-map/INDEX.md";
       readerBody = m.index_md ? renderMD(m.index_md) : `<div class="empty">No INDEX.md yet</div>`;
+    } else if (state.mapSel === "events.md") {
+      readerTitle = "Life Events";
+      readerPath = "life-map/events.md";
+      const eTags = [];
+      if (eventsTotal) eTags.push(`<span class="cs-badge s-dim">${fmtNum(eventsTotal)} events</span>`);
+      if (expiredCount > 0) eTags.push(`<span class="cs-badge s-warn">${fmtNum(expiredCount)} expired</span>`);
+      readerTags = eTags.join("");
+      readerBody = m.events_md ? renderMD(m.events_md) : `<div class="empty">No events.md yet</div>`;
     } else if (state.mapSel === "decisions.md") {
       readerTitle = "Decisions";
       readerPath = "life-map/decisions.md";
@@ -1214,22 +1340,26 @@
           <span class="lamp ${freshLamp}"></span>
           <b>${esc(freshLabel)}</b>
           ${updatedTxt ? `<span class="dim">· ${esc(updatedTxt)}</span>` : ""}
-          <span class="dim">· ${fmtNum(counts.total || 0)} entities</span>
-          ${errs.length ? `<span class="cs-badge s-bad">${errs.length} errors</span>` : ""}
-          ${warns.length ? `<span class="cs-badge s-warn">${warns.length} warnings</span>` : ""}
+          <span class="dim">· ${fmtNum(eventsTotal)} ${eventsTotal === 1 ? "event" : "events"}</span>
+          <span class="dim">· ${fmtNum(counts.total || 0)} ${(counts.total || 0) === 1 ? "entity" : "entities"}</span>
+          ${errs.length ? `<span class="cs-badge s-bad">${errs.length} ${errs.length === 1 ? "error" : "errors"}</span>` : ""}
+          ${warns.length ? `<span class="cs-badge s-warn">${warns.length} ${warns.length === 1 ? "warning" : "warnings"}</span>` : ""}
         </div>
         <div class="cs-map-bar-r">
           <button type="button" class="kill ${state.mapSel === "INDEX.md" ? "active" : ""}" data-map-path="INDEX.md">INDEX.md</button>
+          <button type="button" class="kill ${state.mapSel === "events.md" ? "active" : ""}" data-map-path="events.md">events.md</button>
           <button type="button" class="kill ${state.mapSel === "decisions.md" ? "active" : ""}" data-map-path="decisions.md">decisions.md</button>
         </div>
       </div>
+      ${eventsPanelHTML}
       <div class="cs-map-grid">
         <div class="cs-map-nav">
           <input type="search" class="cs-map-filter" id="csMapFilter" value="${esc(state.mapFilter)}" placeholder="Filter map" aria-label="Filter life map" autocomplete="off">
           <div class="cs-map-sec">
-            <div class="cs-map-sec-head"><span>Core</span><span>2</span></div>
+            <div class="cs-map-sec-head"><span>Core</span><span>3</span></div>
             <div class="cs-map-pills">
               <button type="button" class="cs-map-pill ${state.mapSel === "INDEX.md" ? "on" : ""}" data-map-path="INDEX.md"><span>INDEX.md</span></button>
+              <button type="button" class="cs-map-pill ${state.mapSel === "events.md" ? "on" : ""}" data-map-path="events.md"><span>events.md</span></button>
               <button type="button" class="cs-map-pill ${state.mapSel === "decisions.md" ? "on" : ""}" data-map-path="decisions.md"><span>decisions.md</span></button>
             </div>
           </div>
@@ -2018,6 +2148,27 @@
     el.querySelectorAll("[data-map-path]").forEach((btn) => {
       btn.onclick = () => loadMapDoc(btn.dataset.mapPath);
     });
+    const pruneBtn = el.querySelector("#csPruneEventsBtn");
+    if (pruneBtn) {
+      pruneBtn.onclick = async () => {
+        if (state.mapPruning) return;
+        state.mapPruning = true;
+        render();
+        try {
+          const res = await api("/v1/lifeline/map/prune", "POST", {});
+          const n = Number(res && res.pruned) || 0;
+          if (res && res.map) state.lifeMap = res.map;
+          state.mapPruning = false;
+          toast(n > 0 ? `Archived ${n} expired ${n === 1 ? "event" : "events"}` : "No expired events");
+          render();
+          await Promise.all([loadSubData("map", true), loadStatus(true)]);
+        } catch (err) {
+          state.mapPruning = false;
+          toast(err.message || "Prune failed", "fail");
+          render();
+        }
+      };
+    }
     const mapFilter = el.querySelector("#csMapFilter");
     if (mapFilter) {
       mapFilter.oninput = (e) => {

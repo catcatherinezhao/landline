@@ -25,7 +25,7 @@ const casesUsage = `usage: landline lifeline <command> [flags]  (alias: landline
   health          check life.db integrity, unknown effects, overdue leases, and daemon status
   doctor          run all 11 Lifeline onboarding readiness probes (--strict exits non-zero until 11/11 pass)
   onboard         idempotent onboarding resume: status | next | set-master <thread_id> (--dir, --json)
-  map             inspect, lint, search, or add to the living life-map: status | lint | search <q> | add
+  map             inspect, lint, search, add, or manage events: status | lint | search <q> | add | events | event-add | prune
   open            open or deduplicate a Lifeline Case
   list            list Lifeline Cases (--status, --mandate, --goal)
   show            inspect one Case with its events, effects, runs, and children
@@ -843,16 +843,94 @@ func casesMapCmd(args []string) {
 	fs := flag.NewFlagSet("cases map", flag.ExitOnError)
 	dir := fs.String("dir", cases.DefaultDir(), "private directory")
 	limit := fs.Int("limit", 25, "max search matches")
-	kind := fs.String("kind", "project", "entity kind for add (person|org|project|account)")
+	kind := fs.String("kind", "project", "entity kind for add (person|org|project|account) or event kind for event-add (event|travel|milestone|deadline|health)")
 	id := fs.String("id", "", "entity id for add")
 	name := fs.String("name", "", "entity display name for add")
 	status := fs.String("status", "active", "entity status for add")
 	summary := fs.String("summary", "", "entity summary for add")
 	decision := fs.String("decision", "", "optional dated decision to record in life-map/decisions.md")
+	title := fs.String("title", "", "event title for event-add")
+	startDate := fs.String("start", "", "event start date YYYY-MM-DD for event-add")
+	endDate := fs.String("end", "", "optional event end date YYYY-MM-DD for event-add")
+	keepUntil := fs.String("keep-until", "", "optional keep_until date YYYY-MM-DD for event-add")
+	entitiesCSV := fs.String("entities", "", "optional comma-separated entity IDs for event-add")
+	note := fs.String("note", "", "optional short note for event-add")
 	asJSON := fs.Bool("json", false, "JSON output")
 	_ = fs.Parse(rest)
 
 	switch sub {
+	case "events":
+		events, _ := cases.ParseLifeMapEvents(*dir, time.Now())
+		expired := 0
+		for _, ev := range events {
+			if ev.State == "expired" {
+				expired++
+			}
+		}
+		if *asJSON {
+			emitJSON(map[string]any{"events": events, "count": len(events), "expired_count": expired})
+			return
+		}
+		if len(events) == 0 {
+			say("no life events recorded in %s/life-map/events.md", *dir)
+			return
+		}
+		head("Life Events (%d total, %d expired)", len(events), expired)
+		for _, ev := range events {
+			span := ev.StartDate
+			if ev.EndDate != "" && ev.EndDate != ev.StartDate {
+				span += ".." + ev.EndDate
+			}
+			line := fmt.Sprintf("  %-8s  %-22s  %-10s  %s", ev.State, span, ev.Kind, ev.Title)
+			if ev.Note != "" {
+				line += " — " + ev.Note
+			}
+			fmt.Println(line)
+		}
+	case "event-add":
+		evKind := *kind
+		if evKind == "project" {
+			evKind = "event"
+		}
+		var ents []string
+		for _, p := range strings.Split(*entitiesCSV, ",") {
+			if cp := strings.TrimSpace(p); cp != "" {
+				ents = append(ents, cp)
+			}
+		}
+		created, err := cases.UpsertLifeMapEvent(*dir, cases.LifeMapEvent{
+			Title:     *title,
+			StartDate: *startDate,
+			EndDate:   *endDate,
+			KeepUntil: *keepUntil,
+			Kind:      evKind,
+			Entities:  ents,
+			Note:      *note,
+		})
+		if err != nil {
+			bad("%v", err)
+			os.Exit(1)
+		}
+		if *asJSON {
+			emitJSON(map[string]any{"ok": true, "created": created, "events": cases.InspectLifeMap(*dir).Events})
+			return
+		}
+		verb := "updated"
+		if created {
+			verb = "added"
+		}
+		ok("%s life event %q (%s) in %s/life-map/events.md", verb, *title, *startDate, *dir)
+	case "prune":
+		pruned, err := cases.PruneExpiredLifeEvents(*dir, time.Now())
+		if err != nil {
+			bad("%v", err)
+			os.Exit(1)
+		}
+		if *asJSON {
+			emitJSON(map[string]any{"ok": true, "pruned": pruned})
+			return
+		}
+		ok("pruned %d expired life event(s) -> %s/life-map/events-archive.md", pruned, *dir)
 	case "add":
 		rel, err := cases.AddLifeMapEntity(*dir, *kind, *id, *name, *status, *summary, *decision)
 		if err != nil {
@@ -916,7 +994,7 @@ func casesMapCmd(args []string) {
 			fmt.Printf("%-36s %s — %s\n", m.Path, m.Title, m.Snippet)
 		}
 	default:
-		bad("usage: landline lifeline map <status|lint|search|add> [--dir <dir>] [--json]")
+		bad("usage: landline lifeline map <status|lint|search|add|events|event-add|prune> [--dir <dir>] [--json]")
 		os.Exit(2)
 	}
 }

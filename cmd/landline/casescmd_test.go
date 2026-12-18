@@ -60,6 +60,14 @@ func TestCasesCLIEndToEndAndReplayFixtures(t *testing.T) {
 	}
 	run("", "lifeline", "map", "add", "--dir", lifeDir, "--kind", "project", "--id", "primary-workspace", "--name", "Primary Workspace", "--decision", "Initial Lifeline focus", "--json")
 	run("", "lifeline", "map", "lint", "--dir", lifeDir, "--json")
+	// Rev 35: CLI map event-add, events, and prune
+	run("", "lifeline", "map", "event-add", "--dir", lifeDir, "--title", "Expired Event", "--start", "2020-01-01", "--end", "2020-01-02", "--keep-until", "2020-01-05", "--kind", "travel", "--note", "Past trip", "--json")
+	run("", "lifeline", "map", "event-add", "--dir", lifeDir, "--title", "Future Milestone", "--start", "2099-06-01", "--kind", "milestone", "--entities", "primary-workspace", "--json")
+	run("", "lifeline", "map", "events", "--dir", lifeDir, "--json")
+	pruneOut := run("", "lifeline", "map", "prune", "--dir", lifeDir, "--json")
+	if !strings.Contains(pruneOut, `"pruned": 1`) {
+		t.Fatalf("expected CLI map prune to archive 1 expired event, got: %s", pruneOut)
+	}
 	// onboard set-master supports both flag orders (F6)
 	run("", "lifeline", "onboard", "set-master", "--dir", lifeDir, "master-cli-1", "--json")
 	run("", "lifeline", "onboard", "set-master", "master-cli-2", "--dir", lifeDir, "--json")

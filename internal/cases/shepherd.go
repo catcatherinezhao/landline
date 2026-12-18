@@ -301,8 +301,9 @@ type TickReport struct {
 	DiagnosesTriggered int            `json:"diagnoses_triggered"`
 	NotificationsSent  int            `json:"notifications_sent"`
 	Dispatched        int             `json:"dispatched"`
-	CollectorsStarted int             `json:"collectors_started"`
-	BackupRan         bool            `json:"backup_ran"`
+	CollectorsStarted  int             `json:"collectors_started"`
+	BackupRan          bool            `json:"backup_ran"`
+	EventsPruned       int             `json:"events_pruned,omitempty"`
 }
 
 // Shepherd runs periodic lease checks, effect reconciliation, deferred wakes,
@@ -357,8 +358,11 @@ func (sh *Shepherd) Tick(ctx context.Context) (TickReport, error) {
 		sh.LeaseTTL = DefaultLeaseTTL
 	}
 
-	// 1. Expire stale TTL locks.
+	// 1. Expire stale TTL locks and auto-prune any expired life-map events ($0 no-op when none expired).
 	rep.ExpiredLocks = st.ExpireLocks()
+	if pruned, perr := PruneExpiredLifeEvents(st.Dir, st.clockNow()); perr == nil {
+		rep.EventsPruned = pruned
+	}
 
 	// 2. Reconcile any unknown / stale dispatching effects before lease failover or dispatch.
 	rec, err := st.ReconcileUnknownEffects(ctx, sh.Probe)
@@ -1481,6 +1485,7 @@ type IngestSummary struct {
 	Telemetry     int      `json:"telemetry"`
 	Cursors       int      `json:"cursors"`
 	Wakes         int      `json:"wakes"`
+	LifeEvents    int      `json:"life_events"`
 	Errors        []string `json:"errors,omitempty"`
 }
 
@@ -1596,6 +1601,17 @@ func (s *Store) IngestJSONL(r io.Reader) (*IngestSummary, error) {
 				sum.Errors = append(sum.Errors, fmt.Sprintf("line %d: %v", lineNo, err))
 			} else {
 				sum.Cursors++
+			}
+		case "life_event":
+			var ev LifeMapEvent
+			if err := json.Unmarshal([]byte(line), &ev); err != nil {
+				sum.Errors = append(sum.Errors, fmt.Sprintf("line %d: %v", lineNo, err))
+				continue
+			}
+			if _, err := UpsertLifeMapEvent(s.Dir, ev); err != nil {
+				sum.Errors = append(sum.Errors, fmt.Sprintf("line %d: %v", lineNo, err))
+			} else {
+				sum.LifeEvents++
 			}
 		case "wake_event":
 			var ev struct {

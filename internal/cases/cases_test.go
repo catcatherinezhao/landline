@@ -1410,3 +1410,135 @@ func TestVerifyCloseWithFYIAndDigestAndWorkspaceSummary(t *testing.T) {
 		t.Fatalf("expected ListRecentActivity with case %s, got %+v", c.ID, act)
 	}
 }
+
+func TestLifeMapEventsUpsertPruneIngestAndShepherdTick(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "life-events")
+	if _, err := InitDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "life-map", "events.md")); err != nil {
+		t.Fatalf("expected starter life-map/events.md after InitDir: %v", err)
+	}
+
+	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+
+	// 1. Upsert active, upcoming, recent, and expired events + test idempotency.
+	created, err := UpsertLifeMapEventAt(dir, LifeMapEvent{
+		Title:     "Team Offsite",
+		StartDate: "2026-12-16",
+		EndDate:   "2026-12-20",
+		KeepUntil: "2026-12-24",
+		Kind:      "travel",
+		Entities:  []string{"proj-alpha"},
+		Note:      "Out of office through Dec 20",
+	}, now)
+	if err != nil || !created {
+		t.Fatalf("upsert active failed: created=%v err=%v", created, err)
+	}
+	// Updating overlapping dates for same title MUST update in place (created=false).
+	created2, err := UpsertLifeMapEventAt(dir, LifeMapEvent{
+		Title:     "Team Offsite",
+		StartDate: "2026-12-16",
+		EndDate:   "2026-12-21",
+		KeepUntil: "2026-12-25",
+		Kind:      "travel",
+		Entities:  []string{"proj-alpha", "org-acme"},
+		Note:      "Extended one day",
+	}, now)
+	if err != nil || created2 {
+		t.Fatalf("expected idempotent update (created=false), got created=%v err=%v", created2, err)
+	}
+	// Single-day upcoming event with default keep_until = start + 7d.
+	_, err = UpsertLifeMapEventAt(dir, LifeMapEvent{
+		Title:     "Domain Renewal Deadline",
+		StartDate: "2026-12-24",
+		Kind:      "deadline",
+		Note:      "Confirm registrar auto-renew",
+	}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Recent event (ended yesterday, keep_until in future).
+	_, err = UpsertLifeMapEventAt(dir, LifeMapEvent{
+		Title:     "Quarterly Launch",
+		StartDate: "2026-12-15",
+		EndDate:   "2026-12-16",
+		KeepUntil: "2026-12-23",
+		Kind:      "milestone",
+	}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Expired event (keep_until < today).
+	_, err = UpsertLifeMapEventAt(dir, LifeMapEvent{
+		Title:     "Old Conference",
+		StartDate: "2026-11-01",
+		EndDate:   "2026-11-03",
+		KeepUntil: "2026-11-10",
+		Kind:      "travel",
+		Note:      "Completed in November",
+	}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	events, _ := ParseLifeMapEvents(dir, now)
+	if len(events) != 4 {
+		t.Fatalf("expected 4 deduplicated events, got %d: %+v", len(events), events)
+	}
+	wantStates := []string{"active", "upcoming", "recent", "expired"}
+	for i, ws := range wantStates {
+		if events[i].State != ws {
+			t.Fatalf("event[%d] (%s): expected state=%s, got %s", i, events[i].Title, ws, events[i].State)
+		}
+	}
+	if events[1].EndDate != "2026-12-24" || events[1].KeepUntil != "2026-12-31" {
+		t.Fatalf("expected single-day defaults end=2026-12-24 keep_until=2026-12-31, got %+v", events[1])
+	}
+
+	// SearchLifeMap MUST search events.md.
+	matches := SearchLifeMap(dir, "Offsite", 10)
+	foundEventsDoc := false
+	for _, m := range matches {
+		if m.Path == "events.md" {
+			foundEventsDoc = true
+		}
+	}
+	if !foundEventsDoc {
+		t.Fatalf("expected SearchLifeMap to match events.md, got %+v", matches)
+	}
+
+	// 2. IngestJSONL supports type: "life_event".
+	st, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	st.SetClock(func() time.Time { return now })
+
+	jsonl := `{"type":"life_event","title":"Annual Physical","start_date":"2026-12-29","kind":"health","entities":["self"],"note":"Morning clinic visit"}` + "\n"
+	sum, err := st.IngestJSONL(strings.NewReader(jsonl))
+	if err != nil || sum.LifeEvents != 1 || len(sum.Errors) > 0 {
+		t.Fatalf("IngestJSONL life_event failed: sum=%+v err=%v", sum, err)
+	}
+
+	// 3. Shepherd.Tick auto-prunes expired events into events-archive.md and is a fast no-op on subsequent ticks!
+	sh := NewShepherd(st)
+	sh.IgnoreConfig = true
+	rep1, err := sh.Tick(context.Background())
+	if err != nil || rep1.EventsPruned != 1 {
+		t.Fatalf("expected Shepherd.Tick to prune 1 expired event, got rep=%+v err=%v", rep1, err)
+	}
+	archRaw, err := os.ReadFile(filepath.Join(dir, "life-map", "events-archive.md"))
+	if err != nil || !strings.Contains(string(archRaw), "Old Conference") || !strings.Contains(string(archRaw), "archived: 2026-12-17") {
+		t.Fatalf("expected Old Conference archived in events-archive.md, got err=%v content=%s", err, string(archRaw))
+	}
+	afterEvents, _ := ParseLifeMapEvents(dir, now)
+	if len(afterEvents) != 4 { // Team Offsite, Domain Renewal, Annual Physical, Quarterly Launch
+		t.Fatalf("expected 4 remaining non-expired events after prune, got %d: %+v", len(afterEvents), afterEvents)
+	}
+	rep2, err := sh.Tick(context.Background())
+	if err != nil || rep2.EventsPruned != 0 {
+		t.Fatalf("expected 0 pruned on 2nd tick, got rep=%+v err=%v", rep2, err)
+	}
+}

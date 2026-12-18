@@ -57,7 +57,15 @@ Lifeline discovery MUST stay domain-agnostic (zero hardcoded use-case lists or s
 
 ## Why `life_map` Precedes `historical_backfill`
 
-Historical messages often contain superseded plans, retired projects, or old strategies. Building `life-map/{INDEX.md, decisions.md, entities/}` first from authoritative local workspaces, recent cross-harness threads, and cloud agent memory ensures every proposed Lifeline Case is reality-checked against current truth before entering `queued`.
+Historical messages often contain superseded plans, retired projects, or old strategies. Building `life-map/{INDEX.md, events.md, decisions.md, entities/}` first from authoritative local workspaces, recent cross-harness threads, calendars, and cloud agent memory ensures every proposed Lifeline Case is reality-checked against current truth before entering `queued`.
+
+### Living Life Events (`life-map/events.md`) & Auto-Expiry
+
+Permanent entity cards (`entities/{people,orgs,projects,accounts}/*.md`) hold durable facts and relationships; temporary active, upcoming, and recent happenings (travel, milestones, appointments, deadlines) live in **`life-map/events.md`** so entity files never go stale:
+
+- **Line format:** `- [YYYY-MM-DD..YYYY-MM-DD] **Title** (kind | entities: a, b | keep_until: YYYY-MM-DD) — Note` (single-day `[YYYY-MM-DD]` defaults `end_date = start_date`; omitted `keep_until` defaults to `end_date + 7 days`).
+- **Automatic Shepherd expiry:** On every `Shepherd.Tick()`, `PruneExpiredLifeEvents` moves any event past `keep_until` out of `life-map/events.md` and appends it to `life-map/events-archive.md` (`archived: YYYY-MM-DD`), keeping `events.md` concise while preserving history.
+- **Collector & CLI updates:** Collectors emit `{"type": "life_event", "title": "...", "start_date": "YYYY-MM-DD", "end_date": "YYYY-MM-DD", "keep_until": "YYYY-MM-DD", "kind": "event|travel|milestone|deadline|health", "entities": [...], "note": "..."}` on stdout for `Store.IngestJSONL` (idempotent upsert), or agents/users manage events directly via CLI or HTTP (`POST /v1/lifeline/map/events`, `POST /v1/lifeline/map/prune`).
 
 ### Temporal Inbox vs. Meta Lifeline Boundary
 
@@ -71,6 +79,9 @@ Historical messages often contain superseded plans, retired projects, or old str
 landline lifeline map status --dir ~/lifeline
 landline lifeline map lint --dir ~/lifeline
 landline lifeline map search "<topic>" --dir ~/lifeline
+landline lifeline map events --dir ~/lifeline [--json]
+landline lifeline map event-add --title "<title>" --start YYYY-MM-DD [--end YYYY-MM-DD] [--keep-until YYYY-MM-DD] [--kind event|travel|milestone|deadline|health] [--entities a,b] [--note "<note>"] --dir ~/lifeline
+landline lifeline map prune --dir ~/lifeline
 ```
 
 ## Idempotent Resume Protocol
@@ -91,7 +102,7 @@ landline lifeline doctor --strict --dir ~/lifeline --json
 ## HTTP & MCP Visibility
 
 - `GET /v1/lifeline/onboarding` (alias `/v1/cases/onboarding`) returns the full `OnboardingReport` JSON for the `#lifeline` UI checklist.
-- `GET /v1/lifeline/map` (alias `/v1/cases/map`, plus `?path=<relpath>`) serves the Living Life Map overview and confined Markdown reader.
+- `GET /v1/lifeline/map` (alias `/v1/cases/map`, plus `?path=<relpath>`) serves the Living Life Map overview (including `events`, `events_count`, and `expired_events_count`) and confined Markdown reader; `POST /v1/lifeline/map/events` upserts an event and `POST /v1/lifeline/map/prune` archives expired events into `events-archive.md`.
 - `GET /v1/lifeline/status` (alias `/v1/cases/status`) and MCP tool `cases_status` embed the `onboarding` object; MCP tool `cases_map` provides read-only Life Map status/read/search/lint access.
 
 ---
@@ -121,7 +132,7 @@ Any Case may carry a JSON array of verifiable checklist items:
 
 Because Actors may compact, time out, or fail over mid-Case, every Actor:
 
-1. Reads `life-map/INDEX.md`, `life-map/decisions.md`, and matching entity files (`landline lifeline map search <topic>` or MCP `cases_map`) before acting so no action contradicts a dated decision or pivot.
+1. Reads `life-map/INDEX.md`, `life-map/events.md`, `life-map/decisions.md`, and matching entity files (`landline lifeline map search <topic>`, `landline lifeline map events`, or MCP `cases_map`) before acting so no action contradicts active happenings or a dated decision/pivot.
 2. Resumes from durable DB state and Case workspace (`cases/<id>/{BRIEF.md, STATE.md, ledger.jsonl, drafts/, proof/}`):
 
 ```sh

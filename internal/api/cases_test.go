@@ -296,4 +296,34 @@ func TestCasesHTTPAndMCPContract(t *testing.T) {
 	if code != 200 || llMap["exists"] != true {
 		t.Fatalf("GET /v1/lifeline/map failed: code=%d body=%v", code, llMap)
 	}
+	// Rev 35: POST /v1/lifeline/map/events, GET /v1/lifeline/map/events, and POST /v1/lifeline/map/prune.
+	code, evAdd1, _ := e.do("POST", "/v1/lifeline/map/events", e.s.Admin, map[string]any{
+		"title":      "Future Planning Summit",
+		"start_date": "2099-05-01",
+		"end_date":   "2099-05-03",
+		"kind":       "travel",
+		"entities":   []string{"proj-demo"},
+		"note":       "Annual summit",
+	})
+	if code != 200 || evAdd1["ok"] != true || evAdd1["created"] != true {
+		t.Fatalf("POST /v1/lifeline/map/events active failed: code=%d body=%v", code, evAdd1)
+	}
+	code, evAdd2, _ := e.do("POST", "/v1/lifeline/map/events", e.s.Admin, map[string]any{
+		"title":      "Expired Historical Trip",
+		"start_date": "2020-01-01",
+		"end_date":   "2020-01-02",
+		"keep_until": "2020-01-09",
+		"kind":       "travel",
+	})
+	if code != 200 || evAdd2["ok"] != true {
+		t.Fatalf("POST /v1/lifeline/map/events expired failed: code=%d body=%v", code, evAdd2)
+	}
+	code, evList, _ := e.do("GET", "/v1/lifeline/map/events", e.s.Admin, nil)
+	if code != 200 || int(evList["count"].(float64)) != 2 || int(evList["expired_count"].(float64)) != 1 {
+		t.Fatalf("GET /v1/lifeline/map/events failed: code=%d body=%v", code, evList)
+	}
+	code, pruneResp, _ := e.do("POST", "/v1/lifeline/map/prune", e.s.Admin, nil)
+	if code != 200 || pruneResp["ok"] != true || int(pruneResp["pruned"].(float64)) != 1 {
+		t.Fatalf("POST /v1/lifeline/map/prune failed: code=%d body=%v", code, pruneResp)
+	}
 }

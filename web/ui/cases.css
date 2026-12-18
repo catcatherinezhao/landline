@@ -199,6 +199,28 @@
 .cs-md strong{color:var(--ink);font-weight:600}
 .cs-map-warns{margin-bottom:14px;padding:9px 12px;border:1px solid color-mix(in srgb,var(--amber) 50%,var(--rule2));background:color-mix(in srgb,var(--amber) 9%,var(--panel));font:12px/1.5 var(--mono);color:var(--ink)}
 
+/* Life Events (Now & Upcoming) panel inside Life Map */
+.cs-events-card{background:var(--panel);border:1px solid var(--rule2);padding:14px 16px;margin-bottom:16px;position:relative}
+.cs-events-card::before{content:"";position:absolute;left:-1px;top:-1px;width:26px;height:3px;background:var(--amber)}
+.cs-events-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding-bottom:10px;border-bottom:1px solid var(--rule);margin-bottom:4px}
+.cs-events-head-l,.cs-events-head-r{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.cs-events-list{display:block}
+.cs-ev-row{display:grid;grid-template-columns:84px 108px minmax(0,1fr);align-items:baseline;gap:8px 12px;padding:9px 0;border-bottom:1px dashed var(--rule);font:13px/1.45 var(--sans)}
+.cs-ev-row:last-child{border-bottom:0;padding-bottom:2px}
+.cs-ev-state{display:inline-flex;align-items:center}
+.cs-ev-dates{font:600 12px/1.4 var(--mono);font-variant-numeric:tabular-nums;color:var(--ink-2);white-space:nowrap}
+.cs-ev-main{min-width:0;display:flex;flex-direction:column;gap:4px}
+.cs-ev-top{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.cs-ev-title{font:600 13.5px/1.35 var(--sans);color:var(--ink)}
+.cs-ev-note{font:12.5px/1.45 var(--sans);color:var(--ink-2);max-width:74ch;overflow-wrap:anywhere}
+.cs-ev-ent{display:inline-flex;align-items:center;padding:1px 7px;border:1px solid var(--rule2);background:var(--paper);color:var(--ink);font:11px/1.35 var(--mono);cursor:pointer;transition:border-color 140ms cubic-bezier(.22,1,.36,1),background 140ms cubic-bezier(.22,1,.36,1),color 140ms cubic-bezier(.22,1,.36,1)}
+.cs-ev-ent:hover{border-color:var(--ink)}
+.cs-ev-ent.on{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+.cs-ev-ent:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
+.cs-ev-ent-tag{display:inline-flex;align-items:center;padding:1px 7px;border:1px dashed var(--rule2);background:var(--paper);color:var(--dim);font:11px/1.35 var(--mono)}
+.cs-badge.ev-active{color:var(--green);border-color:color-mix(in srgb,var(--green) 50%,var(--rule2));background:var(--green-soft)}
+.cs-badge.ev-upcoming{color:#1e4e79;border-color:color-mix(in srgb,#1e4e79 42%,var(--rule2));background:color-mix(in srgb,#1e4e79 9%,transparent)}
+
 /* 4-Bucket Status Overview Board */
 .cs-bucket-strip{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border:1px solid var(--rule2);background:var(--panel);margin-bottom:16px}
 .cs-bucket-cell{appearance:none;border:0;border-right:1px solid var(--rule);background:transparent;padding:12px 15px;text-align:left;cursor:pointer;min-width:0;transition:background 150ms cubic-bezier(.22,1,.36,1)}
@@ -294,6 +316,12 @@
   .cs-map-pill:hover{border-color:var(--ink)}
   .cs-map-pill.on{background:var(--ink);color:var(--paper);border-color:var(--ink)}
   .cs-map-warns{border-color:color-mix(in srgb,var(--amber) 55%,var(--rule2));background:color-mix(in srgb,var(--amber) 14%,var(--panel))}
+  .cs-badge.ev-active{color:var(--green);border-color:color-mix(in srgb,var(--green) 55%,var(--rule2));background:color-mix(in srgb,var(--green) 18%,var(--panel))}
+  .cs-badge.ev-upcoming{color:#8ab8e6;border-color:color-mix(in srgb,#8ab8e6 50%,var(--rule2));background:color-mix(in srgb,#8ab8e6 16%,var(--panel))}
+  .cs-ev-ent{background:var(--panel-2);border-color:var(--rule2);color:var(--ink)}
+  .cs-ev-ent:hover{border-color:var(--ink)}
+  .cs-ev-ent.on{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+  .cs-ev-ent-tag{background:var(--panel-2);border-color:var(--rule2);color:var(--ink-2)}
   .cs-bucket-cell:hover{background:var(--panel-2)}
   .cs-bucket-cell.on{background:color-mix(in srgb,var(--amber) 16%,var(--panel))}
   .cs-need-item{background:color-mix(in srgb,var(--amber) 9%,var(--panel));border-color:color-mix(in srgb,var(--amber) 55%,var(--rule2))}
@@ -317,6 +345,8 @@
   .cs-onb-step{grid-template-columns:14px minmax(0,1fr) auto}
   .cs-onb-ev{grid-column:2 / -1}
   .cs-map-grid{grid-template-columns:1fr}
+  .cs-ev-row{grid-template-columns:84px minmax(0,1fr)}
+  .cs-ev-main{grid-column:1 / -1}
   .cs-act-row{grid-template-columns:66px minmax(0,1fr) auto}
   .cs-act-sum{grid-column:1 / -1}
 }
