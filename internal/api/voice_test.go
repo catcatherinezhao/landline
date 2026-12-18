@@ -306,3 +306,11 @@ func TestVoiceDefaultUserPromptInboxAcrossHarnessesAndAutoLearn(t *testing.T) {
 		t.Fatalf("expected switched inbox agent claude-code, got %v", tgt2)
 	}
 }
+
+func TestStatusWriterUnwrapsForRemoteWebSocketHijack(t *testing.T) {
+	rec := httptest.NewRecorder()
+	sw := &statusWriter{ResponseWriter: rec, code: 200}
+	if sw.Unwrap() != rec {
+		t.Fatalf("statusWriter.Unwrap did not return underlying ResponseWriter")
+	}
+}

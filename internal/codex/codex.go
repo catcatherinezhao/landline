@@ -216,8 +216,49 @@ func (a Adapter) queue(thread, notice string) error {
 	return nil
 }
 
-// Notice is the wake message. It carries the batch id and counts, never message content.
+func isUserPromptBatch(batch store.Batch, events []store.Event) bool {
+	if len(events) == 0 {
+		return false
+	}
+	if batch.Mode == "user_prompt" {
+		return true
+	}
+	for _, e := range events {
+		if e.Source != "voice" || e.Kind != "user_prompt" {
+			return false
+		}
+	}
+	return true
+}
+
+func formatUserPromptWake(batch store.Batch, events []store.Event) string {
+	var bodyParts []string
+	dispID := ""
+	for _, e := range events {
+		if txt := strings.TrimSpace(e.Text); txt != "" {
+			bodyParts = append(bodyParts, txt)
+		}
+		if dispID == "" && e.Meta != nil {
+			dispID = strings.TrimSpace(e.Meta["dispatch_id"])
+		}
+	}
+	header := fmt.Sprintf("USER_PROMPT (batch: %s)", batch.ID)
+	if dispID != "" {
+		header = fmt.Sprintf("USER_PROMPT (dispatch: %s, batch: %s)", dispID, batch.ID)
+	}
+	footer := fmt.Sprintf("(Direct voice instruction from the user. Auto-fix any obvious transcription error with voice_learn(dispatch_id=%q), route to an owning thread or create a new thread or handle directly per your landline-inbox skill, then call batch_ack(%q).)", dispID, batch.ID)
+	if dispID == "" {
+		footer = fmt.Sprintf("(Direct voice instruction from the user. Auto-fix any obvious transcription error with voice_learn, route to an owning thread or create a new thread or handle directly per your landline-inbox skill, then call batch_ack(%q).)", batch.ID)
+	}
+	return header + "\n\n" + strings.Join(bodyParts, "\n\n") + "\n\n" + footer
+}
+
+// Notice is the wake message. It carries the batch id and counts, never external message content.
+// Authenticated direct USER_PROMPT voice instructions include the user's spoken prompt directly.
 func Notice(batch store.Batch, events []store.Event) string {
+	if isUserPromptBatch(batch, events) {
+		return formatUserPromptWake(batch, events)
+	}
 	sources := map[string]int{}
 	for _, e := range events {
 		sources[e.Source+"/"+e.Bucket]++
@@ -230,10 +271,14 @@ func Notice(batch store.Batch, events []store.Event) string {
 	return fmt.Sprintf("Landline wake. Batch %s has %d new event(s): %s. Read the landline-inbox skill, call rules_read and batch_read, handle by the user's live rules, then call batch_ack.", batch.ID, len(events), strings.Join(parts, ", "))
 }
 
-// WakePrompt is the concise wake message for an inbox thread that Landline runs (the ChatGPT app, the Claude session).
+// WakePrompt is the concise wake message for an inbox thread that Landline runs (the ChatGPT app, the Claude session, Antigravity).
 // skill is the path of the landline-inbox skill of that agent. global lists the user's own global instruction
-// files of that agent; only the files that exist are named. The message carries no message content.
+// files of that agent; only the files that exist are named. External inbox batches carry no message content;
+// authenticated direct USER_PROMPT voice instructions deliver the user's spoken prompt directly.
 func WakePrompt(batch store.Batch, events []store.Event, skill string, global ...string) string {
+	if isUserPromptBatch(batch, events) {
+		return formatUserPromptWake(batch, events)
+	}
 	sources := map[string]int{}
 	for _, e := range events {
 		sources[e.Source+"/"+e.Bucket]++

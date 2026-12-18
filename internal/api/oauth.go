@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bufio"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -166,7 +167,7 @@ func (s *Server) guard(next http.Handler) http.Handler {
 		}
 		if rem {
 			p := r.URL.Path
-			voiceRemote := strings.HasPrefix(p, "/v1/voice/") && p != "/v1/voice/pair/start" && !strings.HasPrefix(p, "/v1/voice/devices/")
+			voiceRemote := strings.HasPrefix(p, "/v1/voice/") && p != "/v1/voice/pair/start" && p != "/v1/voice/open-xcode" && !strings.HasPrefix(p, "/v1/voice/devices/")
 			open := p == "/mcp" || p == "/healthz" || p == "/skill.md" || p == "/v1/events" || p == "/v1/batches/wait" || p == "/v1/signal-token" || strings.HasPrefix(p, "/v1/tools/") ||
 				strings.HasPrefix(p, "/oauth/") || strings.HasPrefix(p, "/.well-known/") || strings.HasPrefix(p, "/webhooks/gmail/") || voiceRemote
 			if !open {
@@ -227,6 +228,22 @@ type statusWriter struct {
 }
 
 func (w *statusWriter) WriteHeader(c int) { w.code = c; w.ResponseWriter.WriteHeader(c) }
+
+func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func (w *statusWriter) Flush() {
+	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+func (w *statusWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	h, ok := w.ResponseWriter.(http.Hijacker)
+	if !ok {
+		return nil, nil, fmt.Errorf("response writer does not support hijacking")
+	}
+	return h.Hijack()
+}
 
 func (s *Server) oauthRoutes(mux *http.ServeMux) {
 	meta := func(w http.ResponseWriter, r *http.Request) {
