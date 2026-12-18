@@ -143,6 +143,7 @@ jobs:
             <key>method</key><string>app-store-connect</string>
             <key>destination</key><string>upload</string>
             <key>signingStyle</key><string>automatic</string>
+            <key>manageAppVersionAndBuildNumber</key><false/>
             <key>teamID</key><string>${APPLE_IOS_TEAM_ID}</string>
           </dict></plist>
           EOF
@@ -153,6 +154,7 @@ jobs:
             -configuration Release \
             -destination 'generic/platform=iOS' \
             -archivePath "$ARCHIVE_PATH" \
+            "CURRENT_PROJECT_VERSION=${BUILD_NUM}" \
             -allowProvisioningUpdates \
             -authenticationKeyPath "$ASC_KEY_PATH" \
             -authenticationKeyID "$APPLE_ASC_KEY_ID" \
@@ -225,6 +227,16 @@ jobs:
           if not build_id:
               print("Build still processing after 10 minutes; TestFlight will finish processing in App Store Connect.")
               raise SystemExit(0)
+
+          _, locs = api("GET", f"/v1/builds/{build_id}/betaBuildLocalizations")
+          for loc in locs.get("data", []):
+              api("PATCH", f"/v1/betaBuildLocalizations/{loc['id']}", {
+                  "data": {
+                      "type": "betaBuildLocalizations",
+                      "id": loc["id"],
+                      "attributes": {"whatsNew": f"Automated Landline Voice build {build_num} from main."}
+                  }
+              })
 
           c1, r1 = api("POST", f"/v1/betaGroups/{group_id}/relationships/builds", {
               "data": [{"type": "builds", "id": build_id}]
