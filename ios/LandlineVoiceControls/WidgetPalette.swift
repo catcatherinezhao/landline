@@ -15,13 +15,13 @@ struct WidgetPalette {
     let red: Color
 
     static let light = WidgetPalette(
-        paper: Color(hex: 0xF6F2EA), ink: Color(hex: 0x1D1B16), dim: Color(hex: 0x5C574B), rule: Color(hex: 0xD9D2C1),
-        amber: Color(hex: 0xC46A1A), amberText: Color(hex: 0x96520F), onAmber: Color(hex: 0x1D1B16),
+        paper: Color(hex: 0xF3EFE6), ink: Color(hex: 0x1D1B16), dim: Color(hex: 0x5C574B), rule: Color(hex: 0xD9D2C1),
+        amber: Color(hex: 0xC9741A), amberText: Color(hex: 0x96520F), onAmber: Color(hex: 0x1D1B16),
         green: Color(hex: 0x2F7D4F), red: Color(hex: 0xB3402E))
 
     static let dark = WidgetPalette(
-        paper: Color(hex: 0x161513), ink: Color(hex: 0xECE6D6), dim: Color(hex: 0xA59E8B), rule: Color(hex: 0x2E2B21),
-        amber: Color(hex: 0xD97C2B), amberText: Color(hex: 0xF0A858), onAmber: Color(hex: 0x15140F),
+        paper: Color(hex: 0x15140F), ink: Color(hex: 0xECE6D6), dim: Color(hex: 0xA59E8B), rule: Color(hex: 0x2E2B21),
+        amber: Color(hex: 0xE8963A), amberText: Color(hex: 0xF0A858), onAmber: Color(hex: 0x15140F),
         green: Color(hex: 0x5FBF86), red: Color(hex: 0xE0705C))
 
     static func resolve(_ scheme: ColorScheme) -> WidgetPalette { scheme == .dark ? dark : light }

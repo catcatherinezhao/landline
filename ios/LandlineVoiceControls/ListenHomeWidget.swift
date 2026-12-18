@@ -23,7 +23,7 @@ struct ListenHomeView: View {
         let palette = WidgetPalette.resolve(scheme)
         VStack(spacing: 10) {
             mic(palette)
-            Text("\(Text("Land").italic())\(Text("line").foregroundStyle(palette.amberText))")
+            Text("\(Text("Land").italic())\(Text("line.").foregroundStyle(palette.amberText))")
                 .font(.system(size: 17, weight: .semibold, design: .serif))
                 .foregroundStyle(palette.ink)
         }

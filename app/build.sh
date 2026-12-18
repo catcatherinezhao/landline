@@ -42,6 +42,7 @@ else
   cp bin/landline "$OUT/Contents/MacOS/landline"
   swiftc -O -o "$OUT/Contents/MacOS/LandlineApp" app/Landline/main.swift -framework Cocoa -framework WebKit -framework Contacts
 fi
+[[ -f app/AppIcon.icns ]] && cp app/AppIcon.icns "$OUT/Contents/Resources/AppIcon.icns"
 cat > "$OUT/Contents/Info.plist" <<P
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -49,6 +50,7 @@ cat > "$OUT/Contents/Info.plist" <<P
 <key>CFBundleName</key><string>Landline</string>
 <key>CFBundleIdentifier</key><string>com.landline.app</string>
 <key>CFBundleExecutable</key><string>LandlineApp</string>
+<key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>$VERSION</string>
 <key>CFBundleVersion</key><string>$VERSION</string>

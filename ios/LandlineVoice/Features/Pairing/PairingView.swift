@@ -75,7 +75,7 @@ struct PairingView: View {
         let land = Text("Land").font(LLFont.wordmark.font(dts)).foregroundStyle(LLColor.ink)
         var upright = LLFont.wordmark
         upright.italic = false
-        let line = Text("line").font(upright.font(dts)).foregroundStyle(LLColor.amber)
+        let line = Text("line.").font(upright.font(dts)).foregroundStyle(LLColor.amber)
         return Text("\(land)\(line)")
             .tracking(LLFont.wordmark.tracking)
             .accessibilityLabel("Landline")
