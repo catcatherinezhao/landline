@@ -836,19 +836,49 @@ func (s *Server) voiceDispatch(w http.ResponseWriter, r *http.Request, c *caller
 	finalTranscript, applied := mgr.ApplyCorrections(rawTranscript)
 	corrMs := time.Since(tCorr).Milliseconds()
 
-	// 3. Choose best target thread / agent.
-	cands, agents := s.liveVoiceTargets()
-	target, routeMs := voice.ChooseTarget(r.Context(), voice.RouteRequest{
-		Transcript:      finalTranscript,
-		Mode:            mode,
-		ExplicitHarness: explicitHarness,
-		ExplicitThread:  explicitThread,
-		ExplicitAgent:   explicitAgent,
-		Threads:         cands,
-		Agents:          agents,
-		DefaultAgent:    cfg.DefaultAgent,
-		DefaultHarness:  cfg.DefaultHarness,
-	})
+	// 3. Choose target: for default Landline inbox (USER_PROMPT), resolve the inbox agent directly (<1 ms)
+	// without scanning local thread files. Only scan threads when direct auto-routing or matching explicit thread title.
+	var target voice.DispatchTarget
+	var routeMs int64
+	if mode == "inbox" && explicitThread == "" && explicitAgent == "" {
+		tRoute := time.Now()
+		if inboxAg := s.resolveVoiceInboxAgent(cfg.DefaultAgent); inboxAg != nil {
+			target = voice.DispatchTarget{
+				Kind:    "agent",
+				AgentID: inboxAg.ID,
+				Title:   firstNonEmpty(inboxAg.Name, inboxAg.ID),
+				Reason:  "Landline inbox (USER_PROMPT)",
+			}
+		} else {
+			h := firstNonEmpty(strings.TrimSpace(cfg.DefaultHarness), "antigravity-app")
+			target = voice.DispatchTarget{Kind: "new_thread", Harness: h, Title: voice.ShortTitle(finalTranscript), Reason: "New thread"}
+		}
+		routeMs = time.Since(tRoute).Milliseconds()
+	} else if explicitThread != "" && explicitHarness != "" {
+		target = voice.DispatchTarget{Kind: "thread", Harness: explicitHarness, ThreadID: explicitThread, Title: explicitThread, Reason: "Selected thread"}
+	} else if explicitAgent != "" {
+		name := explicitAgent
+		if ag := s.resolveTargetAgent(explicitAgent); ag != nil {
+			name = firstNonEmpty(ag.Name, ag.ID)
+		}
+		target = voice.DispatchTarget{Kind: "agent", AgentID: explicitAgent, Title: name, Reason: "Selected agent"}
+	} else if mode == "new_thread" {
+		h := firstNonEmpty(strings.TrimSpace(cfg.DefaultHarness), "antigravity-app")
+		target = voice.DispatchTarget{Kind: "new_thread", Harness: h, Title: voice.ShortTitle(finalTranscript), Reason: "New thread requested"}
+	} else {
+		cands, agents := s.liveVoiceTargets()
+		target, routeMs = voice.ChooseTarget(r.Context(), voice.RouteRequest{
+			Transcript:      finalTranscript,
+			Mode:            mode,
+			ExplicitHarness: explicitHarness,
+			ExplicitThread:  explicitThread,
+			ExplicitAgent:   explicitAgent,
+			Threads:         cands,
+			Agents:          agents,
+			DefaultAgent:    cfg.DefaultAgent,
+			DefaultHarness:  cfg.DefaultHarness,
+		})
+	}
 
 	dispatch := voice.Dispatch{
 		RawTranscript:      rawTranscript,

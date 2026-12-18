@@ -190,18 +190,47 @@ func (s *Server) voiceStream(w http.ResponseWriter, r *http.Request, c *caller) 
 		corrMs := time.Since(tCorr).Milliseconds()
 
 		mode := s.resolveVoiceMode(ctrl.Mode, ctrl.AutoRoute, cfg, ctrl.TargetThreadID, ctrl.TargetAgentID)
-		cands, agents := s.liveVoiceTargets()
-		target, routeMs := voice.ChooseTarget(ctx, voice.RouteRequest{
-			Transcript:      finalTxt,
-			Mode:            mode,
-			ExplicitHarness: ctrl.TargetHarness,
-			ExplicitThread:  ctrl.TargetThreadID,
-			ExplicitAgent:   ctrl.TargetAgentID,
-			Threads:         cands,
-			Agents:          agents,
-			DefaultAgent:    cfg.DefaultAgent,
-			DefaultHarness:  cfg.DefaultHarness,
-		})
+		var target voice.DispatchTarget
+		var routeMs int64
+		if mode == "inbox" && ctrl.TargetThreadID == "" && ctrl.TargetAgentID == "" {
+			tRoute := time.Now()
+			if inboxAg := s.resolveVoiceInboxAgent(cfg.DefaultAgent); inboxAg != nil {
+				target = voice.DispatchTarget{
+					Kind:    "agent",
+					AgentID: inboxAg.ID,
+					Title:   firstNonEmpty(inboxAg.Name, inboxAg.ID),
+					Reason:  "Landline inbox (USER_PROMPT)",
+				}
+			} else {
+				h := firstNonEmpty(strings.TrimSpace(cfg.DefaultHarness), "antigravity-app")
+				target = voice.DispatchTarget{Kind: "new_thread", Harness: h, Title: voice.ShortTitle(finalTxt), Reason: "New thread"}
+			}
+			routeMs = time.Since(tRoute).Milliseconds()
+		} else if ctrl.TargetThreadID != "" && ctrl.TargetHarness != "" {
+			target = voice.DispatchTarget{Kind: "thread", Harness: ctrl.TargetHarness, ThreadID: ctrl.TargetThreadID, Title: ctrl.TargetThreadID, Reason: "Selected thread"}
+		} else if ctrl.TargetAgentID != "" {
+			name := ctrl.TargetAgentID
+			if ag := s.resolveTargetAgent(ctrl.TargetAgentID); ag != nil {
+				name = firstNonEmpty(ag.Name, ag.ID)
+			}
+			target = voice.DispatchTarget{Kind: "agent", AgentID: ctrl.TargetAgentID, Title: name, Reason: "Selected agent"}
+		} else if mode == "new_thread" {
+			h := firstNonEmpty(strings.TrimSpace(cfg.DefaultHarness), "antigravity-app")
+			target = voice.DispatchTarget{Kind: "new_thread", Harness: h, Title: voice.ShortTitle(finalTxt), Reason: "New thread requested"}
+		} else {
+			cands, agents := s.liveVoiceTargets()
+			target, routeMs = voice.ChooseTarget(ctx, voice.RouteRequest{
+				Transcript:      finalTxt,
+				Mode:            mode,
+				ExplicitHarness: ctrl.TargetHarness,
+				ExplicitThread:  ctrl.TargetThreadID,
+				ExplicitAgent:   ctrl.TargetAgentID,
+				Threads:         cands,
+				Agents:          agents,
+				DefaultAgent:    cfg.DefaultAgent,
+				DefaultHarness:  cfg.DefaultHarness,
+			})
+		}
 		durMs := ctrl.DurationMs
 		if durMs == 0 {
 			durMs = time.Since(tStart).Milliseconds()

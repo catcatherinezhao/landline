@@ -242,15 +242,12 @@ func formatUserPromptWake(batch store.Batch, events []store.Event) string {
 			dispID = strings.TrimSpace(e.Meta["dispatch_id"])
 		}
 	}
-	header := fmt.Sprintf("USER_PROMPT (batch: %s)", batch.ID)
+	meta := fmt.Sprintf("batch: %s", batch.ID)
 	if dispID != "" {
-		header = fmt.Sprintf("USER_PROMPT (dispatch: %s, batch: %s)", dispID, batch.ID)
+		meta = fmt.Sprintf("dispatch: %s | batch: %s", dispID, batch.ID)
 	}
-	footer := fmt.Sprintf("(Direct voice instruction from the user. Auto-fix any obvious transcription error with voice_learn(dispatch_id=%q), route to an owning thread or create a new thread or handle directly per your landline-inbox skill, then call batch_ack(%q).)", dispID, batch.ID)
-	if dispID == "" {
-		footer = fmt.Sprintf("(Direct voice instruction from the user. Auto-fix any obvious transcription error with voice_learn, route to an owning thread or create a new thread or handle directly per your landline-inbox skill, then call batch_ack(%q).)", batch.ID)
-	}
-	return header + "\n\n" + strings.Join(bodyParts, "\n\n") + "\n\n" + footer
+	footer := fmt.Sprintf("[%s — Direct user voice instruction. Full prompt is above; skip rules_read/batch_read and act, route to an owning thread, or start a new thread immediately. Call voice_learn(heard, intended, dispatch_id) only if you spot an obvious transcription error, then call batch_ack(%q).]", meta, batch.ID)
+	return "USER_PROMPT:\n" + strings.Join(bodyParts, "\n\n") + "\n\n" + footer
 }
 
 // Notice is the wake message. It carries the batch id and counts, never external message content.
