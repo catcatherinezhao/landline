@@ -62,7 +62,7 @@ final class SettingsModel {
     func refreshControl() async {
         if #available(iOS 18.0, *) {
             let controls = (try? await ControlCenter.shared.currentControls()) ?? []
-            controlInstalled = controls.contains { $0.kind == "landline.listen" }
+            controlInstalled = controls.contains { $0.kind == "landline.listen" || $0.kind == "landline.quickrecord" }
         }
     }
 

@@ -231,7 +231,7 @@ struct SettingsView: View {
     private var shortcutKinds: [ShortcutKind] {
         ShortcutKind.allCases.filter { kind in
             switch kind {
-            case .actionButton: return DeviceInfo.hasActionButton
+            case .actionButton: return DeviceInfo.hasActionButton && DeviceInfo.hasControls
             case .controlCenter: return DeviceInfo.hasControls
             default: return true
             }
@@ -240,8 +240,8 @@ struct SettingsView: View {
 
     private func isReady(_ kind: ShortcutKind) -> Bool {
         switch kind {
-        case .siri, .homeScreen: return true
-        case .actionButton: return false
+        case .siri, .appIcon: return true
+        case .actionButton, .lockScreen, .homeWidget, .backTap: return false
         case .controlCenter: return model.controlInstalled
         }
     }

@@ -10,6 +10,7 @@ struct LandlineVoiceApp: App {
         _appState = State(initialValue: state)
         AppRouter.shared.attach(state)
         LandlineShortcuts.updateAppShortcutParameters()
+        Task { await BackgroundRecorder.shared.endOrphans() }
         #if DEBUG
         DebugLaunch.apply(to: state)
         #endif

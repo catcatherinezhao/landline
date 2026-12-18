@@ -53,6 +53,9 @@ targets:
           - UIApplicationShortcutItemType: listen
             UIApplicationShortcutItemTitle: Listen
             UIApplicationShortcutItemIconSymbolName: mic.fill
+        UIBackgroundModes:
+          - audio
+        NSSupportsLiveActivities: true
         NSMicrophoneUsageDescription: Landline records your voice to send your prompt to your Mac.
         NSCameraUsageDescription: Landline uses the camera to scan the pairing code.
         NSAppTransportSecurity:
@@ -61,6 +64,8 @@ targets:
           UIColorName: paper
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
+        # Portrait only. Without this key the device build warns that all orientations must be supported.
+        UIRequiresFullScreen: true
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
     settings:
@@ -76,13 +81,17 @@ targets:
       - target: LandlineVoiceControls
         embed: true
         codeSign: true
+      - sdk: ActivityKit.framework
 
   LandlineVoiceControls:
     type: app-extension
     platform: iOS
     sources:
       - path: LandlineVoiceControls
+      # Shared with the app. The app target sets LANDLINE_APP, so the intents do their work only there.
       - path: LandlineVoice/Intents/ListenIntent.swift
+      - path: LandlineVoice/Intents/RecordingIntents.swift
+      - path: LandlineVoice/Intents/RecordingActivityAttributes.swift
     info:
       path: LandlineVoiceControls/Info.plist
       properties:
@@ -101,6 +110,7 @@ targets:
       - sdk: WidgetKit.framework
       - sdk: SwiftUI.framework
       - sdk: AppIntents.framework
+      - sdk: ActivityKit.framework
 
 schemes:
   LandlineVoice:

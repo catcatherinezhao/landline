@@ -70,12 +70,16 @@ API keys are stored securely in macOS Keychain (`voice:key:<provider>`) from the
 
 ## Voice entry points on iPhone
 
+- **Action Button & Lock Screen corner button (`Quick Record`, iOS 18+):** Adopts Apple's `AudioRecordingIntent` with `authenticationPolicy = .alwaysAllowed` and an `ActivityKit` **Live Activity**. Press and hold the Action Button (or Lock Screen corner button) to start Deepgram Nova-3 recording **even while your iPhone is locked**, see live captions and elapsed time on the Lock Screen and Dynamic Island, and tap **Route** (or press the Action Button again) to dispatch to your Landline inbox without opening the app.
+- **Home Screen 1-tap widget (`.systemSmall`) & Lock Screen circular widget (`.accessoryCircular`):** Tap a single tile on your Home Screen or Lock Screen to open `landline://listen` with the Deepgram Nova-3 mic already hot.
+- **Control Center (`Listen` and `Quick Record`):** Swipe down and tap either control.
+- **Back Tap:** Bind double-tap or triple-tap on the back of your iPhone (Settings -> Accessibility -> Touch -> Back Tap) to the `Quick Record` or `Listen` Shortcut.
+- **Siri App Intents (hands-free & AirPods):**
+  - *"Tell Landline"* / *"Send to Landline"* (`SendToLandlineIntent` — works locked without opening the app; Siri asks what to send and delivers to your Landline inbox).
+  - *"Talk to Landline"* (`ListenIntent` — opens Landline with the Deepgram Nova-3 hot mic).
+  - *Note on Side Button direct replacement:* Apple's `com.apple.developer.side-button-access.allow` entitlement is region-locked by Apple to Japan only (Mobile Software Competition Act) and is not enabled by default so personal/US builds sign cleanly in Xcode.
+- **Home Screen app icon long-press:** Long-press the Landline icon -> **Listen**.
 - **Tap-to-latch or press-and-hold mic:** Pre-warmed audio session starts capture immediately; supports both quick 3-second commands and long multi-minute instructions (up to 10+ minutes over WebSocket streaming, with automatic 32 MB multipart upload fallback and offline queue retry if signal drops).
-- **Siri App Intents:** Built-in `AppShortcutsProvider` phrases:
-  - *"Send to Landline"* / *"Tell Landline"* (`SendToLandlineIntent` — asks for your prompt and dispatches without opening the app).
-  - *"Talk to Landline"* (`ListenIntent` — opens Landline Voice directly into live recording).
-- **Home Screen quick action:** Long-press the Landline Voice app icon -> **Speak to Landline**.
-- **Action Button & Control Center / Lock Screen widgets:** Bind **Talk to Landline** or **Send to Landline** via iOS Shortcuts, Control Center (`LandlineVoiceControls`), or Lock Screen controls (iOS 18+).
 
 ---
 

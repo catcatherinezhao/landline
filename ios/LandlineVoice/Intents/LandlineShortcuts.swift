@@ -11,6 +11,10 @@ struct LandlineShortcuts: AppShortcutsProvider {
                     phrases: ["Tell \(.applicationName)", "Send to \(.applicationName)"],
                     shortTitle: "Send",
                     systemImageName: "arrow.up.circle.fill")
+        AppShortcut(intent: RecordVoiceIntent(),
+                    phrases: ["Quick record in \(.applicationName)"],
+                    shortTitle: "Quick Record",
+                    systemImageName: "waveform.circle.fill")
     }
 
     /// The spoken phrases, shown in the Siri guide.

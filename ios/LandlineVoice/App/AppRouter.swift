@@ -21,15 +21,19 @@ enum SettingsRoute: Hashable {
     case guide(ShortcutKind)
 }
 
+/// The fast entry points, in the order of the Shortcuts group in Settings.
 enum ShortcutKind: String, Hashable, CaseIterable {
-    case siri, homeScreen, actionButton, controlCenter
+    case actionButton, lockScreen, homeWidget, controlCenter, backTap, siri, appIcon
 
     var title: String {
         switch self {
-        case .siri: return "Siri"
-        case .homeScreen: return "Home Screen"
         case .actionButton: return "Action Button"
+        case .lockScreen: return "Lock Screen"
+        case .homeWidget: return "Home Screen Widget"
         case .controlCenter: return "Control Center"
+        case .backTap: return "Back Tap"
+        case .siri: return "Siri"
+        case .appIcon: return "App Icon"
         }
     }
 }
@@ -52,6 +56,9 @@ final class AppRouter {
     func attach(_ state: AppState) {
         self.state = state
     }
+
+    /// The paired session, for work that starts with no screen in front.
+    var session: PairedSession? { state?.session }
 
     func rootDidAppear() {
         ready = true
@@ -77,6 +84,7 @@ final class AppRouter {
     }
 
     /// `landline://listen` and `landline://pair?url=<url>&code=<6 digits>`.
+    /// Other hosts, such as `landline://home` from the Live Activity, open the app with no action.
     static func parse(_ url: URL) -> EntryAction? {
         guard url.scheme?.lowercased() == scheme,
               let parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }

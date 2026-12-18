@@ -26,7 +26,9 @@ final class HomeModel {
     static let warnAt: TimeInterval = 570
     static let limit: TimeInterval = 600
 
-    private(set) var phase: Phase = .idle
+    private(set) var phase: Phase = .idle {
+        didSet { BackgroundRecorder.shared.foregroundCaptureActive = phase != .idle }
+    }
     private(set) var finalText = ""
     private(set) var partialText = ""
     private(set) var levels: [Float] = []
@@ -65,7 +67,7 @@ final class HomeModel {
     // MARK: Mic gestures
 
     func micDown() {
-        guard phase == .idle else { return }
+        guard phase == .idle, !BackgroundRecorder.shared.isActive else { return }
         switch AudioCapture.permission {
         case .granted:
             begin(.arming)
@@ -128,7 +130,7 @@ final class HomeModel {
     /// Hot mic entry (`landline://listen`, Siri, quick action, control, widget).
     /// The finger is not on the button, so the mic starts latched with no animation from idle.
     func startLatched() {
-        guard phase == .idle else { return }
+        guard phase == .idle, !BackgroundRecorder.shared.isActive else { return }
         switch AudioCapture.permission {
         case .granted:
             var transaction = Transaction()

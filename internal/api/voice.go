@@ -11,6 +11,9 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -44,6 +47,7 @@ func (s *Server) voiceMgr() *voice.Manager {
 func (s *Server) voiceRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/v1/voice/pair/start", s.admin(s.voicePairStart))
 	mux.HandleFunc("/v1/voice/pair/complete", s.voicePairComplete)
+	mux.HandleFunc("/v1/voice/open-xcode", s.localAdmin(s.voiceOpenXcode))
 	mux.HandleFunc("/v1/voice/status", s.voiceAuth(s.voiceStatus))
 	mux.HandleFunc("/v1/voice/config", s.voiceAuth(s.voiceConfig))
 	mux.HandleFunc("/v1/voice/targets", s.voiceAuth(s.voiceTargets))
@@ -314,7 +318,45 @@ func (s *Server) voiceStatus(w http.ResponseWriter, r *http.Request, c *caller) 
 		"stats":              vocab.Stats,
 		"paired_devices":     s.loadVoiceDevices(),
 		"recent_dispatches":  mgr.Dispatches(10),
+		"has_ios_project":    findIOSXcodeProject() != "",
 	})
+}
+
+func findIOSXcodeProject() string {
+	candidates := []string{}
+	if wd, err := os.Getwd(); err == nil {
+		candidates = append(candidates, filepath.Join(wd, "ios", "LandlineVoice.xcodeproj"))
+	}
+	if exe, err := os.Executable(); err == nil {
+		dir := filepath.Dir(exe)
+		for i := 0; i < 4; i++ {
+			candidates = append(candidates, filepath.Join(dir, "ios", "LandlineVoice.xcodeproj"))
+			dir = filepath.Dir(dir)
+		}
+	}
+	for _, p := range candidates {
+		if st, err := os.Stat(p); err == nil && st.IsDir() {
+			return p
+		}
+	}
+	return ""
+}
+
+func (s *Server) voiceOpenXcode(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		fail(w, 405, "use POST", "")
+		return
+	}
+	p := findIOSXcodeProject()
+	if p == "" {
+		fail(w, 404, "iOS Xcode project not found alongside this build", "clone the repository, run cd ios && xcodegen generate, and open ios/LandlineVoice.xcodeproj")
+		return
+	}
+	if err := exec.Command("/usr/bin/open", p).Start(); err != nil {
+		fail(w, 500, "could not open Xcode: "+err.Error(), "open ios/LandlineVoice.xcodeproj manually")
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "path": p})
 }
 
 func (s *Server) voiceConfig(w http.ResponseWriter, r *http.Request, c *caller) {

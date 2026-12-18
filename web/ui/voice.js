@@ -237,6 +237,15 @@
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px">${connBadge}</div>
           ${pairBlock}
           <div style="margin-top:12px">${deviceRows}</div>
+          <details class="pr-fixed" style="margin-top:10px">
+            <summary>Install iOS app on your iPhone</summary>
+            <div style="margin-top:8px;font-size:13px;line-height:1.5">
+              <div>1. Open <code class="mono">ios/LandlineVoice.xcodeproj</code> in Xcode (run <code class="mono">cd ios &amp;&amp; xcodegen generate</code> if needed).</div>
+              <div>2. Pick your Apple Developer Team under Signing &amp; Capabilities for both targets.</div>
+              <div>3. Select your iPhone, press <strong>Cmd+R</strong>, then tap <strong>Pair iPhone</strong> above.</div>
+              ${st.has_ios_project ? `<div style="margin-top:8px"><button type="button" class="btn sm ghost" id="vOpenXcode">Open in Xcode</button></div>` : ""}
+            </div>
+          </details>
           <div class="out" id="vPairOut" style="margin-top:8px"></div>
         </div>
 
@@ -357,6 +366,19 @@
           await navigator.clipboard.writeText(pairInfo.deep_link);
           toast("Copied pair link");
         } catch (_) {}
+      };
+    }
+
+    const btnOpenXcode = document.getElementById("vOpenXcode");
+    if (btnOpenXcode) {
+      btnOpenXcode.onclick = async () => {
+        const out = document.getElementById("vPairOut");
+        try {
+          await api("/v1/voice/open-xcode", "POST", {});
+          toast("Opened LandlineVoice.xcodeproj in Xcode");
+        } catch (e) {
+          if (out) out.innerHTML = window.LL.errOut(e);
+        }
       };
     }
 

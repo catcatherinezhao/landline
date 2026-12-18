@@ -5,8 +5,11 @@ import WidgetKit
 struct ControlsBundle: WidgetBundle {
     var body: some Widget {
         ListenAccessoryWidget()
+        ListenHomeWidget()
+        RecordingLiveActivity()
         if #available(iOS 18.0, *) {
             ListenControl()
+            BackgroundListenControl()
         }
     }
 }

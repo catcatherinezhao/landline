@@ -27,4 +27,7 @@ The app accepts `https://` addresses. `http://127.0.0.1` and `http://localhost` 
 
 - `landline://listen` opens the app with the microphone on.
 - `landline://pair?url=<url>&code=<6 digits>` pairs the app.
-- Home Screen long press, Siri, the Action Button, the Control Center control and the Lock Screen widget all start `listen`.
+- `landline://home` opens the app with no action. The Live Activity uses it.
+- `Listen` opens the app with the microphone on: Home Screen long press, Siri, the small Home Screen widget, the Lock Screen widget, and the `Listen` control (Action Button, Lock Screen corner, Control Center).
+- `Quick Record` (iOS 18 and later) records in the background, also on a locked iPhone: the `Quick Record` control and the Siri phrase "Quick record in Landline". A Live Activity shows the timer and the transcript with `Cancel` and `Route`. A second press routes the recording.
+- Settings, then Shortcuts, has a guide for each entry point.

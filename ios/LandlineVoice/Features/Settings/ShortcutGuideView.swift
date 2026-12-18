@@ -14,21 +14,28 @@ struct ShortcutGuideView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 switch kind {
-                case .siri:
-                    SiriTipView(intent: ListenIntent(), isVisible: $tipVisible)
-                        .siriTipViewStyle(scheme == .dark ? .dark : .light)
-                    phrases
-                    ShortcutsLink()
-                        .shortcutsLinkStyle(scheme == .dark ? .dark : .light)
-                        .frame(maxWidth: .infinity)
-                case .homeScreen:
-                    steps(["Touch and hold the Landline icon on the Home Screen.", "Tap Listen."])
-                    quickActionPreview
                 case .actionButton:
-                    steps(["Open Settings, then Action Button.", "Swipe to Controls, then tap the control picker.", "Select Listen from Landline."])
+                    steps(["Open Settings, then Action Button.",
+                           "Swipe to Controls, then tap the control picker.",
+                           "Select Quick Record to record while locked, or Listen to open the app."])
                     ActionCapsule("Open Settings", style: .ink) {
                         if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
                     }
+                case .lockScreen:
+                    if DeviceInfo.hasControls {
+                        steps(["Touch and hold the Lock Screen, then tap Customize.",
+                               "Replace a corner button with Quick Record or Listen from Landline.",
+                               "Or tap the widget area and add the round Landline mic."])
+                    } else {
+                        steps(["Touch and hold the Lock Screen, then tap Customize.",
+                               "Tap the widget area.",
+                               "Add the round Landline mic."])
+                    }
+                case .homeWidget:
+                    steps(["Touch and hold an empty area of the Home Screen.",
+                           "Tap Edit, then Add Widget.",
+                           "Search for Landline, then add the small Listen widget."])
+                    widgetPreview
                 case .controlCenter:
                     if isReady {
                         HStack(spacing: 6) {
@@ -38,7 +45,29 @@ struct ShortcutGuideView: View {
                         .foregroundStyle(LLColor.greenText)
                         .padding(.leading, 4)
                     }
-                    steps(["Open Control Center, then touch and hold an empty area.", "Tap Add a Control.", "Search for Landline, then tap Listen."])
+                    steps(["Open Control Center, then touch and hold an empty area.",
+                           "Tap Add a Control.",
+                           "Search for Landline, then tap Listen or Quick Record."])
+                case .backTap:
+                    steps([DeviceInfo.hasControls
+                               ? "Open Shortcuts and add a shortcut with the Landline action Quick Record or Listen."
+                               : "Open Shortcuts and add a shortcut with the Landline action Listen.",
+                           "Open Settings, then Accessibility, Touch, Back Tap.",
+                           "Tap Double Tap or Triple Tap, then select that shortcut."])
+                    ShortcutsLink()
+                        .shortcutsLinkStyle(scheme == .dark ? .dark : .light)
+                        .frame(maxWidth: .infinity)
+                case .siri:
+                    SiriTipView(intent: ListenIntent(), isVisible: $tipVisible)
+                        .siriTipViewStyle(scheme == .dark ? .dark : .light)
+                    phrases
+                    handsFree
+                    ShortcutsLink()
+                        .shortcutsLinkStyle(scheme == .dark ? .dark : .light)
+                        .frame(maxWidth: .infinity)
+                case .appIcon:
+                    steps(["Touch and hold the Landline icon on the Home Screen.", "Tap Listen."])
+                    quickActionPreview
                 }
             }
             .padding(.horizontal, 16)
@@ -89,6 +118,42 @@ struct ShortcutGuideView: View {
             }
         }
         .llGroup()
+    }
+
+    /// Siri needs no hands: the phrases work with "Hey Siri" and with AirPods.
+    private var handsFree: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "airpods")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(LLColor.brass)
+                .accessibilityHidden(true)
+            Text("Hands-free with Hey Siri and AirPods")
+                .llFont(.row)
+                .foregroundStyle(LLColor.ink)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 14)
+        .frame(minHeight: 44)
+        .llGroup()
+    }
+
+    /// A picture of the small Home Screen widget.
+    private var widgetPreview: some View {
+        VStack(spacing: 8) {
+            Image(systemName: "mic.fill")
+                .font(.system(size: 22, weight: .semibold))
+                .foregroundStyle(LLColor.onAmber)
+                .frame(width: 52, height: 52)
+                .background(Circle().fill(LLColor.amber))
+            Text("\(Text("Land").italic())\(Text("line").foregroundStyle(LLColor.amberText))")
+                .font(.system(size: 14, weight: .semibold, design: .serif))
+                .foregroundStyle(LLColor.ink)
+        }
+        .frame(width: 120, height: 120)
+        .background(RoundedRectangle(cornerRadius: 26, style: .continuous).fill(LLColor.paper))
+        .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).strokeBorder(LLColor.rule2, lineWidth: 1))
+        .padding(.leading, 4)
+        .accessibilityHidden(true)
     }
 
     /// A picture of the Home Screen long press menu.
