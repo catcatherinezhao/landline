@@ -1070,7 +1070,7 @@ func (s *Server) baseTools() []toolBase {
 				"agent_id":        str("Target agent id or alias (for example: dots, chatgpt, grokbot, muse, codex, claude-code, antigravity). Optional when in_reply_to is set (Landline auto-resolves the original caller)."),
 				"message":         str("Your request body or callback result message."),
 				"title":           str("Optional short subject/title for the handoff or new thread"),
-				"new_thread":      flag("Optional: true creates a brand-new visible thread in the target local harness (antigravity, codex, claude-code) instead of targeting its existing inbox thread"),
+				"new_thread":      flag("Optional: set true (with a clear title) for any big, multi-day, multi-turn, or recurring-timer task so Landline creates a dedicated visible thread in the target local harness (antigravity, codex, claude-code) instead of running inside its shared inbox thread. Leave false for quick single-turn asks or existing-thread routing."),
 				"workspace":       str("Optional: local working directory when new_thread=true"),
 				"in_reply_to":     str("Optional: handoff_id from an incoming handoff when notifying the caller back with your result (prevents reply loops and auto-routes to the originating thread/agent)."),
 				"expect_reply":    flag("Optional: whether Landline injects a callback instruction asking the target to notify you back when done (default true for handoffs, false for replies with in_reply_to; pass true explicitly on a follow-up reply to request another callback)."),
