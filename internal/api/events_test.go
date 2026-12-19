@@ -4,6 +4,7 @@ package api
 // a real local HTTP server. Signatures are checked with webhook.VerifyStandard, the documented formula.
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -464,7 +465,8 @@ func TestGrokBotDeliveryRetryAndPause(t *testing.T) {
 	e.s.P.Adapters["webhook"] = webhook.Adapter{PublicURL: func() string { return "https://landline.example.com" }}
 	e.s.S.Set("ingress.url", "https://landline.example.com")
 	r := newHookReceiver(t)
-	const id, secret = "gotest-grokbot", "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"
+	const id = "gotest-grokbot"
+	secret := "whsec_" + base64.StdEncoding.EncodeToString([]byte("landline-events-test-webhook-24!"))
 	t.Cleanup(func() {
 		for _, k := range []string{"agent:", "hook:", "hookheaders:"} {
 			osx.DeleteSecret(k + id)

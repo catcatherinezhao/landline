@@ -205,7 +205,7 @@ check "the signal token dies with its agent" "[[ \$(curl -s --max-time 10 -o /de
 step "G7 Grok Bot signed webhook delivery, independent consumer test, and deboarding"
 GB_LOG=$LANDLINE_HOME/grokbot-recv.json
 GB_PORT=47698
-GB_SEC="whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"
+GB_SEC="whsec_$(openssl rand -base64 24 | tr -d '\n')"
 python3 - "$GB_PORT" "$GB_SEC" "$GB_LOG" <<'PY' &
 import base64, hashlib, hmac, http.server, json, sys
 port, secret, out = int(sys.argv[1]), sys.argv[2], sys.argv[3]

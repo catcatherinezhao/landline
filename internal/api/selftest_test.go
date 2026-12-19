@@ -56,7 +56,7 @@ func TestSourceAndAgentIndependentTests(t *testing.T) {
 	}))
 	defer recv.Close()
 
-	whSecret := "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"
+	whSecret := "whsec_" + base64.StdEncoding.EncodeToString([]byte("landline-selftest-webhook-key-24"))
 	e.s.P.Adapters["webhook"] = webhook.Adapter{PublicURL: func() string { return "https://landline.example.com" }}
 	code, _, _ = e.do("POST", "/v1/agents", "admin-secret", map[string]string{
 		"kind": "grokbot", "id": "gb-test", "name": "Grok Test", "url": recv.URL, "secret": whSecret,

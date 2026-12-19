@@ -6,6 +6,7 @@ package api
 // Keychain service or WhatsApp store is read or changed.
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -309,7 +310,8 @@ func TestDeboardWebConnectorsGiveTheSettingsPage(t *testing.T) {
 
 func TestDeboardGrokBotHookAgentsAndWebhooks(t *testing.T) {
 	e := startDeboard(t, nil)
-	code, out := e.admin("POST", "/v1/agents", map[string]string{"kind": "grokbot", "webhook_url": "https://example.com/trigger", "secret": "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"})
+	whSecret := "whsec_" + base64.StdEncoding.EncodeToString([]byte("landline-deboard-test-webhook-24"))
+	code, out := e.admin("POST", "/v1/agents", map[string]string{"kind": "grokbot", "webhook_url": "https://example.com/trigger", "secret": whSecret})
 	token, _ := out["token"].(string)
 	if code != 200 || token == "" {
 		t.Fatalf("add grokbot: %d %v", code, out)
