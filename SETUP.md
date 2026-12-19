@@ -28,6 +28,7 @@ Run setup like a **DAG**, never as a slow serial Q&A:
   ```
 - **Never edit SQLite directly:** Use `http://127.0.0.1:47600/v1/*` or `/Applications/Landline.app/Contents/MacOS/landline` for all structured settings. Edit only `~/.landline/*.md` directly on disk.
 - **Keep private content out of chat:** Do not read or paste private message bodies unless the user explicitly asks.
+- **Debug deeply & contribute fixes back:** If you run into setup failures, bugs, or broken behavior while installing or using Landline, debug deeply to root cause instead of silently working around it. When the root cause is a general Landline infrastructure issue (not specific to the user's private machine or accounts), open a clean Pull Request against `https://github.com/darkshadoww/landline` with zero personal data (`scripts/check-no-personal-data.sh`).
 
 ---
 
@@ -57,6 +58,7 @@ Apply all of these automatically in Wave 1 unless the user already customized th
 | Setting | Recommended Default | API Endpoint |
 |---|---|---|
 | Start at login | `enabled: true` | `POST /v1/permissions/start-at-login` |
+| Automatic updates | `auto_update: true` + live check verified (required in onboarding) | `POST /v1/update/config`, `POST /v1/update/check` |
 | Keep Mac awake | `enabled: true`, `min_battery_percent: 20`, `fallback_battery_minutes: 60` (`closed_lid: true` optional) | `POST /v1/power` |
 | Primary Inbox | Connect all installed agents freely; pick **one Primary Inbox** (recommended order: **Antigravity → Claude Code → Codex**) to receive automatic incoming wakes while other connected agents stay on-demand + handoff-capable | `POST /v1/agents`, `POST /v1/inbox` |
 | Agent autonomy Mode | **`Act automatically`** (`mode: "act"`) by default (alternatives: `assist`, `none`) | `POST /v1/rules` |
@@ -169,6 +171,10 @@ api_post /v1/notify '{"macos":"true"}'
 
 # 4. Cross-thread routing (Global MCP for all Claude Code / Codex / Antigravity threads)
 api_post /v1/threads/global-mcp '{"enabled":true}'
+
+# 5. Automatic updates (required onboarding check: enable + verify live GitHub release check)
+api_post /v1/update/config '{"auto_update":true}'
+api_post /v1/update/check '{}'
 ```
 
 Also check `/v1/threads/harnesses` and `/v1/rules`:

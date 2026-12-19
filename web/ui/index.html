@@ -621,6 +621,11 @@ img.qr{width:220px;height:220px;image-rendering:pixelated;border:8px solid #fff;
 
     <section id="v-power" role="tabpanel" hidden>
       <div id="powerSlotOnboard"></div>
+      <div class="next"><button type="button" class="btn" data-go="updates">Next: Updates</button></div>
+    </section>
+
+    <section id="v-updates" role="tabpanel" hidden>
+      <div id="updateSlotOnboard"></div>
       <div class="next"><button type="button" class="btn" id="finishSetup">Finish setup</button></div>
     </section>
 
@@ -643,9 +648,11 @@ img.qr{width:220px;height:220px;image-rendering:pixelated;border:8px solid #fff;
       <div class="card" id="retCard" hidden><h2>Storage <span class="info-dot" tabindex="0" data-tip="Landline automatically removes stored events older than this limit and reclaims disk space. Set to 0 to keep everything.">?</span></h2>
         <form id="retF" class="row"><span class="lbl">Keep</span><input id="retDays" type="number" min="0" step="1" required data-tip="Number of days to keep local event history (0 keeps everything)." style="width:88px;margin:0"><span class="lbl">days</span><span class="det" id="retSize"></span><button class="kill primary">Save</button></form>
         <div class="out" id="retOut"></div></div>
-      <div class="card" id="updateCard"><h2>Updates</h2>
-        <div id="updateBox"><div class="empty">Loading…</div></div>
-        <div class="out" id="updateOut"></div>
+      <div id="updateSlotSettings">
+        <div class="card" id="updateCard"><h2>Updates</h2>
+          <div id="updateBox"><div class="empty">Loading…</div></div>
+          <div class="out" id="updateOut"></div>
+        </div>
       </div>
       <div class="card"><h2>App info</h2><div id="appInfoBox"><div class="empty">Loading…</div></div></div>
       <div class="card"><h2>Live Log <span class="pill-meta" tabindex="0" data-tip="Landline logs record operational metadata only — never message bodies, passwords, or tokens.">Metadata only</span></h2><div class="tail" id="log" style="max-height:420px"></div></div>
@@ -786,7 +793,7 @@ const fmtWake=s=>{const t=String(s||"");
 // ---------- state & navigation ----------
 let st=null, cursor=null, logAfter=0, view="", prevView="dash";
 const seenEvents=new Set(), seenLogs=new Set();
-const VIEWS=["perms","sources","agents","voice","rules","power","dash","lifeline","settings"];
+const VIEWS=["perms","sources","agents","voice","rules","power","updates","dash","lifeline","settings"];
 let setupDone=false, restartingUntil=0, powerState=null, voicePairedCount=0;
 let refreshInFlight=false, mpInFlight=false, gcInFlight=false, rulesInFlight=false;
 const busyToggles=new Set();
@@ -809,7 +816,8 @@ function navItems(){
       {v:"agents",step:"3",label:"Agents",done:!!(st&&st.agents.length)},
       {v:"rules",step:"4",label:"Rules",done:false},
       {v:"voice",step:"5",label:"iPhone",done:voicePairedCount>0},
-      {v:"power",step:"6",label:"Keep awake",done:!!(powerState&&powerState.config&&powerState.config.enabled)}
+      {v:"power",step:"6",label:"Keep awake",done:!!(powerState&&powerState.config&&powerState.config.enabled)},
+      {v:"updates",step:"7",label:"Updates",done:updateOK()}
     ];
   }
   return [
@@ -864,6 +872,10 @@ function mountPowerCard(slotId){
   const card=$("#powerCard"), slot=$("#"+slotId);
   if(card&&slot&&card.parentElement!==slot) slot.appendChild(card);
 }
+function mountUpdateCard(slotId){
+  const card=$("#updateCard"), slot=$("#"+slotId);
+  if(card&&slot&&card.parentElement!==slot) slot.appendChild(card);
+}
 
 function show(v){
   if(v==="debug") v="settings";
@@ -881,6 +893,7 @@ function show(v){
   if(v==="voice"&&window.LLVoice) window.LLVoice.load();
   if(v==="rules"){loadRules();loadDM()}
   if(v==="power"){mountPowerCard("powerSlotOnboard");loadPower()}
+  if(v==="updates"){mountUpdateCard("updateSlotOnboard");loadUpdates(false,true)}
   if(v==="dash"){loadSends();refresh()}
   if(v==="lifeline"){
     if(location.hash.startsWith("#cases")){
@@ -892,7 +905,7 @@ function show(v){
   }else if(location.hash.startsWith("#lifeline")||location.hash.startsWith("#cases")){
     history.replaceState(null,"",location.pathname+location.search);
   }
-  if(v==="settings"){mountPowerCard("powerSlotSettings");loadRet();loadPower();loadNotify();loadThreadHarnesses();loadUpdates();renderAppInfo();refresh()}
+  if(v==="settings"){mountPowerCard("powerSlotSettings");mountUpdateCard("updateSlotSettings");loadRet();loadPower();loadNotify();loadThreadHarnesses();loadUpdates();renderAppInfo();refresh()}
   window.scrollTo(0,0);
 }
 $("#settingsBtn").onclick=()=>{if(view==="settings") show(prevView||(setupDone?"dash":"sources")); else show("settings")};
@@ -1054,12 +1067,35 @@ function renderAppInfo(){
     +(st?`<div class="row"><span class="lbl">Version</span><span class="det">v${esc(st.version||"")}${esc(cmt)}</span></div>`:"");
 }
 let updateState=null;
-async function loadUpdates(silent){
+let updateOnboardChecked=false;
+function updateOK(){
+  const u=updateState&&updateState.status;
+  return !!(u&&u.auto_update&&u.last_check&&u.state!=="error");
+}
+function syncFinishSetupBtn(){
+  const btn=$("#finishSetup");
+  if(!btn) return;
+  const u=updateState&&updateState.status;
+  const ready=updateOK();
+  btn.disabled=!ready;
+  btn.title=ready?"":(u&&!u.auto_update?"Turn on Automatic updates to finish setup":"Wait for the update check to finish");
+}
+async function loadUpdates(silent,autoCheck){
   const box=$("#updateBox"); if(!box) return;
   try{
     const j=await api("/v1/update/status");
     updateState=j;
     renderUpdates();
+    if(autoCheck&&!updateOnboardChecked&&(!j.status||!j.status.last_check)){
+      updateOnboardChecked=true;
+      try{
+        const chk=await api("/v1/update/check","POST",{});
+        updateState=chk;
+        renderUpdates();
+      }catch(e){
+        const out=$("#updateOut"); if(out) out.innerHTML=errOut(e);
+      }
+    }
   }catch(e){
     if(!silent) box.innerHTML=`<div class="out">${errOut(e)}</div>`;
   }
@@ -1097,6 +1133,8 @@ function renderUpdates(){
       toast(next?"Automatic updates on":"Automatic updates off");
     }catch(e){$("#updateOut").innerHTML=errOut(e)}
   };
+  syncFinishSetupBtn();
+  if(!setupDone) renderNav();
   const chk=$("#updCheckBtn");
   if(chk) chk.onclick=async()=>{
     const out=$("#updateOut"); if(out) out.innerHTML="";
@@ -3589,9 +3627,9 @@ document.addEventListener("visibilitychange",()=>{
   await loadMP();
   loadHealAgents();
   loadDetect();
-  if(!setupDone) loadPower();
+  if(!setupDone){loadPower();loadUpdates(true)}
   renderNav();
-  $("#finishSetup").onclick=async()=>{await markSetupDone();show("dash")};
+  $("#finishSetup").onclick=async()=>{if(!updateOK()){show("updates");toast("Enable Automatic updates and verify the update check first","warn");return}await markSetupDone();show("dash")};
 
   const first=mp&&!mpOK()?"perms":!st.sources.length?"sources":!st.agents.length?"agents":"rules";
   let saved="";try{saved=sessionStorage.getItem("ll_view")||""}catch(e){}
