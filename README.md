@@ -41,7 +41,7 @@ Your AI apps can write code, plan trips, and research anything — but they cann
 
 - **Real-time wakes, not timers.** When an important text, WhatsApp message, call, email, or iPhone voice prompt arrives, Landline wakes your chosen AI app in seconds.
 - **One place for every personal channel.** iMessage, SMS/RCS, WhatsApp, Contacts, Call History, Voicemail, Gmail/Workspace, IMAP, and iPhone Voice behind one consistent MCP and REST interface.
-- **One smart routing model across all your agents ($N^2$ connectivity).** Any connected AI app (local or cloud) can discover your other agents (`agents_list`), hand off work with automatic callbacks (`agent_send`), and route messages or voice instructions directly into local project threads across **Antigravity**, **Codex**, and **Claude Code**:
+- **Connect all your AI apps with one Primary Inbox (zero duplicate wakes).** Connect as many local and cloud AI apps as you use (**Antigravity**, **Claude Code**, **Codex**, **Claude Desktop**, **ChatGPT/Dots**, **Muse**, **Grok Bot**, etc.) so every app keeps on-demand MCP access and cross-agent handoffs (`agent_send`), while **only your single chosen Primary Inbox** receives automatic incoming wakes and owns triage and routing:
   1. **Existing thread owns the topic** → route to that thread immediately (`thread_send`, delivered right away even if busy).
   2. **Small task** → handle directly inside the Landline inbox thread.
   3. **Big task (multi-day or multiple back-and-forths)** → spawn a dedicated new visible thread (`thread_create`, automatically visible in the app sidebar).

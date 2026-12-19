@@ -279,6 +279,127 @@ func (p *Pipeline) StoreHistory(e *store.Event) (isNew bool, err error) {
 // Publish is the single entry for every event, from built-in sources and from the public event API.
 func (p *Pipeline) Publish(e *store.Event) (isNew bool, err error) { return p.publish(e, true) }
 
+// InboxAgentKVKey stores the user's explicitly chosen Primary Inbox agent ID.
+// When empty, Landline automatically selects one connected agent using RecommendedInboxKinds.
+const InboxAgentKVKey = "inbox.agent"
+
+// RecommendedInboxKinds lists the preferred instant-wake inbox agents in priority order.
+var RecommendedInboxKinds = []string{"antigravity", "claude-code", "codex"}
+
+// IsInboxEligible reports whether an agent can serve as Landline's Primary Inbox.
+// Helper device/local-bridge tokens (iPhone companion, local-threads fallback) are excluded.
+func IsInboxEligible(a store.Agent) bool {
+	if a.Kind == "ios-voice" {
+		return false
+	}
+	if a.Config != nil {
+		if prod := a.Config["product"]; prod == "ios-voice" || prod == "local-threads" {
+			return false
+		}
+	}
+	return true
+}
+
+// IsRecommendedInboxKind reports whether an agent kind is a recommended Primary Inbox.
+func IsRecommendedInboxKind(kind string) bool {
+	for _, k := range RecommendedInboxKinds {
+		if strings.EqualFold(kind, k) {
+			return true
+		}
+	}
+	return false
+}
+
+// PrimaryInboxAgent returns the single agent that receives automatic incoming event wakes
+// (texts, WhatsApp, calls/voicemails, emails, and iPhone Voice USER_PROMPTs).
+// Other connected agents keep their read/send MCP tools and still wake on explicit agent_send handoffs.
+func (p *Pipeline) PrimaryInboxAgent() *store.Agent {
+	all := p.S.Agents()
+	eligible := make([]store.Agent, 0, len(all))
+	for _, a := range all {
+		if IsInboxEligible(a) {
+			eligible = append(eligible, a)
+		}
+	}
+	if len(eligible) == 0 {
+		return nil
+	}
+	// 1. User's explicit Primary Inbox selection.
+	if want := strings.TrimSpace(p.S.Get(InboxAgentKVKey)); want != "" {
+		for i := range eligible {
+			if strings.EqualFold(eligible[i].ID, want) {
+				cp := eligible[i]
+				return &cp
+			}
+		}
+	}
+	hasWake := func(a store.Agent) bool { return p.WakeKind(&a) != "" }
+	hasInboxScope := func(a store.Agent) bool {
+		return HasScope(a.Scopes, "messages:read") || HasScope(a.Scopes, "whatsapp:read") ||
+			HasScope(a.Scopes, "calls:read") || HasScope(a.Scopes, "email:read") || HasScope(a.Scopes, "email:notify")
+	}
+	matchesPref := func(a store.Agent, pref string) bool {
+		return strings.EqualFold(a.Kind, pref) || strings.EqualFold(a.ID, pref)
+	}
+	// 2. Wake-capable recommended inbox agent holding inbox scopes (antigravity -> claude-code -> codex).
+	for _, pref := range RecommendedInboxKinds {
+		for i := range eligible {
+			if hasWake(eligible[i]) && hasInboxScope(eligible[i]) && matchesPref(eligible[i], pref) {
+				cp := eligible[i]
+				return &cp
+			}
+		}
+	}
+	// 3. Any wake-capable agent holding inbox scopes (e.g., Dots, Muse, Grok Bot, webhook).
+	for i := range eligible {
+		if hasWake(eligible[i]) && hasInboxScope(eligible[i]) {
+			cp := eligible[i]
+			return &cp
+		}
+	}
+	// 4. Recommended local agent holding inbox scopes (even when wake adapters are not attached).
+	for _, pref := range RecommendedInboxKinds {
+		for i := range eligible {
+			if hasInboxScope(eligible[i]) && matchesPref(eligible[i], pref) {
+				cp := eligible[i]
+				return &cp
+			}
+		}
+	}
+	// 5. Any wake-capable recommended agent, then any wake-capable agent.
+	for _, pref := range RecommendedInboxKinds {
+		for i := range eligible {
+			if hasWake(eligible[i]) && matchesPref(eligible[i], pref) {
+				cp := eligible[i]
+				return &cp
+			}
+		}
+	}
+	for i := range eligible {
+		if hasWake(eligible[i]) {
+			cp := eligible[i]
+			return &cp
+		}
+	}
+	// 6. Recommended agent, then any agent with inbox scopes, then first eligible agent.
+	for _, pref := range RecommendedInboxKinds {
+		for i := range eligible {
+			if matchesPref(eligible[i], pref) {
+				cp := eligible[i]
+				return &cp
+			}
+		}
+	}
+	for i := range eligible {
+		if hasInboxScope(eligible[i]) {
+			cp := eligible[i]
+			return &cp
+		}
+	}
+	cp := eligible[0]
+	return &cp
+}
+
 func (p *Pipeline) publish(e *store.Event, wake bool) (isNew bool, err error) {
 	if e.Source == "" || e.Kind == "" {
 		return false, fmt.Errorf("source and kind are required")
@@ -328,9 +449,15 @@ func (p *Pipeline) publish(e *store.Event, wake bool) (isNew bool, err error) {
 	mode := p.chatMode(e.Source, e.Conversation, members)
 	quiet := e.Bucket == "echo" || mode == "muted" ||
 		(mode == "mention_or_reply" && e.Meta["group"] == "1" && e.Meta["mentions_me"] != "1" && e.Meta["reply_to_me"] != "1")
+	inbox := p.PrimaryInboxAgent()
 	sent := map[string]string{}
 	for _, a := range p.S.Agents() {
+		if !IsInboxEligible(a) {
+			continue
+		}
 		switch {
+		case inbox == nil || a.ID != inbox.ID:
+			sent[a.ID] = "non-inbox"
 		case !CanRead(a.Scopes, e.Source):
 			sent[a.ID] = "no scope"
 		case quiet:
@@ -625,23 +752,10 @@ func (p *Pipeline) Run(stop <-chan struct{}) {
 	}
 }
 
-// DuplicateWakes lists, for each source, the agents that Landline wakes for it when there are two or more.
-// Both agents would act on the same message.
+// DuplicateWakes is kept for API compatibility. Because only the single Primary Inbox agent
+// wakes automatically on incoming events, duplicate automatic wakes cannot occur.
 func (p *Pipeline) DuplicateWakes() map[string][]string {
-	by := map[string][]string{}
-	for _, a := range p.S.Agents() {
-		for _, src := range []string{"imessage", "whatsapp", "email", "calls"} {
-			if CanRead(a.Scopes, src) {
-				by[src] = append(by[src], a.ID)
-			}
-		}
-	}
-	for src, ids := range by {
-		if len(ids) < 2 {
-			delete(by, src)
-		}
-	}
-	return by
+	return map[string][]string{}
 }
 
 // ---- wake notification for agents that wait on the long-poll ----

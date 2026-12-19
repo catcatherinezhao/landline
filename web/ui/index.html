@@ -556,9 +556,10 @@ img.qr{width:220px;height:220px;image-rendering:pixelated;border:8px solid #fff;
     </section>
 
     <section id="v-agents" role="tabpanel" hidden>
+      <div class="card" id="primaryInboxCard"><h2>Primary Inbox</h2><div id="primaryInboxBody"></div></div>
       <div class="card"><h2>Connected</h2><div id="dup"></div><div id="agentList"></div><div class="out" id="agentTestOut" style="margin-top:8px"></div></div>
       <div class="card"><h2>Connect an agent</h2>
-        <div class="notice info" style="margin-bottom:12px"><div><b>Recommended: connect one main inbox agent</b> (preferred order: <b>Antigravity → Claude Code → Codex</b>) to own routing and triage and avoid duplicate actions. Other installed coding apps stay reachable via cross-thread routing.</div></div>
+        <div class="notice info" style="margin-bottom:12px"><div>Connect as many agents as you use. Only your <b>Primary Inbox</b> (recommended: <b>Antigravity</b>, <b>Claude Code</b>, or <b>Codex</b>) wakes on incoming messages; other connected agents stay available on demand and for cross-agent handoffs.</div></div>
         <div id="kinds"></div><div class="out" id="connectOut"></div></div>
       <div id="ingressToggleBar" style="margin-bottom:18px" hidden>
         <button type="button" class="btn ghost" id="showIngressBtn">Need a public address for web agents?</button>
@@ -728,7 +729,7 @@ async function trade(){if(!launch) return;
   try{const r=await fetch("/v1/launch",{method:"POST",body:JSON.stringify({code:launch})});const j=await r.json();
     if(j.key){key=j.key;try{sessionStorage.setItem("ll_key",key)}catch(e){}}}catch(e){}}
 
-const SETTING=/^\/v1\/(retention|pause|power|agents\/[^/]+(\/permissions)?)$/;
+const SETTING=/^\/v1\/(retention|pause|power|inbox|agents\/[^/]+(\/permissions)?)$/;
 let saveTimer=0;
 function saveState(t,cls){if(t==="Saved") toast("Saved");const el=$("#saveState");if(!el) return;el.textContent=t;el.className="save-state show "+cls;clearTimeout(saveTimer);
   if(cls!=="busy") saveTimer=setTimeout(()=>el.classList.remove("show"),cls==="ok"?1600:5000)}
@@ -2448,7 +2449,11 @@ function renderDash(){
     return `<div class="row"><span class="lamp ${lampOf(s.state)}"></span><span class="lbl">${esc(SRC_LABELS[s.type]||cap(s.type))}${acct}</span><span class="det">${esc(det)}</span><button type="button" class="kill" data-test-src="${esc(s.type)}" data-test-acct="${esc(s.account||"")}" data-tip="Run a live non-destructive read check on this source.">Test</button></div>${srcNoteHTML(s.type,s.account||"")}`;
   }).join(""):`<div class="empty">None connected</div>`;
 
-  $("#agents").innerHTML=(st.agents.length?st.agents.map(a=>`<div class="row"><span class="lamp ${a.last_seen?"ok":""}"></span><span class="lbl">${esc(a.name)}</span><span class="det" data-tip="${esc(fmtWake(a.wake))}">${esc(fmtWake(a.wake))}</span></div>`).join(""):`<div class="empty">None connected</div>`)
+  $("#agents").innerHTML=(st.agents.length?st.agents.map(a=>{
+    const role=a.is_inbox?fmtWake(a.wake):(a.inbox_eligible===false?fmtWake(a.wake):"On-demand & handoffs");
+    const tag=a.is_inbox?` <span class="tag ok" style="margin-left:6px">Inbox</span>`:"";
+    return `<div class="row"><span class="lamp ${a.last_seen?"ok":""}"></span><span class="lbl">${esc(a.name)}${tag}</span><span class="det" data-tip="${esc(role)}">${esc(role)}</span></div>`;
+  }).join(""):`<div class="empty">None connected</div>`)
     +`<div class="row"><span class="lamp ${lampOf(st.ingress.state)}"></span><span class="lbl">Address</span><span class="det">${esc(st.ingress.url||"Local only")}</span></div>`;
 
   const dup=Object.entries(st.duplicate_wakes||{});
@@ -2565,11 +2570,45 @@ function refreshVerifyBars(){
   });
 }
 
+async function setPrimaryInbox(agentId){
+  try{
+    await api("/v1/inbox","POST",{agent_id:agentId});
+    toast("Primary Inbox updated");
+    await refresh();
+    if(view==="agents") renderAgents();
+  }catch(e){
+    toast(e.message||"Could not update Primary Inbox");
+  }
+}
+
+function renderPrimaryInbox(){
+  if(!st) return;
+  const el=$("#primaryInboxBody"); if(!el) return;
+  const eligible=(st.agents||[]).filter(a=>a.inbox_eligible!==false);
+  const sig=(st.inbox_agent||"")+"|"+eligible.map(a=>`${a.id}:${a.name}:${a.wake}:${a.recommended_inbox?1:0}`).join(",");
+  if(el.dataset.sig===sig) return;
+  el.dataset.sig=sig;
+  if(!eligible.length){
+    el.innerHTML=`<div class="empty">Connect an agent below. Recommended inbox: Antigravity, Claude Code, or Codex.</div>`;
+    return;
+  }
+  const activeId=st.inbox_agent||eligible[0].id;
+  const active=eligible.find(a=>a.id===activeId)||eligible[0];
+  const opts=eligible.map(a=>`<option value="${esc(a.id)}" ${a.id===active.id?"selected":""}>${esc(a.name)}${a.recommended_inbox?" (Recommended)":""}</option>`).join("");
+  el.innerHTML=`<div class="row" style="gap:10px;align-items:center">
+    <select id="primaryInboxSel" style="min-width:220px;padding:7px 10px;border:1px solid var(--line2);border-radius:8px;background:var(--panel);color:var(--ink);font:inherit">${opts}</select>
+    <span class="grow dim">${esc(fmtWake(active.wake))}</span>
+  </div>`;
+  const sel=$("#primaryInboxSel");
+  if(sel) sel.onchange=()=>setPrimaryInbox(sel.value);
+}
+
 function renderAgentListRows(){
   if(!st) return;
   const listEl=$("#agentList"); if(!listEl) return;
-  const structSig=st.agents.map(a=>`${a.id}:${a.verified?1:0}:${a.ack_verified?1:0}:${a.unhandled||0}:${a.wake_warn||""}:${a.has_token?1:0}:${permOpen.has(a.id)?1:0}`).join("|");
-  const statusText=a=>!a.verified?"waiting for whoami":(!isPullAgent(a)&&!a.ack_verified)?"MCP ready · needs wake test":(a.last_seen?"last call "+fmtTime(a.last_seen):"verified");
+  const structSig=st.agents.map(a=>`${a.id}:${a.is_inbox?1:0}:${a.verified?1:0}:${a.ack_verified?1:0}:${a.unhandled||0}:${a.wake_warn||""}:${a.has_token?1:0}:${permOpen.has(a.id)?1:0}`).join("|");
+  const roleText=a=>a.is_inbox?fmtWake(a.wake):(a.inbox_eligible===false?fmtWake(a.wake):"On-demand & handoffs");
+  const statusText=a=>!a.verified?"waiting for whoami":(a.is_inbox&&!isPullAgent(a)&&!a.ack_verified)?"MCP ready · needs wake test":(a.last_seen?"last call "+fmtTime(a.last_seen):"verified");
   if(listEl.dataset.sig===structSig){
     // Update last_seen and lamp in place so open Access drawers never lose focus
     for(const a of st.agents){
@@ -2577,7 +2616,7 @@ function renderAgentListRows(){
       if(!row) continue;
       const lamp=row.querySelector(".lamp"); if(lamp) lamp.className="lamp "+(agentFullyVerified(a)?"ok":"busy");
       const meta=row.querySelector("[data-agent-meta]");
-      if(meta) meta.textContent=`· ${fmtWake(a.wake)} · ${statusText(a)}${a.unhandled?" · "+a.unhandled+" unhandled":""}`;
+      if(meta) meta.textContent=`· ${roleText(a)} · ${statusText(a)}${a.unhandled?" · "+a.unhandled+" unhandled":""}`;
     }
     return;
   }
@@ -2585,9 +2624,12 @@ function renderAgentListRows(){
 
   listEl.innerHTML=st.agents.length?st.agents.map(a=>{
     const full=agentFullyVerified(a);
+    const inboxBadge=a.is_inbox?`<span class="tag ok" data-tip="Primary Inbox: receives automatic wakes for new messages, calls, emails, and voice prompts.">Inbox</span> `:"";
     const badge=!a.verified?`<span class="tag pending" data-tip="Settings are saved on this Mac. Waiting for this agent to make its first whoami call to Landline.">Pending setup</span> `
-      :(!full?`<span class="tag pending" data-tip="MCP is connected. Click Test to send a real source notification and confirm wake + batch_ack.">Test wake</span> `:"");
-    return `<div class="row" data-agent-row="${esc(a.id)}"><span class="lamp ${full?"ok":"busy"}"></span><span class="grow"><b>${esc(a.name)}</b> ${badge}<span class="dim" data-agent-meta>· ${esc(fmtWake(a.wake))} · ${esc(statusText(a))}${a.unhandled?" · "+a.unhandled+" unhandled":""}</span>${a.wake_warn?line("warn",a.wake_warn):""}</span>
+      :((a.is_inbox&&!full)?`<span class="tag pending" data-tip="MCP is connected. Click Test to send a real source notification and confirm wake + batch_ack.">Test wake</span> `:"");
+    const setInboxBtn=(!a.is_inbox&&a.inbox_eligible!==false)?`<button type="button" class="kill" data-set-inbox="${esc(a.id)}" data-tip="Route incoming wakes and triage to this agent instead of the current Primary Inbox.">Set as Inbox</button>`:"";
+    return `<div class="row" data-agent-row="${esc(a.id)}"><span class="lamp ${full?"ok":"busy"}"></span><span class="grow"><b>${esc(a.name)}</b> ${inboxBadge}${badge}<span class="dim" data-agent-meta>· ${esc(roleText(a))} · ${esc(statusText(a))}${a.unhandled?" · "+a.unhandled+" unhandled":""}</span>${a.wake_warn?line("warn",a.wake_warn):""}</span>
+    ${setInboxBtn}
     ${showRowTokenBtn(a)?`<button type="button" class="kill" data-copy-tok="${esc(a.id)}" data-tip="Copy this agent's Landline API token from macOS Keychain.">Copy token</button>`:""}
     <button type="button" class="kill" data-test-agent="${esc(a.id)}" data-tip="Send a real notification through a connected source (Gmail, WhatsApp, or iMessage) to this agent only and confirm acknowledgement.">Test</button>
     ${a.unhandled?`<button type="button" class="kill" data-clear="${esc(a.id)}" data-tip="Close unhandled batches for this agent without deleting messages.">Clear</button>`:""}
@@ -2595,6 +2637,7 @@ function renderAgentListRows(){
     <button type="button" class="kill danger" data-rm="${esc(a.id)}" data-tip="Revoke tokens, remove local MCP config and skills, and show cloud cleanup steps.">Disconnect</button></div><div class="sub" data-permbox="${esc(a.id)}" ${permOpen.has(a.id)?"":"hidden"}></div>`;
   }).join(""):`<div class="empty">None connected yet</div>`;
 
+  listEl.querySelectorAll("[data-set-inbox]").forEach(b=>b.onclick=()=>setPrimaryInbox(b.dataset.setInbox));
   listEl.querySelectorAll("[data-copy-tok]").forEach(b=>b.onclick=()=>copyAgentToken(b.dataset.copyTok));
   listEl.querySelectorAll("[data-rm]").forEach(b=>b.onclick=()=>disconnect(b.dataset.rm));
   listEl.querySelectorAll("[data-clear]").forEach(b=>b.onclick=()=>clearBatches(b.dataset.clear));
@@ -2630,6 +2673,7 @@ function renderKindsPicker(){
 
 async function renderAgents(){
   if(!st) return;
+  renderPrimaryInbox();
   renderAgentListRows();
   renderAgentTestOut();
   renderKindsPicker();
@@ -3477,6 +3521,7 @@ async function refresh(){
     checkAgentTestAck();
 
     if(view==="agents"){
+      renderPrimaryInbox();
       renderAgentListRows();
       refreshVerifyBars();
       if(ing&&!ingBusy&&(st.ingress.url||"")!==(ing.url||"")){

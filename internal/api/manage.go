@@ -52,6 +52,7 @@ func (s *Server) manageRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/v1/rules", s.admin(s.rulesAPI))
 	mux.HandleFunc("/v1/agents", s.admin(s.agents))
 	mux.HandleFunc("/v1/agents/", s.admin(s.agentOne))
+	mux.HandleFunc("/v1/inbox", s.admin(s.inboxAPI))
 	mux.HandleFunc("/v1/reset", s.admin(s.reset)) // full deboarding, see deboard.go
 	mux.HandleFunc("/v1/agents/prompt", s.admin(s.agentPrompt))
 	mux.HandleFunc("/v1/ingress", s.admin(s.ingressCfg))
@@ -611,11 +612,15 @@ func (s *Server) agentView(a store.Agent) map[string]any {
 		s.S.DB.QueryRow(`SELECT COALESCE(acked_at,'') FROM batches WHERE agent_id=? AND state='acked' AND COALESCE(note,'') != 'cleared by the user' ORDER BY acked_at DESC LIMIT 1`, a.ID).Scan(&ackVerifiedAt)
 	}
 	verifiedAt := firstNonEmpty(a.Config["verified_at"], firstNonEmpty(lastSeen, ackVerifiedAt))
+	inboxID := s.inboxAgentID()
 	return map[string]any{"wake_warn": warn, "unhandled": s.S.Unfinished(a.ID), "id": a.ID, "kind": a.Kind, "name": a.Name, "scopes": strings.Fields(a.Scopes), "thread_id": a.Config["thread_id"],
 		"send": firstNonEmpty(a.Config["send"], "off"), "wake": wake, "last_seen": lastSeen, "url": a.Config["url"], "product": a.Config["product"],
 		"to_email": a.Config["to_email"], "from_account": a.Config["from_account"], "has_token": tokErr == nil,
 		"verified": verifiedAt != "", "verified_at": verifiedAt,
-		"ack_verified": ackVerifiedAt != "", "ack_verified_at": ackVerifiedAt}
+		"ack_verified": ackVerifiedAt != "", "ack_verified_at": ackVerifiedAt,
+		"is_inbox": inboxID != "" && a.ID == inboxID,
+		"inbox_eligible": core.IsInboxEligible(a),
+		"recommended_inbox": core.IsRecommendedInboxKind(a.Kind)}
 }
 
 func (s *Server) ensureInstructions() string {
@@ -694,7 +699,14 @@ func (s *Server) agents(w http.ResponseWriter, r *http.Request) {
 		for _, a := range s.S.Agents() {
 			out = append(out, s.agentView(a))
 		}
-		writeJSON(w, 200, map[string]any{"agents": out, "duplicate_wakes": s.P.DuplicateWakes(), "public_url": s.S.Get("ingress.url")})
+		writeJSON(w, 200, map[string]any{
+			"agents":                out,
+			"inbox_agent":           s.inboxAgentID(),
+			"inbox_explicit":        strings.TrimSpace(s.S.Get(core.InboxAgentKVKey)) != "",
+			"recommended_inbox_kinds": core.RecommendedInboxKinds,
+			"duplicate_wakes":       s.P.DuplicateWakes(),
+			"public_url":            s.S.Get("ingress.url"),
+		})
 		return
 	}
 	in := body(r)
@@ -1379,6 +1391,9 @@ func (s *Server) agentOne(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodDelete {
+		if strings.EqualFold(strings.TrimSpace(s.S.Get(core.InboxAgentKVKey)), a.ID) {
+			s.S.Set(core.InboxAgentKVKey, "")
+		}
 		// Full deboarding (deboard.go): tokens, subscriptions and secrets first, then the agent's own config on this Mac.
 		writeJSON(w, 200, map[string]any{"ok": true, "receipt": s.Deboard(*a), "left": a.Config["thread_id"]})
 		return
@@ -1726,7 +1741,7 @@ func (s *Server) gatePromptViews(cfg gate.Config) []map[string]any {
 
 // gateView is the state of the decision model for the dashboard and the command line. It never holds the key.
 func (s *Server) gateView(cfg gate.Config) map[string]any {
-	if cfg.Archive == nil && !cfg.Enabled {
+	if cfg.Archive == nil {
 		cfg = withDefaultArchive(cfg)
 	}
 	key, _ := osx.GetSecret("gate:key")
@@ -1767,7 +1782,7 @@ func (s *Server) gatePrompts(w http.ResponseWriter, r *http.Request) {
 	s.S.GetJSON("gate.config", &cfg)
 	v := s.gateView(cfg)
 	arch := cfg.Archive
-	if arch == nil && !cfg.Enabled {
+	if arch == nil {
 		arch = withDefaultArchive(cfg).Archive
 	}
 	writeJSON(w, 200, map[string]any{

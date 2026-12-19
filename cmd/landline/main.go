@@ -1693,6 +1693,8 @@ func main() {
 		reset(args)
 	case "agents":
 		agentsCmd(args)
+	case "inbox":
+		inboxCmd(args)
 	case "sources":
 		sourcesCmd(args)
 	case "whatsapp":
@@ -1765,6 +1767,53 @@ func main() {
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(2)
 	}
+}
+
+func inboxCmd(args []string) {
+	if err := startDaemon(); err != nil {
+		say("%v", err)
+		os.Exit(4)
+	}
+	var out struct {
+		InboxAgent       string   `json:"inbox_agent"`
+		Explicit         bool     `json:"explicit"`
+		RecommendedKinds []string `json:"recommended_kinds"`
+	}
+	if len(args) >= 2 && args[0] == "set" {
+		target := args[1]
+		if err := call("POST", "/v1/inbox", map[string]string{"agent_id": target}, &out); err != nil {
+			say("%v", err)
+			os.Exit(1)
+		}
+		if out.InboxAgent == "" {
+			fmt.Println("Primary Inbox: none (connect an agent first)")
+		} else {
+			mode := "auto"
+			if out.Explicit {
+				mode = "selected"
+			}
+			fmt.Printf("Primary Inbox: %s (%s)\n", out.InboxAgent, mode)
+		}
+		return
+	}
+	if len(args) == 0 || args[0] == "get" || args[0] == "show" {
+		if err := call("GET", "/v1/inbox", nil, &out); err != nil {
+			say("%v", err)
+			os.Exit(1)
+		}
+		if out.InboxAgent == "" {
+			fmt.Printf("Primary Inbox: none (recommended: %s)\n", strings.Join(out.RecommendedKinds, ", "))
+		} else {
+			mode := "auto"
+			if out.Explicit {
+				mode = "selected"
+			}
+			fmt.Printf("Primary Inbox: %s (%s)\n", out.InboxAgent, mode)
+		}
+		return
+	}
+	say("usage: landline inbox [set <agent-id|auto>]\n")
+	os.Exit(2)
 }
 
 // transcribeVoicemailAudio converts macOS carrier voicemail audio (.amr/.caf) to m4a if needed

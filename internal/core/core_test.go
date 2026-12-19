@@ -393,3 +393,57 @@ func TestChatModesThreeStateAndBigGroupLimit(t *testing.T) {
 		t.Fatal("muted chat woke even on mention")
 	}
 }
+
+func TestSinglePrimaryInboxPreventsMultiAgentFanOut(t *testing.T) {
+	p := pipeline(t)
+	noop := &probe{err: func() error { return nil }}
+	p.Adapters["antigravity"] = noop
+	p.Adapters["claude-code"] = noop
+	p.Adapters["codex"] = noop
+
+	// Connect three wakeable agents with full ReadScopes plus a helper ios-voice device token.
+	p.agent("codex", "codex")
+	p.agent("claude-code", "claude-code")
+	p.agent("antigravity", "antigravity")
+	p.S.SaveAgent(store.Agent{ID: "ios-voice", Kind: "ios-voice", Name: "iPhone", Scopes: "events:read", Config: map[string]string{"product": "ios-voice"}}, store.Hash("tok-ios"))
+
+	// Default recommended priority picks antigravity -> claude-code -> codex.
+	inbox := p.PrimaryInboxAgent()
+	if inbox == nil || inbox.ID != "antigravity" {
+		t.Fatalf("default PrimaryInboxAgent = %+v, want antigravity", inbox)
+	}
+
+	e1 := &store.Event{Source: "imessage", Kind: "message", Actor: "+15550111", Text: "hello inbox"}
+	if _, err := p.Publish(e1); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(p.S.BatchesWithEvent("antigravity", e1.Seq)); got != 1 {
+		t.Fatalf("antigravity batches = %d, want 1", got)
+	}
+	for _, other := range []string{"claude-code", "codex", "ios-voice"} {
+		if got := len(p.S.BatchesWithEvent(other, e1.Seq)); got != 0 {
+			t.Fatalf("non-inbox agent %s got %d wake batches, want 0", other, got)
+		}
+	}
+	if dup := p.DuplicateWakes(); len(dup) != 0 {
+		t.Fatalf("DuplicateWakes = %+v, want empty", dup)
+	}
+
+	// Switch Primary Inbox explicitly to codex; only codex should receive the next event.
+	p.S.Set(InboxAgentKVKey, "codex")
+	if got := p.PrimaryInboxAgent(); got == nil || got.ID != "codex" {
+		t.Fatalf("explicit PrimaryInboxAgent = %+v, want codex", got)
+	}
+	e2 := &store.Event{Source: "imessage", Kind: "message", Actor: "+15550112", Text: "second message"}
+	if _, err := p.Publish(e2); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(p.S.BatchesWithEvent("codex", e2.Seq)); got != 1 {
+		t.Fatalf("codex batches = %d, want 1", got)
+	}
+	for _, other := range []string{"antigravity", "claude-code", "ios-voice"} {
+		if got := len(p.S.BatchesWithEvent(other, e2.Seq)); got != 0 {
+			t.Fatalf("non-inbox agent %s got %d wake batches after switch, want 0", other, got)
+		}
+	}
+}

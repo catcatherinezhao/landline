@@ -12,10 +12,10 @@ Landline separates **whether to wake an agent** from **what the agent does after
 ## Pipeline rules
 
 1. Each message is saved locally.
-2. Each agent that may access the source (its **Read** toggle for texts, WhatsApp, calls, or its **Wake** / **Read** toggle for email) gets the message in a wake batch.
+2. Only your single **Primary Inbox** agent (`POST /v1/inbox` / `landline inbox set <id>`) gets automatic wake batches for incoming events (when it holds the matching **Read** or email **Wake** toggle). Other connected agents are **not** woken automatically on incoming messages, so connecting multiple agents never causes duplicate triage or replies.
 3. Saved only and wake nobody: the user's own activity (`echo`: messages sent, reactions, calls made or answered), and group chats filtered by their group mode.
 4. A batch holds one conversation: 20 s quiet, 60 s maximum, 20 messages.
-5. When the decision model is on (`landline gate`, the Rules page), it evaluates each batch against the matching prompt (`GATE-MESSAGES.md`, `GATE-EMAIL-PERSONAL.md`, or `GATE-EMAIL-WORK.md`). An error, a spend cap, or an unclear answer always fails open and wakes the agent.
+5. When the decision model is on (`landline gate`, the Rules page), it evaluates each batch against the matching prompt (`GATE-MESSAGES.md`, `GATE-EMAIL-PERSONAL.md`, or `GATE-EMAIL-WORK.md`). An error, a spend cap, or an unclear answer always fails open and wakes the Primary Inbox agent.
 6. A message that its publisher marked `incident` or `urgent`, and a Landline self-test (`kind: self_test`), go straight to the agent without waiting on the decision model.
 
 ## Email rules (3 states) and auto-archive
@@ -53,9 +53,13 @@ A bucket is a fact about a message, not a setting. Landline does not read the te
 
 A publisher can set one of these four in `POST /v1/events`. Any other value is ignored.
 
-## Several agents
+## Several agents & Primary Inbox
 
-Two agents that may read the same source both get the same messages, and each can act on them. Status, doctor and the dashboard warn about this. Turn the source off for one of them (the toggles on the Agents page, or `landline agents permissions <id>`).
+Connect as many AI agents as you use (Claude Code, Codex, Antigravity, Claude Desktop, ChatGPT/Dots, Muse, Grok Bot, etc.) and pick **one Primary Inbox** on the **Agents** tab (`POST /v1/inbox` or `landline inbox set <id>`):
+
+- **Primary Inbox (recommended: Antigravity, Claude Code, or Codex):** Receives automatic wake batches for incoming texts, WhatsApp messages, calls/voicemails, emails, and iPhone Voice `USER_PROMPT`s, and owns triage and routing.
+- **All other connected agents:** Never wake automatically on incoming messages, eliminating duplicate replies and duplicate work. They keep their configured MCP read/send permissions for on-demand tool calls (`messages_list`, `email_read`, `calls_recent`, `contacts_find`, etc.) and still wake immediately for explicit cross-agent handoffs (`agent_send`) and per-agent self-tests.
+- If you do not explicitly pin a Primary Inbox, Landline automatically chooses one using the recommended order (**Antigravity → Claude Code → Codex** → other wakeable agents). If you disconnect your pinned Primary Inbox, Landline falls back cleanly to the next recommended connected agent.
 
 ## Permissions
 

@@ -438,7 +438,9 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	ing := map[string]string{}
 	s.S.GetJSON("ingress.health", &ing)
 	writeJSON(w, 200, map[string]any{"version": Version, "commit": BuildCommit, "uptime_s": int(time.Since(s.Start).Seconds()), "home": store.Home(),
-		"agents": agents, "sources": s.sourcesHealth(), "counts": s.S.Counts(), "batches": batches, "max_seq": s.S.MaxSeq(),
+		"agents": agents, "inbox_agent": s.inboxAgentID(), "inbox_explicit": strings.TrimSpace(s.S.Get(core.InboxAgentKVKey)) != "",
+		"recommended_inbox_kinds": core.RecommendedInboxKinds,
+		"sources": s.sourcesHealth(), "counts": s.S.Counts(), "batches": batches, "max_seq": s.S.MaxSeq(),
 		"paused": s.S.Get("paused") == "1", "duplicate_wakes": s.P.DuplicateWakes(), "write_errors": s.S.WriteErrors.Load(), "setup_done": s.S.Get("setup.done") == "1",
 		"gmail":   s.gmailAccounts(),
 		"ingress": map[string]any{"url": s.S.Get("ingress.url"), "state": firstNonEmpty(ing["state"], "off"), "detail": ing["detail"]}})

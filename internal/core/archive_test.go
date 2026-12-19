@@ -130,14 +130,29 @@ func TestPublishSetsNoFlagAndWakesForEverythingButEchoAndMutedChats(t *testing.T
 		}
 		return seqs
 	}
-	// The three received messages wake. The user's own message, the big group and the chat that is off do not.
+	// The three received messages wake the Primary Inbox (a). The user's own message, the big group, and the chat that is off do not.
 	if got := woken("a"); len(got) != 3 || !got[saved[0].Seq] || !got[saved[1].Seq] || !got[saved[2].Seq] {
 		t.Errorf("agent a: wake batches hold seqs %v, want the first three", got)
 	}
-	// An agent with no mail scope gets the text message only.
-	if got := woken("nomail"); len(got) != 1 || !got[saved[1].Seq] {
-		t.Errorf("agent nomail: wake batches hold seqs %v, want the text message only", got)
+	// Non-inbox agent nomail gets zero automatic wake batches while a is Primary Inbox.
+	if got := woken("nomail"); len(got) != 0 {
+		t.Errorf("non-inbox agent nomail: wake batches hold seqs %v, want empty", got)
 	}
+	// Switching Primary Inbox to nomail routes only sources within its scopes (text wakes; mail does not).
+	p.S.Set(InboxAgentKVKey, "nomail")
+	textForNomail := &store.Event{Source: "imessage", Kind: "message", Actor: "+15550177", Text: "hello nomail"}
+	mailForNomail := &store.Event{Source: "email", Kind: "email", Actor: "shop@example.com", Subject: "Offer", Text: "no mail scope"}
+	if _, err := p.Publish(textForNomail); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Publish(mailForNomail); err != nil {
+		t.Fatal(err)
+	}
+	if got := woken("nomail"); len(got) != 1 || !got[textForNomail.Seq] {
+		t.Errorf("primary inbox nomail: wake batches hold seqs %v, want the text message only", got)
+	}
+	// Switch Primary Inbox back to a for the big-group check below.
+	p.S.Set(InboxAgentKVKey, "a")
 	// The user's choice wins over the size limit.
 	p.S.SetJSON(MutedKey, map[string]bool{"whatsapp|big-group": false})
 	again := &store.Event{Source: "whatsapp", Kind: "message", Actor: "+15550122", Conversation: "big-group", Text: "hello again",
@@ -316,10 +331,9 @@ func TestAMessageIsArchivedOnceAndTheLogKeepsTheResult(t *testing.T) {
 	p := pipeline(t)
 	box := &mailboxHook{}
 	p.Archive = box.archive
-	for _, id := range []string{"a", "b", "c"} { // three agents, all woken by mail
+	for _, id := range []string{"a", "b", "c"} { // three agents connected; only Primary Inbox wakes automatically
 		p.agent(id, "none")
 	}
-	// Each agent has its own batch and each batch is skipped with archive. Still one call for each message.
 	p.Decide = func(store.Agent, []store.Event) (Verdict, error) {
 		return Verdict{Archive: true, Reason: "receipt"}, nil
 	}
@@ -330,16 +344,16 @@ func TestAMessageIsArchivedOnceAndTheLogKeepsTheResult(t *testing.T) {
 	if got := box.got(); strings.Count(got, ":me@example.com:promo-1") != 1 || strings.Contains(got, ",") {
 		t.Fatalf("archive calls: %q, want one", got)
 	}
-	if n := len(p.S.BatchesInState("skipped")); n != 3 {
-		t.Fatalf("%d skipped batches, want 3", n)
+	if n := len(p.S.BatchesInState("skipped")); n != 1 {
+		t.Fatalf("%d skipped batches, want 1 (Primary Inbox only)", n)
 	}
 	p.Publish(mail("receipt-1", "", "Your receipt", "Thanks for your payment."))
 	p.drain(t)
 	if n := strings.Count(box.got(), "receipt-1"); n != 1 {
-		t.Fatalf("receipt-1 was archived %d times by 3 batches, want 1 (%s)", n, box.got())
+		t.Fatalf("receipt-1 was archived %d times, want 1 (%s)", n, box.got())
 	}
-	if n := len(p.S.BatchesInState("skipped")); n != 6 {
-		t.Fatalf("%d skipped batches, want 6", n)
+	if n := len(p.S.BatchesInState("skipped")); n != 2 {
+		t.Fatalf("%d skipped batches, want 2", n)
 	}
 	// The same message id in another mailbox is another message.
 	other := mail("receipt-1", "", "Your receipt", "Thanks.")

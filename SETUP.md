@@ -11,7 +11,7 @@ Run setup like a **DAG**, never as a slow serial Q&A:
 1. **Wave 1 — Run EVERYTHING automated first without blocking or asking:**
    - Probe current state.
    - Install `/Applications/Landline.app`, start the daemon, symlink the CLI into `~/.local/bin/landline` (if `~/.local/bin` is on `PATH` or creatable), and install any missing helper tools (`tailscale`, `gcloud` only if needed for cloud agents / Gmail API).
-   - Apply all non-blocking recommended defaults immediately (Start at login, Keep Mac awake at 20% battery floor, 90-day retention, macOS notifications, Global MCP, Antigravity bridge, local Mac agents that are installed & signed in, and Noise filter + Auto-archive if a supported provider key already exists in `~/.env`).
+   - Apply all non-blocking recommended defaults immediately (Start at login, Keep Mac awake at 20% battery floor, 90-day retention, macOS notifications, `Act automatically` Rules mode, Global MCP, Antigravity bridge, all installed & signed-in local Mac agents with **one Primary Inbox** in preferred order Antigravity → Claude Code → Codex, and Decision-model routing + Email auto-archive if a supported key already exists in `~/.env`).
    - Do **NOT** block on Full Disk Access before connecting local agents, setting power/retention/MCP defaults, or enabling Tailscale Funnel. Run every independent branch first.
 2. **Wave 2 — Batch ALL remaining human clicks/inputs into ONE single checklist:**
    - Never ask for macOS permissions, OAuth sign-ins, API keys, or cloud-agent pastes one by one across 5 turns.
@@ -58,12 +58,14 @@ Apply all of these automatically in Wave 1 unless the user already customized th
 |---|---|---|
 | Start at login | `enabled: true` | `POST /v1/permissions/start-at-login` |
 | Keep Mac awake | `enabled: true`, `min_battery_percent: 20`, `fallback_battery_minutes: 60` (`closed_lid: true` optional) | `POST /v1/power` |
-| Agent autonomy Mode | `Notify only` (`mode: "none"`) for safe start (or user choice: `assist`, `act`) | `POST /v1/rules` |
-| Noise filter | `enabled: true`, `daily_usd: 5`, Auto-archive **On** (`email-personal: true`, `email-work: true`) | `POST /v1/gate` |
-| Cross-thread routing | `global_mcp: true` (adds Landline MCP to all Claude Code, Codex, and Antigravity threads) + Antigravity bridge on if installed | `POST /v1/threads/global-mcp`, `POST /v1/threads/agy-bridge` |
+| Primary Inbox | Connect all installed agents freely; pick **one Primary Inbox** (recommended order: **Antigravity → Claude Code → Codex**) to receive automatic incoming wakes while other connected agents stay on-demand + handoff-capable | `POST /v1/agents`, `POST /v1/inbox` |
+| Agent autonomy Mode | **`Act automatically`** (`mode: "act"`) by default (alternatives: `assist`, `none`) | `POST /v1/rules` |
+| Decision-model routing & email archiving | `enabled: true`, decision model preferred (`jev` / `gemini` / `cloudflare`), `daily_usd: 5`, **Email auto-archive On** (`archive_personal: true`, `archive_work: true`) | `POST /v1/gate` |
+| Cross-thread routing | `global_mcp: true` (makes all Antigravity, Claude Code, and Codex threads reachable by your main inbox agent) + Antigravity bridge on if installed | `POST /v1/threads/global-mcp`, `POST /v1/threads/agy-bridge` |
+| iPhone Voice companion | **Recommended** — install iOS app (TestFlight or Xcode) and pair via QR on the **iPhone** tab (works locked via Quick Record/Action Button/Siri, no VPN required) | `POST /v1/voice/pair/start` |
 | Notifications | `macos: true` (optional `ntfy_url`) | `POST /v1/notify` |
 | Local history retention | `90` days | `POST /v1/retention` |
-| Public address (for cloud agents / Gmail push) | `tailscale` (Tailscale Funnel) | `POST /v1/ingress` |
+| Public address (for iPhone / cloud agents / Gmail push) | `tailscale` (Tailscale Funnel) | `POST /v1/ingress` |
 
 ---
 
@@ -72,9 +74,9 @@ Apply all of these automatically in Wave 1 unless the user already customized th
 ```text
 [W1-A] Install Landline.app + start daemon + symlink CLI
    │
-   ├──▶ [W1-B] Non-blocking defaults (start-at-login, keep-awake 20%, retention 90d, macOS notify, global MCP, agy bridge)
-   ├──▶ [W1-C] Auto-connect installed & signed-in local Mac agents (claude-code, codex, antigravity, claude-desktop)
-   ├──▶ [W1-D] Auto-enable Noise filter + Auto-archive if API key already present in ~/.env (never print key)
+   ├──▶ [W1-B] Non-blocking defaults (start-at-login, keep-awake 20%, mode=act, retention 90d, macOS notify, global MCP, agy bridge)
+   ├──▶ [W1-C] Connect installed local Mac agents + set ONE Primary Inbox (recommended: antigravity → claude-code → codex)
+   ├──▶ [W1-D] Auto-enable Decision-model routing + Email auto-archive if API key already present in ~/.env (never print key)
    ├──▶ [W1-E] Install optional CLI prereqs if missing (brew install tailscale / google-cloud-sdk only if needed)
    │
    ▼  (Collect ONLY what is still red/unconfigured into ONE user checklist)
@@ -82,10 +84,11 @@ Apply all of these automatically in Wave 1 unless the user already customized th
    ├── Full Disk Access (drag Landline.app + toggle on)
    ├── Contacts (click Allow)
    ├── Gmail API OAuth sign-in (or IMAP app password)
+   ├── Recommended: Decision-model API key (Jev / Gemini Decisions) if W1-D found none (enables smart routing + email auto-archive)
+   ├── Recommended: Install & pair iPhone Voice app (QR code in iPhone tab — locked-screen Quick Record + routing to all agents)
    ├── Optional: WhatsApp QR scan
-   ├── Optional: Noise-filter API key (only if W1-D found none)
    ├── Optional: Closed-lid wake admin prompt (only if user wants lid-closed wake)
-   └── Optional: Cloud agent paste (Dots / Grok Bot / Muse thin setup prompt)
+   └── Optional: Cloud agent paste (Dots / Grok Bot / Muse — stays on-demand & handoff-capable without duplicating Primary Inbox wakes)
    │
    ▼  (Once user finishes or polling detects green)
 [W3] Automated verification (source read tests + agent self-test wakes + landline doctor + setup/done)
@@ -170,26 +173,41 @@ api_post /v1/threads/global-mcp '{"enabled":true}'
 
 Also check `/v1/threads/harnesses` and `/v1/rules`:
 - If `agy_bridge.app_installed == true` and `agy_bridge.registered == false`: call `api_post /v1/threads/agy-bridge '{"enabled":true}'`.
-- If `INSTRUCTIONS.md` has not been customized yet, set safe default Mode (`api_post /v1/rules '{"mode":"none"}'`) unless the user already requested `assist` or `act`.
+- If `INSTRUCTIONS.md` has not been customized yet, ensure the default Mode is **`Act automatically`** (`api_post /v1/rules '{"mode":"act"}'`) unless the user explicitly requested `assist` or `none`.
 
-### 4.4 Auto-Connect Detected Local Mac Agents (Skip Already-Connected)
+### 4.4 Connect Detected Local Mac Agents & Set One Primary Inbox
 
-Inspect `GET /v1/setup/detect` (`coding_agents` + `codex_signed_in`) and `GET /v1/status` (`agents`):
-- For each installed local agent not already connected (`claude-code`, `codex`, `antigravity`, `claude-desktop`), connect it immediately via:
+Inspect `GET /v1/setup/detect` (`coding_agents` + `codex_signed_in`) and `GET /v1/status` (`agents`, `inbox_agent`):
+- **Connect all installed & signed-in local agents** (`antigravity`, `claude-code`, `codex`, `claude-desktop`) so every AI app you use has on-demand Landline MCP access and cross-agent handoffs (`agent_send`).
+- **Only ONE Primary Inbox receives automatic incoming wakes:** Landline routes automatic event wakes (texts, WhatsApp, calls/voicemails, emails, and iPhone Voice prompts) **strictly to your single Primary Inbox** — connecting multiple agents will **never** cause duplicate replies or actions.
+- **Recommended Primary Inbox order:**
+  1. **Antigravity** (`antigravity`)
+  2. **Claude Code** (`claude-code`)
+  3. **Codex** (`codex`)
+- Connect installed local agents and pin the recommended Primary Inbox (unless the user already chose one):
   ```bash
+  # Connect each installed & signed-in local agent:
+  api_post /v1/agents '{"kind":"antigravity"}'
   api_post /v1/agents '{"kind":"claude-code"}'
   api_post /v1/agents '{"kind":"codex"}'
-  api_post /v1/agents '{"kind":"antigravity"}'
   api_post /v1/agents '{"kind":"claude-desktop"}'
+
+  # Set the single Primary Inbox (automatic incoming wakes & routing owner):
+  api_post /v1/inbox '{"agent_id":"antigravity"}'
   ```
-- If a CLI is installed but not signed in, do **not** block — flag `claude login` / `codex login` / `agy` in the Wave 2 checklist.
+- If an installed CLI is not signed in yet, do **not** block — flag `agy` / `claude login` / `codex login` in the Wave 2 checklist.
 
-### 4.5 Auto-Enable Noise Filter + Auto-Archive (If Key Exists in `~/.env`)
+### 4.5 Auto-Enable Decision-Model Routing & Email Auto-Archive (Default On)
 
-Check `GET /v1/gate`. If `enabled` is already `true`, leave it untouched. Otherwise:
-- Inspect **key names only** in `~/.env` (never print secret values!) for `JEV_API_KEY`, `GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, or `OPENAI_API_KEY`.
-- If a key is present (prefer `JEV_API_KEY` -> `provider:"jev"`, then `GEMINI_API_KEY` -> `provider:"gemini"`, then `ANTHROPIC_API_KEY` -> `provider:"anthropic"`, then `OPENAI_API_KEY` -> `provider:"openai"`), load it into a shell variable and call `POST /v1/gate` with `enabled:"true"`, `daily_usd:"5"`, `archive_personal:"true"`, `archive_work:"true"`.
-- If no key exists yet, do **not** block — add it to the Wave 2 checklist.
+Check `GET /v1/gate`. Email auto-archive (`archive_personal`, `archive_work`) and decision-model routing should be **enabled by default** whenever a provider key is available:
+- If `enabled` is already `true`, ensure email archiving is on (`archive_personal: "true"`, `archive_work: "true"`) unless the user explicitly disabled it.
+- Otherwise, inspect **key names only** in `~/.env` (never print secret values!) and prefer dedicated **decision models** first (fast, pennies/day, native 3-state `SEND / SKIP / ARCHIVE` scoring):
+  1. `JEV_API_KEY` -> `provider:"jev"`
+  2. `GEMINI_API_KEY` -> `provider:"gemini"` (Gemini Decisions)
+  3. `CLOUDFLARE_API_TOKEN` (+ account ID) -> `provider:"cloudflare"` (Clef)
+  4. Fallback LLMs: `ANTHROPIC_API_KEY` -> `provider:"anthropic"`, `OPENAI_API_KEY` -> `provider:"openai"`
+- Load the key into a shell variable (never print it) and call `POST /v1/gate` with `enabled:"true"`, `daily_usd:"5"`, `archive_personal:"true"`, `archive_work:"true"`.
+- If no key exists yet, do **not** block — prominently include it under **Recommended** in the Wave 2 checklist so decision-model routing and email auto-archive are turned on right away.
 
 ### 4.6 Install Optional CLI Tools Only When Needed (Non-Blocking)
 
@@ -230,12 +248,14 @@ Inspect `/v1/permissions`, `/v1/status`, `/v1/gmail`, `/v1/gate`, and `/v1/ingre
      - `Full Disk Access`: Drag `Landline.app` from Finder into the open System Settings window and toggle it On.
      - `Contacts`: Click **Allow** on the macOS prompt.
      - `Gmail`: In the open Landline window -> **Sources** -> click **Set up Gmail API** and sign in (or give IMAP email + app password).
+   - **Recommended (for the full Landline experience):**
+     - `Decision-model routing & email auto-archive`: Paste or point to a **Jev** or **Gemini Decisions** API key (if not already auto-enabled from `~/.env`) so Landline screens noise before waking your main agent and auto-archives junk mail without deleting anything.
+     - `iPhone Voice companion app`: Install the Landline iPhone app (via TestFlight or Xcode from the **iPhone** tab) and scan the QR code — lets you speak prompts from anywhere even while locked (Action Button / Lock Screen Quick Record / Siri) and auto-routes them into your main inbox agent or active project threads with self-learning transcription.
    - **Optional (answer in the same reply if wanted):**
-     - `Noise filter key`: Paste or point to a Jev / Gemini / Anthropic / OpenAI API key (if not already auto-enabled from `~/.env`).
      - `WhatsApp`: Click **Link WhatsApp** in Sources and scan the QR code.
      - `Closed-lid wake`: Say yes if you want Landline awake with the lid closed (triggers one macOS admin prompt via `POST /v1/power/authorize-closed-lid`).
-     - `Cloud agents (Dots / Grok Bot / Muse)`: Say which ones you want; once ingress is active, fetch `/v1/dots-prompt`, `/v1/muse-prompt`, or `/v1/agents/prompt?kind=grokbot` and hand over the exact thin prompt(s).
-     - `Autonomy Mode`: Confirm `Notify only` (default), `Assist`, or `Act automatically`.
+     - `Additional / cloud agents (Dots / Grok Bot / Muse)`: Only if you want a separate cloud agent (keep one main inbox agent by default to avoid duplicate triage).
+     - `Autonomy Mode`: Defaults to **`Act automatically`** (`act`); say if you prefer `Assist` or `Notify only`.
 
 Tell the user: **"Do whichever items you want in any order, then reply `done` (plus any optional preferences)."**
 
@@ -287,7 +307,7 @@ Use this section whenever the user wants to adjust rules, filters, permissions, 
    - Routine categories to keep quiet vs auto-archive (`## Skip` vs `## Archive`: receipts, statements, shipping, calendar reminders, CI alerts, newsletters, cold pitches).
    - Autonomy Mode (`Notify only`, `Assist`, or `Act automatically`) and hard boundaries for `INSTRUCTIONS.md`.
 3. **Edit directly & preserve required headings:**
-   - `INSTRUCTIONS.md`: `## Mode: Notify only` (or `Assist` / `Act automatically`) and `## Exceptions`.
+   - `INSTRUCTIONS.md`: `## Mode: Act automatically` (default; or `Assist` / `Notify only`) and `## Exceptions`.
    - `GATE-email-personal.md` / `GATE-email-work.md`: exact headings `## Send`, `## Skip`, `## Archive`, `## How to judge` with `- ` bullets.
    - `GATE-messages.md`: exact headings `## Send`, `## Skip`, `## How to judge` with `- ` bullets.
    - Remember: when Auto-archive is Off for a mailbox, Landline folds `## Archive` into `## Skip`. Auto-archive removes only the `INBOX` label (never deletes). Real non-image/non-ICS attachments always wake the agent.

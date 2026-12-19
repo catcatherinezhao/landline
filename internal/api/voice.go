@@ -485,74 +485,20 @@ func (s *Server) voiceTargets(w http.ResponseWriter, r *http.Request, c *caller)
 
 // resolveVoiceInboxAgent resolves whichever connected Landline agent currently hosts the user's inbox,
 // regardless of harness (Antigravity, Codex, Claude Code, Dots, Muse, Grok Bot, webhooks, etc.).
+// When no voice-specific override is set, it shares Landline's single Primary Inbox agent.
 func (s *Server) resolveVoiceInboxAgent(defaultAgentID string) *store.Agent {
-	all := s.S.Agents()
-	candidates := make([]store.Agent, 0, len(all))
-	for _, ag := range all {
-		if ag.Kind == "ios-voice" || ag.Config["product"] == "ios-voice" || ag.Config["product"] == "local-threads" {
-			continue
-		}
-		candidates = append(candidates, ag)
-	}
-	if len(candidates) == 0 {
-		return nil
-	}
-	// 1. Explicit user override from Voice settings.
 	if want := strings.TrimSpace(defaultAgentID); want != "" {
-		for i := range candidates {
-			if strings.EqualFold(candidates[i].ID, want) {
-				cp := candidates[i]
+		for _, ag := range s.S.Agents() {
+			if core.IsInboxEligible(ag) && strings.EqualFold(ag.ID, want) {
+				cp := ag
 				return &cp
 			}
 		}
 	}
-	hasWake := func(ag store.Agent) bool {
-		return s.P != nil && s.P.WakeKind(&ag) != ""
+	if s.P != nil {
+		return s.P.PrimaryInboxAgent()
 	}
-	hasInboxScope := func(ag store.Agent) bool {
-		return core.HasScope(ag.Scopes, "messages:read") || core.HasScope(ag.Scopes, "email:read") || core.HasScope(ag.Scopes, "email:notify")
-	}
-	isLocalInbox := func(ag store.Agent) bool {
-		switch strings.ToLower(ag.Kind) {
-		case "antigravity", "codex", "claude-code":
-			return true
-		}
-		return false
-	}
-	// 2. Wake-capable local inbox harness holding inbox scopes (preferred: whichever local harness runs the user's inbox).
-	for _, pref := range []string{"antigravity", "codex", "claude-code"} {
-		for i := range candidates {
-			ag := candidates[i]
-			if hasWake(ag) && hasInboxScope(ag) && (strings.EqualFold(ag.Kind, pref) || strings.EqualFold(ag.ID, pref)) {
-				return &ag
-			}
-		}
-	}
-	// 3. Any wake-capable agent holding inbox scopes (e.g. cloud/webhook/email-wake inbox like Dots, Muse, Grok Bot).
-	for i := range candidates {
-		ag := candidates[i]
-		if hasWake(ag) && hasInboxScope(ag) {
-			return &ag
-		}
-	}
-	// 4. Any local inbox harness (even if wake adapter not initialized yet or minimal scopes).
-	for _, pref := range []string{"antigravity", "codex", "claude-code"} {
-		for i := range candidates {
-			ag := candidates[i]
-			if isLocalInbox(ag) && (strings.EqualFold(ag.Kind, pref) || strings.EqualFold(ag.ID, pref)) {
-				return &ag
-			}
-		}
-	}
-	// 5. Any wake-capable agent, then first connected non-voice agent.
-	for i := range candidates {
-		ag := candidates[i]
-		if hasWake(ag) {
-			return &ag
-		}
-	}
-	cp := candidates[0]
-	return &cp
+	return nil
 }
 
 func (s *Server) liveVoiceTargets() ([]threads.Candidate, []voice.AgentCandidate) {
