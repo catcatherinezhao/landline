@@ -2,6 +2,7 @@ package antigravity
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	_ "modernc.org/sqlite"
 
 	"github.com/delty/landline/internal/store"
 )
@@ -196,5 +199,75 @@ func TestSendAppMessageWithOptionsPassesAsUserRevealPin(t *testing.T) {
 	}
 	if got["conversationId"] != cid || got["asUser"] != true || got["reveal"] != true || got["pin"] != true || got["title"] != ThreadName || got["content"] != "hello wake" {
 		t.Fatalf("unexpected /send-message payload: %+v", got)
+	}
+}
+
+func TestResolveProjectIDForWorkspaceAndCreateAppConversation(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("LANDLINE_AGENT_HOME", home)
+	agyDir := filepath.Join(home, ".gemini", "antigravity")
+	if err := os.MkdirAll(agyDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// Empty / unknown workspace falls back to "outside-of-project" (never "").
+	if got := resolveProjectIDForWorkspace(""); got != "outside-of-project" {
+		t.Fatalf("empty workspace resolved to %q, want outside-of-project", got)
+	}
+	if got := resolveProjectIDForWorkspace("/tmp/nonexistent-project"); got != "outside-of-project" {
+		t.Fatalf("unknown workspace resolved to %q, want outside-of-project", got)
+	}
+
+	// Seed conversation_summaries.db with a real project mapping.
+	dbPath := filepath.Join(agyDir, "conversation_summaries.db")
+	db, err := sql.Open("sqlite", "file:"+dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TABLE conversation_summaries(conversation_id TEXT PRIMARY KEY, project_id TEXT, workspace_uris TEXT, last_modified_time TEXT)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO conversation_summaries VALUES('c1','54d08c11-78d9-4297-bd6c-6003e6a3ec4d','["file:///Users/example/repo"]','2026-12-19 12:00:00')`); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+
+	if got := resolveProjectIDForWorkspace("/Users/example/repo/"); got != "54d08c11-78d9-4297-bd6c-6003e6a3ec4d" {
+		t.Fatalf("matched workspace resolved to %q, want project UUID", got)
+	}
+
+	// Verify CreateAppConversationWithWorkspace forwards workspace cleanly to /create-conversation.
+	tok := "abcdef0123456789abcdef0123456789"
+	wantCID := "22222222-3333-4444-5555-666666666666"
+	var got map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/healthz":
+			json.NewEncoder(w).Encode(map[string]any{"ok": true, "capabilities": []string{"create-conversation"}})
+		case "/create-conversation":
+			if r.Header.Get("Authorization") != "Bearer "+tok {
+				w.WriteHeader(401)
+				return
+			}
+			json.NewDecoder(r.Body).Decode(&got)
+			json.NewEncoder(w).Encode(map[string]any{"ok": true, "conversationId": wantCID})
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer srv.Close()
+
+	u, _ := url.Parse(srv.URL)
+	dataDir := filepath.Join(agyDir, "sidecar_data", LandlineSidecarName, "data")
+	os.MkdirAll(dataDir, 0o700)
+	os.WriteFile(filepath.Join(dataDir, "token"), []byte(tok+"\n"), 0o600)
+	os.WriteFile(filepath.Join(dataDir, "port"), []byte(u.Port()+"\n"), 0o600)
+
+	cid, err := CreateAppConversationWithWorkspace(context.Background(), "Launch Plan", "/Users/example/repo", "Draft plan", false)
+	if err != nil || cid != wantCID {
+		t.Fatalf("CreateAppConversationWithWorkspace: cid=%q err=%v", cid, err)
+	}
+	if got["workspace"] != "/Users/example/repo" || got["title"] != "Launch Plan" || got["prompt"] != "Draft plan" {
+		t.Fatalf("unexpected /create-conversation payload: %+v", got)
 	}
 }

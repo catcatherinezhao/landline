@@ -1055,7 +1055,7 @@ func (s *Server) baseTools() []toolBase {
 			}},
 		{"thread_create", "Create a brand-new visible local task thread in Antigravity App, Codex, or Claude Code and start it with your task message. Use thread_create when starting a new dedicated task thread (visible in the app sidebar); use thread_send to message an existing thread. Landline automatically injects the global instructions reminder and, when expect_reply is true (default), a callback instruction + handoff_id so the new thread notifies you back via agent_send(in_reply_to=<handoff_id>) when done.",
 			obj(map[string]any{
-				"harness":         str("antigravity-app (or antigravity), codex, claude-code (or claude), or antigravity-cli"),
+				"harness":         str("antigravity-app (recommended for Antigravity Desktop sidebar visibility), codex, claude-code (or claude), or antigravity-cli (headless CLI only)"),
 				"title":           str("Short visible thread title (for example: Tahoe Trip Expense Split)"),
 				"message":         str("Initial task prompt and verified context for the new thread"),
 				"workspace":       str("Optional: local working directory path on the Mac"),

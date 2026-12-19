@@ -1481,8 +1481,13 @@ func Create(ctx context.Context, harness, title, workspace, message string) (*Se
 	}
 	switch strings.ToLower(strings.TrimSpace(harness)) {
 	case "antigravity-app", "antigravity", "agy-app":
-		return createAgyApp(ctx, title, message)
-	case "antigravity-cli", "agy":
+		return createAgyApp(ctx, title, workspace, message)
+	case "agy":
+		if _, _, canCreate, ok := antigravity.ResolveBridge(); ok && canCreate {
+			return createAgyApp(ctx, title, workspace, message)
+		}
+		return createAgyCLI(ctx, title, workspace, message)
+	case "antigravity-cli":
 		return createAgyCLI(ctx, title, workspace, message)
 	case "codex":
 		return createCodex(ctx, title, workspace, message)
@@ -1511,11 +1516,11 @@ func validWorkspaceDir(ws string) string {
 	return store.Home()
 }
 
-func createAgyApp(ctx context.Context, title, message string) (*SendResult, error) {
+func createAgyApp(ctx context.Context, title, workspace, message string) (*SendResult, error) {
 	if title == "" {
 		title = "Landline task"
 	}
-	id, err := antigravity.CreateAppConversation(ctx, title, message, false)
+	id, err := antigravity.CreateAppConversationWithWorkspace(ctx, title, workspace, message, false)
 	if err != nil {
 		return nil, err
 	}

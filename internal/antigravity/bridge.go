@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -18,6 +19,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	_ "modernc.org/sqlite"
 )
 
 const (
@@ -316,15 +319,26 @@ func bridgePost(ctx context.Context, baseURL, token, path string, body any) (int
 
 // CreateAppConversation creates a new conversation inside the Antigravity Desktop App sidebar (optionally pinned).
 func CreateAppConversation(ctx context.Context, title, prompt string, pinned bool) (string, error) {
+	return CreateAppConversationWithWorkspace(ctx, title, "", prompt, pinned)
+}
+
+// CreateAppConversationWithWorkspace creates a new visible conversation in the Antigravity Desktop App sidebar.
+// When workspace matches an existing Antigravity project, it binds to that project; otherwise it binds to
+// "outside-of-project" so the thread is never orphaned with an empty project_id.
+func CreateAppConversationWithWorkspace(ctx context.Context, title, workspace, prompt string, pinned bool) (string, error) {
 	baseURL, token, canCreate, ok := ResolveBridge()
 	if !ok || !canCreate {
 		return "", fmt.Errorf("Antigravity Desktop App bridge with conversation creation is not running")
 	}
-	code, rb, err := bridgePost(ctx, baseURL, token, "/create-conversation", map[string]any{
+	payload := map[string]any{
 		"title":  title,
 		"prompt": prompt,
 		"pinned": pinned,
-	})
+	}
+	if ws := strings.TrimSpace(workspace); ws != "" {
+		payload["workspace"] = ws
+	}
+	code, rb, err := bridgePost(ctx, baseURL, token, "/create-conversation", payload)
 	if err != nil {
 		return "", fmt.Errorf("Antigravity App bridge request failed: %w", err)
 	}
@@ -342,6 +356,56 @@ func CreateAppConversation(ctx context.Context, title, prompt string, pinned boo
 		return "", fmt.Errorf("Antigravity App bridge create failed (HTTP %d): %s", code, msg)
 	}
 	return res.ConversationID, nil
+}
+
+// resolveProjectIDForWorkspace looks up the Antigravity Desktop project UUID matching workspace
+// in ~/.gemini/antigravity/conversation_summaries.db. Returns "outside-of-project" when no specific
+// project matches so newly created threads always appear in the Antigravity Desktop sidebar.
+func resolveProjectIDForWorkspace(workspace string) string {
+	const fallback = "outside-of-project"
+	ws := strings.TrimSpace(workspace)
+	if ws == "" {
+		return fallback
+	}
+	if strings.HasPrefix(ws, "~/") {
+		ws = filepath.Join(userHome(), ws[2:])
+	}
+	ws = strings.TrimRight(filepath.Clean(ws), "/")
+	if ws == "" || ws == "." {
+		return fallback
+	}
+	dbPath := filepath.Join(userHome(), ".gemini", "antigravity", "conversation_summaries.db")
+	if !pathExists(dbPath) {
+		return fallback
+	}
+	db, err := sql.Open("sqlite", "file:"+dbPath+"?mode=ro&_pragma=busy_timeout(2000)")
+	if err != nil {
+		return fallback
+	}
+	defer db.Close()
+	wantURI := "file://" + ws
+	rows, err := db.Query(`SELECT project_id, workspace_uris FROM conversation_summaries WHERE project_id != '' AND project_id != 'default-cli-project' AND project_id != 'outside-of-project' AND workspace_uris != '' ORDER BY last_modified_time DESC LIMIT 200`)
+	if err != nil {
+		return fallback
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var pid, rawURIs string
+		if rows.Scan(&pid, &rawURIs) != nil || pid == "" {
+			continue
+		}
+		var uris []string
+		if json.Unmarshal([]byte(rawURIs), &uris) == nil {
+			for _, u := range uris {
+				if strings.TrimRight(strings.TrimSpace(u), "/") == wantURI {
+					return pid
+				}
+			}
+		} else if strings.Contains(rawURIs, wantURI) {
+			return pid
+		}
+	}
+	return fallback
 }
 
 // GetAppConversation returns the runState of a Desktop App conversation if reachable.
@@ -606,6 +670,7 @@ func ServeBridge() error {
 			Prompt    string `json:"prompt"`
 			Model     string `json:"model"`
 			ProjectID string `json:"projectId"`
+			Workspace string `json:"workspace"`
 			Pinned    bool   `json:"pinned"`
 		}
 		if err := json.NewDecoder(io.LimitReader(r.Body, 256<<10)).Decode(&req); err != nil {
@@ -617,12 +682,18 @@ func ServeBridge() error {
 		title := strings.TrimSpace(req.Title)
 		prompt := strings.TrimSpace(req.Prompt)
 		pid := strings.TrimSpace(req.ProjectID)
+		if pid == "" {
+			pid = resolveProjectIDForWorkspace(req.Workspace)
+		}
+		if pid == "" {
+			pid = "outside-of-project"
+		}
 		cid := ""
 
-		// Prefer `agentapi new-conversation` when available and no explicit projectId is pinned:
-		// it registers a real user-initiated turn (last_user_input_time + step 0 role=user) under
-		// outside-of-project so the thread ALWAYS appears immediately in the Antigravity side panel.
-		if agentapiBin != "" && prompt != "" && pid == "" {
+		// Prefer `agentapi new-conversation` when available: it registers a real user-initiated turn
+		// (last_user_input_time + step 0 role=user) under the resolved projectId (workspace project or
+		// "outside-of-project") so the thread ALWAYS appears immediately in the Antigravity side panel.
+		if agentapiBin != "" && prompt != "" {
 			args := []string{"new-conversation"}
 			if title != "" {
 				args = append(args, "--title="+title)
@@ -633,14 +704,14 @@ func ServeBridge() error {
 			args = append(args, prompt)
 			cmd := exec.CommandContext(ctx, agentapiBin, args...)
 			cmd.Stdin = nil
-			// Clear ANTIGRAVITY_PROJECT_ID so global new threads appear in the main sidebar, not hidden inside one workspace.
-			env := make([]string, 0, len(os.Environ()))
+			env := make([]string, 0, len(os.Environ())+1)
 			for _, kv := range os.Environ() {
 				if strings.HasPrefix(kv, "ANTIGRAVITY_PROJECT_ID=") {
 					continue
 				}
 				env = append(env, kv)
 			}
+			env = append(env, "ANTIGRAVITY_PROJECT_ID="+pid)
 			cmd.Env = env
 			var stdout, stderr bytes.Buffer
 			cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -648,20 +719,22 @@ func ServeBridge() error {
 				if m := regexp.MustCompile(`[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}`).FindString(stdout.String()); isUUID(m) {
 					cid = m
 				}
+			} else {
+				fmt.Fprintf(os.Stderr, "[landline-agy-bridge] new-conversation failed (falling back to CreateConversation): %v\n", err)
 			}
 		}
 
-		// Fallback (or explicit projectId): CreateConversation RPC + UpdateConversation(archived=false) + send-message --as-user.
+		// Fallback: CreateConversation RPC with explicit projectId ("outside-of-project" or matched project UUID)
+		// + send-message --as-user so last_user_input_step_index is set and the sidebar always lists the thread.
 		if cid == "" {
-			body := map[string]any{}
+			body := map[string]any{
+				"projectId": pid,
+			}
 			if title != "" {
 				body["title"] = title
 			}
 			if strings.TrimSpace(req.Model) != "" {
 				body["model"] = strings.TrimSpace(req.Model)
-			}
-			if pid != "" {
-				body["projectId"] = pid
 			}
 			if prompt != "" && agentapiBin == "" {
 				body["prompt"] = []map[string]any{{"text": prompt}}
@@ -689,7 +762,9 @@ func ServeBridge() error {
 			if prompt != "" && agentapiBin != "" {
 				scmd := exec.CommandContext(ctx, agentapiBin, "send-message", "--as-user", cid, prompt)
 				scmd.Stdin = nil
-				_ = scmd.Run()
+				if serr := scmd.Run(); serr != nil {
+					fmt.Fprintf(os.Stderr, "[landline-agy-bridge] fallback send-message --as-user failed: %v\n", serr)
+				}
 			}
 		}
 
@@ -707,7 +782,7 @@ func ServeBridge() error {
 				"annotations":    ann,
 			})
 		}
-		writeJSON(w, 200, map[string]any{"ok": true, "conversationId": cid})
+		writeJSON(w, 200, map[string]any{"ok": true, "conversationId": cid, "projectId": pid})
 	})
 
 	mux.HandleFunc("/get-conversation", func(w http.ResponseWriter, r *http.Request) {
