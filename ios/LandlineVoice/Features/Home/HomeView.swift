@@ -25,6 +25,29 @@ struct HomeView: View {
         @Bindable var model = model
         VStack(spacing: 0) {
             topBar
+            if model.phase == .idle, session.settings.updateAvailable, let url = session.settings.updateURL {
+                Button {
+                    openURL(url)
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "arrow.down.circle.fill")
+                            .font(.system(size: 13, weight: .semibold))
+                        Text("Update available in TestFlight")
+                            .font(.system(size: 13, weight: .semibold))
+                        Spacer(minLength: 0)
+                        Image(systemName: "arrow.up.right")
+                            .font(.system(size: 11, weight: .bold))
+                    }
+                    .foregroundStyle(LLColor.amberText)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(LLColor.amber.opacity(0.12)))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(LLColor.amber.opacity(0.35), lineWidth: 1))
+                }
+                .buttonStyle(PressScaleStyle(scale: 0.98))
+                .padding(.horizontal, metrics.canvasMargin)
+                .padding(.top, 4)
+            }
             if let receipt = model.receipt, model.phase == .idle {
                 ReceiptCard(
                     dispatch: receipt,

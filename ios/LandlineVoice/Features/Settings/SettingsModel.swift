@@ -75,6 +75,23 @@ final class SettingsModel {
         return nil
     }
 
+    var testFlightURL: URL {
+        updateURL ?? URL(string: "https://testflight.apple.com/join/DXfap1Ku")!
+    }
+
+    var keyStatusSummary: String {
+        if providers.contains(where: { $0.id.hasPrefix("deepgram") && $0.configured }) {
+            return "Deepgram ready"
+        }
+        if providers.contains(where: { $0.id.hasPrefix("openai") && $0.configured }) {
+            return "OpenAI ready"
+        }
+        if providers.contains(where: { $0.id.hasPrefix("gemini") && $0.configured }) {
+            return "Gemini ready"
+        }
+        return "Set up"
+    }
+
     // MARK: Load
 
     func load() async {
@@ -167,6 +184,23 @@ final class SettingsModel {
     func setAutoLearn(_ on: Bool) async {
         session.status?.config.autoLearn = on
         await updateConfig { try await self.session.client.updateConfig(autoLearn: on) }
+    }
+
+    func saveAPIKey(provider: String, apiKey: String) async -> Bool {
+        let trimmed = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        do {
+            let response = try await session.client.updateConfig(keyProvider: provider, apiKey: trimmed)
+            session.status?.config = response.config
+            session.status?.effectiveProvider = response.effectiveProvider
+            if !response.providers.isEmpty { session.status?.providers = response.providers }
+            error = nil
+            Haptics.shared.learned()
+            return true
+        } catch {
+            fail(error)
+            return false
+        }
     }
 
     private func updateConfig(_ call: () async throws -> ConfigResponse) async {

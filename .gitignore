@@ -5,3 +5,5 @@
 work/
 bin/
 dist/
+.vercel/
+node_modules/

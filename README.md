@@ -27,7 +27,7 @@
     <img src="./docs/assets/landline-launch-poster.png" alt="Landline launch video" width="100%" />
   </a>
   <br />
-  <a href="https://github.com/darkshadoww/landline/raw/main/docs/assets/landline-launch.mp4"><strong>Watch the 66-second launch video (MP4)</strong></a>
+  <a href="https://github.com/darkshadoww/landline/raw/main/docs/assets/landline-launch.mp4"><strong>Watch the 69-second launch video (MP4)</strong></a>
 </p>
 <!-- LAUNCH_VIDEO_END -->
 
@@ -48,7 +48,7 @@ Your AI apps can write code, plan trips, and research anything — but they cann
 - **Voice-first iPhone app + iOS Share Sheet on TestFlight (works while locked).** Press your Action Button, Lock Screen button/widget, Control Center, Home Screen widget, Back Tap, or Siri to speak short or long prompts — **even without unlocking your iPhone**. Tap the iOS **Share** button from any app (Photos, Safari, Voice Memos, Files, X, YouTube, Mail, Notes, WhatsApp) to send photos, audio (auto-transcribed), videos, links, text, PDFs, and files straight to your Landline inbox or any active thread. Prompts stream over **Deepgram Nova-3**, route to whichever AI app hosts your Landline inbox, and automatically teach the transcription loop your vocabulary via `voice_learn` with zero manual editing.
 - **Smart spam filtering.** An optional lightweight decision model screens out login codes, promos, reactions, and group chatter before waking your main agent — and safely auto-archives junk mail (`Send`, `Skip`, or `Skip + Archive`) regardless of attachments.
 - **Per-app permissions, your own rules, and auto-updates.** Every AI app gets its own OAuth/scoped token and Read/Send switches (**Send is off by default**). Plain-text rules (`INSTRUCTIONS.md` and `LEARNINGS.md`) control **Notify only**, **Assist**, or **Act automatically** mode. Both the Mac app and iPhone TestFlight app update automatically.
-- **100% local and open source.** Landline runs on your Mac with zero cloud servers operated by us. Secrets stay in the macOS Keychain.
+- **100% local and open source.** Your messages, emails, calls, and contacts stay on your Mac. Secrets stay in macOS Keychain. An optional, minimal anonymous usage heartbeat can be disabled with one switch (see [Security and Privacy](#security-and-privacy)).
 
 ```
   iMessage / SMS / RCS ─┐                               ┌─ Instant wake (local) ──▶ Claude Code, Codex, Antigravity
@@ -157,7 +157,7 @@ Tap the standard iOS **Share** button in any app and pick **Landline**:
 
 ### 5. Automatic self-learning transcription loop
 
-- Defaults to **Deepgram Nova-3** (live WebSocket streaming + native `keyterm` biasing; sub-second latency even on 60+ second prompts) with **OpenAI GPT-4o Mini/Transcribe**, **Gemini 2.5 Flash**, and **Apple On-Device** fallbacks.
+- Defaults to **Deepgram Nova-3 (Recommended)** for sub-second live WebSocket streaming and native `keyterm` biasing (even on 60+ second prompts), with **OpenAI GPT-4o Transcribe**, **Gemini 2.5 Flash**, and free **Apple On-Device** fallbacks. Paste your API key during setup in either the Mac **iPhone** tab or the iPhone app (**Settings → Speech → API key**) — keys are stored write-only in macOS Keychain.
 - **Zero manual editing required:** When your Landline inbox receives a `USER_PROMPT`, it compares the raw transcript against your active threads, workspaces, and contacts, silently fixes obvious speech-to-text mistakes, and calls `voice_learn(heard, intended, dispatch_id)` so future recordings hear the right word directly from audio.
 - **Inspect or reset anytime:** View every learned or manual term and correction rule (with hit counts and `Agent` / `Learned` / `Manual` badges), delete individual entries, click **Reset Learned**, or **Reset All** from either the iPhone **Settings** screen or the Mac **iPhone** tab.
 
@@ -189,11 +189,11 @@ Both the macOS app and the iOS companion app stay up to date automatically whene
 
 - **macOS (`Landline.app`):**
   - Every push to `main` automatically builds a Universal binary, signs it with Developer ID, notarizes it with Apple, and publishes `Landline.dmg`, `Landline-<version>.zip`, `SHA256SUMS`, and `latest.json` to GitHub Releases.
-  - Installed `Landline.app` checks `latest.json` in the background every 6 hours (toggleable in **Settings → Updates**, via **Landline menu bar → Check for Updates…**, or via `landline update --check` / `landline update`).
+  - Installed `Landline.app` checks `latest.json` automatically on startup, every **3 hours** (using ETag caching), on **Mac wake from sleep**, and immediately when a usage heartbeat sees a newer release (toggleable in **Settings → Updates**, via **Landline menu bar → Check for Updates…**, or via `landline update --check` / `landline update`).
   - Before replacing a single file, the built-in updater verifies the **SHA-256 checksum**, runs `codesign --verify --deep --strict`, confirms the **Developer ID TeamIdentifier** matches the installed app (so macOS **Full Disk Access** survives every update intact), checks Apple notarization (`spctl --assess`), swaps the bundle atomically on disk, and restarts the daemon and menu bar app cleanly.
 - **iPhone (`Landline Voice`):**
-  - Every push to `main` touching `ios/**` automatically builds, cloud-signs, and uploads a new TestFlight build to the **Public Beta** group.
-  - Users installed via **[TestFlight](https://testflight.apple.com/join/DXfap1Ku)** get automatic background updates natively through iOS, and **Settings → Connection** inside the iOS app also shows version/update status directly from your paired Mac.
+  - Every push to `main` touching `ios/**` automatically builds, cloud-signs, uploads, and attaches a new TestFlight build to the **Public Beta** group.
+  - Users installed via **[TestFlight](https://testflight.apple.com/join/DXfap1Ku)** get automatic background updates natively through iOS (enable **Automatic Updates** in TestFlight), and the iPhone app also shows a one-tap **Update available in TestFlight** banner on Home and **Settings → Connection** whenever a newer build is live.
   - Developers with a local checkout and `ios/Config/Local.xcconfig` can also click **Update iPhone app** in the Mac **iPhone** tab to build and wirelessly install over Wi-Fi/USB via `xcrun devicectl`.
 
 ---
@@ -264,6 +264,7 @@ Both the macOS app and the iOS companion app stay up to date automatically whene
 | `landline open` | Open the local dashboard in your browser |
 | `landline status` | Show sources, agents, public address, DB size, and recent wakes |
 | `landline update` | Check for or install the latest verified `Landline.app` (`--check`, `--auto-on`, `--auto-off`) |
+| `landline telemetry` | Inspect exact anonymous usage JSON or opt out (`on` / `off`) |
 | `landline doctor` | Diagnose permissions, tokens, tunnels, and print exact fixes |
 | `landline pause` / `landline resume` | Instant kill switch for all remote access, wakes, and sends |
 | `landline events tail` | Stream incoming events live |
@@ -276,7 +277,17 @@ Both the macOS app and the iOS companion app stay up to date automatically whene
 
 Landline handles your most personal communications, so every boundary is enforced in code:
 
-- **Local first:** Your messages, contacts, call logs, emails, and voice dispatches stay on your Mac. We operate zero servers and collect zero telemetry.
+- **Local first:** Your messages, contacts, call logs, emails, and voice dispatches stay on your Mac.
+- **Minimal anonymous telemetry (opt-out anytime):**
+  - **What the Mac app sends** (every 6 hours to `https://landline-telemetry.vercel.app/api/v1/ping`; full server source in [telemetry-server/](./telemetry-server/)):
+    - Random local UUID (`install_id`), app version, commit SHA, and whether auto-update is on.
+    - Connected source types and counts (`imessage`, `whatsapp`, `gmail`, `imap`, `calls`, `contacts`, `voice`).
+    - Connected agent types and counts, plus which agent type is your Primary Inbox.
+    - Number of paired iPhone devices (`ios_devices`).
+    - Event count in the last 24 hours (`events_24h`) and total events stored (`events_total`).
+  - **What the iPhone app sends:** **Nothing.** The iPhone app communicates only with your own Mac and sends zero telemetry to any external server.
+  - **Never collected:** Message text, email subjects, contacts, phone numbers, email addresses, prompts, transcripts, thread titles, file paths, API keys, or IP addresses (the telemetry endpoint discards request IPs and headers).
+  - **How to inspect or opt out:** Toggle **Anonymous usage stats** off in **Settings → Usage stats** (where you can also inspect the exact JSON payload), run `landline telemetry off`, or set `DO_NOT_TRACK=1` / `LANDLINE_TELEMETRY=0`.
 - **macOS & iOS Keychain:** OAuth refresh tokens, API keys, iPhone pairing tokens (`llv_...`), and the admin token live in Keychain — never in plaintext config files or logs.
 - **Per-agent least privilege:** Every agent gets its own scoped token. Tools outside an agent's scopes are hidden from `tools/list`. Paired iPhones can only access `/v1/voice/*` endpoints and cannot read your messages, emails, or admin settings.
 - **Mac-only admin plane:** The dashboard and `/v1/*` admin endpoints answer on localhost only and return `404` through any tunnel. New cloud agents require approval in a native macOS prompt on your Mac.

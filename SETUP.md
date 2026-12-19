@@ -58,13 +58,14 @@ Apply all of these automatically in Wave 1 unless the user already customized th
 | Setting | Recommended Default | API Endpoint |
 |---|---|---|
 | Start at login | `enabled: true` | `POST /v1/permissions/start-at-login` |
-| Automatic updates | `auto_update: true` + live check verified (required in onboarding) | `POST /v1/update/config`, `POST /v1/update/check` |
+| Automatic updates | `auto_update: true` + live check verified (checks every 3 hours, on Mac wake, and on heartbeat release signal) | `POST /v1/update/config`, `POST /v1/update/check` |
 | Keep Mac awake | `enabled: true`, `min_battery_percent: 20`, `fallback_battery_minutes: 60` (`closed_lid: true` optional) | `POST /v1/power` |
 | Primary Inbox | Connect all installed agents freely; pick **one Primary Inbox** (recommended order: **Antigravity → Claude Code → Codex**) to receive automatic incoming wakes while other connected agents stay on-demand + handoff-capable | `POST /v1/agents`, `POST /v1/inbox` |
 | Agent autonomy Mode | **`Act automatically`** (`mode: "act"`) by default (alternatives: `assist`, `none`) | `POST /v1/rules` |
 | Decision-model routing & email archiving | `enabled: true`, decision model preferred (`jev` / `gemini` / `cloudflare`), `daily_usd: 5`, **Email auto-archive On** (`archive_personal: true`, `archive_work: true`) | `POST /v1/gate` |
 | Cross-thread routing | `global_mcp: true` (makes all Antigravity, Claude Code, and Codex threads reachable by your main inbox agent) + Antigravity bridge on if installed | `POST /v1/threads/global-mcp`, `POST /v1/threads/agy-bridge` |
-| iPhone Voice companion | **Recommended** — install iOS app (TestFlight or Xcode) and pair via QR on the **iPhone** tab (works locked via Quick Record/Action Button/Siri, no VPN required) | `POST /v1/voice/pair/start` |
+| iPhone Voice companion | **Recommended** — install iOS app (TestFlight with **Automatic Updates** on, or Xcode) and pair via QR on the **iPhone** tab; configure **Deepgram Nova-3 (Recommended)** API key in Mac Keychain (or OpenAI/Gemini/free Apple On-Device) | `POST /v1/voice/pair/start`, `PUT /v1/voice/config` |
+| Anonymous usage stats | Optional minimal counts only (no PII, no IP, iOS sends nothing); opt out anytime | `POST /v1/telemetry/config` (`landline telemetry off`) |
 | Notifications | `macos: true` (optional `ntfy_url`) | `POST /v1/notify` |
 | Local history retention | `90` days | `POST /v1/retention` |
 | Public address (for iPhone / cloud agents / Gmail push) | `tailscale` (Tailscale Funnel) | `POST /v1/ingress` |
@@ -87,7 +88,7 @@ Apply all of these automatically in Wave 1 unless the user already customized th
    ├── Contacts (click Allow)
    ├── Gmail API OAuth sign-in (or IMAP app password)
    ├── Recommended: Decision-model API key (Jev / Gemini Decisions) if W1-D found none (enables smart routing + email auto-archive)
-   ├── Recommended: Install & pair iPhone Voice app (QR code in iPhone tab — locked-screen Quick Record + routing to all agents)
+   ├── Recommended: Install & pair iPhone Voice app (QR code in iPhone tab — locked-screen Quick Record + routing to all agents) + paste **Deepgram Nova-3 (Recommended)** API key (stored in macOS Keychain; free Apple On-Device also works)
    ├── Optional: WhatsApp QR scan
    ├── Optional: Closed-lid wake admin prompt (only if user wants lid-closed wake)
    └── Optional: Cloud agent paste (Dots / Grok Bot / Muse — stays on-demand & handoff-capable without duplicating Primary Inbox wakes)

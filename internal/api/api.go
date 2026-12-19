@@ -26,6 +26,7 @@ import (
 	"github.com/delty/landline/internal/imapsrc"
 	"github.com/delty/landline/internal/osx"
 	"github.com/delty/landline/internal/store"
+	"github.com/delty/landline/internal/telemetry"
 	"github.com/delty/landline/internal/threads"
 	"github.com/delty/landline/internal/updater"
 	"github.com/delty/landline/internal/voice"
@@ -88,6 +89,8 @@ type Server struct {
 	voiceMgrCache *voice.Manager
 	updaterMu     sync.Mutex
 	Updater       *updater.Manager
+	telemetryMu   sync.Mutex
+	Telemetry     *telemetry.Manager
 	// Quit stops the daemon after a reset was answered. bootout says that the launchd job is this instance's. Optional.
 	Quit func(bootout bool)
 }
@@ -276,6 +279,7 @@ func (s *Server) Handler() http.Handler {
 	s.manageRoutes(mux)
 	s.casesRoutes(mux)
 	s.updateRoutes(mux)
+	s.telemetryRoutes(mux)
 	mux.HandleFunc("/open/thread", s.openThreadRedirect)
 	if s.UI != nil {
 		mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

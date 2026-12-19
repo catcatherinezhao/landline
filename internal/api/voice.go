@@ -398,8 +398,9 @@ func (s *Server) voiceConfig(w http.ResponseWriter, r *http.Request, c *caller) 
 		req.Provider = req.STTProvider
 	}
 	if strings.TrimSpace(req.APIKey) != "" && strings.TrimSpace(req.KeyProvider) != "" {
-		if !c.admin {
-			fail(w, 403, "API keys can only be saved from the Mac Landline dashboard", "")
+		isVoiceDevice := c.agent != nil && c.agent.Kind == "voice"
+		if !c.admin && !isVoiceDevice {
+			fail(w, 403, "API keys can only be saved from the Mac Landline dashboard or paired iPhone app", "")
 			return
 		}
 		kp := strings.ToLower(strings.TrimSpace(req.KeyProvider))

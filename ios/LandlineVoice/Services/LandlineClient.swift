@@ -94,10 +94,19 @@ struct LandlineClient: Sendable {
 
     func status() async throws -> VoiceStatus { try await get("v1/voice/status") }
 
-    func updateConfig(provider: String? = nil, autoLearn: Bool? = nil) async throws -> ConfigResponse {
+    func updateConfig(
+        provider: String? = nil,
+        autoLearn: Bool? = nil,
+        keyProvider: String? = nil,
+        apiKey: String? = nil
+    ) async throws -> ConfigResponse {
         var body: [String: Any] = [:]
         if let provider { body["provider"] = provider }
         if let autoLearn { body["auto_learn"] = autoLearn }
+        if let keyProvider, let apiKey, !apiKey.isEmpty {
+            body["key_provider"] = keyProvider
+            body["api_key"] = apiKey
+        }
         return try await send("PUT", "v1/voice/config", json: body)
     }
 

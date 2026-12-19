@@ -510,6 +510,7 @@ func serve() {
 	go p.Run(stop) // Run also starts the daily prune (store.PruneLoop): once now, then every 24 hours
 	srv.Updater = updater.New(s, api.Version, api.BuildCommit, api.BuildTime)
 	go srv.Updater.RunLoop(stop)
+	go srv.StartTelemetryLoop(stop)
 	tunnel := &ingress.Supervisor{S: s, Addr: addr()}
 	tunnelDone := make(chan struct{})
 	go func() { tunnel.Run(stop); close(tunnelDone) }()

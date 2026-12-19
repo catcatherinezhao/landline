@@ -27,8 +27,11 @@ const (
 	DefaultManifestURL = "https://github.com/darkshadoww/landline/releases/latest/download/latest.json"
 	maxManifestBytes   = 1 << 20   // 1 MiB
 	maxArchiveBytes    = 250 << 20 // 250 MiB
-	checkInterval      = 6 * time.Hour
+	checkInterval      = 3 * time.Hour
 	startupDelay       = 30 * time.Second
+	wakePollInterval   = time.Minute
+	wakeJumpThreshold  = 2 * time.Minute
+	wakeNetworkDelay   = 10 * time.Second
 )
 
 type IOSManifest struct {
@@ -77,8 +80,10 @@ type Manager struct {
 	state      string
 	lastError  string
 	lastCheck  string
+	etag       string
 	latest     *Manifest
 	installing bool
+	triggerCh  chan struct{}
 }
 
 func New(s *store.Store, version, commit, buildTime string) *Manager {
@@ -88,15 +93,28 @@ func New(s *store.Store, version, commit, buildTime string) *Manager {
 		Commit:    strings.TrimSpace(commit),
 		BuildTime: strings.TrimSpace(buildTime),
 		state:     "idle",
+		triggerCh: make(chan struct{}, 1),
 	}
 	if s != nil {
 		m.lastCheck = s.Get("update.last_check")
+		m.etag = s.Get("update.etag")
 		var cached Manifest
 		if s.GetJSON("update.latest_json", &cached) && cached.Version != "" {
 			m.latest = &cached
 		}
 	}
 	return m
+}
+
+// TriggerCheck requests an immediate background update check without blocking.
+func (m *Manager) TriggerCheck() {
+	if m == nil || m.triggerCh == nil {
+		return
+	}
+	select {
+	case m.triggerCh <- struct{}{}:
+	default:
+	}
 }
 
 func ManifestURL() string {
@@ -293,9 +311,14 @@ func (m *Manager) Check(ctx context.Context) (Status, error) {
 	}
 	m.state = "checking"
 	m.lastError = ""
+	prevETag := m.etag
+	hasCached := m.latest != nil
 	m.mu.Unlock()
 
-	manifest, err := fetchManifest(ctx, ManifestURL(), m.Version)
+	if !hasCached {
+		prevETag = ""
+	}
+	manifest, newETag, notModified, err := fetchManifest(ctx, ManifestURL(), m.Version, prevETag)
 	now := store.Now()
 
 	m.mu.Lock()
@@ -306,48 +329,65 @@ func (m *Manager) Check(ctx context.Context) (Status, error) {
 		m.lastError = err.Error()
 		return m.statusLocked(), err
 	}
-	m.latest = manifest
+	if !notModified && manifest != nil {
+		m.latest = manifest
+	}
+	if newETag != "" {
+		m.etag = newETag
+	}
 	m.state = "idle"
 	m.lastError = ""
 	if m.S != nil {
 		m.S.Set("update.last_check", now)
-		m.S.SetJSON("update.latest_json", manifest)
+		if m.etag != "" {
+			m.S.Set("update.etag", m.etag)
+		}
+		if m.latest != nil {
+			m.S.SetJSON("update.latest_json", m.latest)
+		}
 	}
 	return m.statusLocked(), nil
 }
 
-func fetchManifest(ctx context.Context, rawURL, version string) (*Manifest, error) {
+func fetchManifest(ctx context.Context, rawURL, version, prevETag string) (*Manifest, string, bool, error) {
 	if err := validateDownloadURL(rawURL); err != nil {
-		return nil, err
+		return nil, "", false, err
 	}
 	reqCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, rawURL, nil)
 	if err != nil {
-		return nil, err
+		return nil, "", false, err
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "Landline/"+version)
+	if prevETag != "" {
+		req.Header.Set("If-None-Match", prevETag)
+	}
 	resp, err := (&http.Client{Timeout: 15 * time.Second}).Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("could not reach update server: %w", err)
+		return nil, "", false, fmt.Errorf("could not reach update server: %w", err)
 	}
 	defer resp.Body.Close()
+	etag := strings.TrimSpace(resp.Header.Get("ETag"))
+	if resp.StatusCode == http.StatusNotModified {
+		return nil, etag, true, nil
+	}
 	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("update manifest returned HTTP %d", resp.StatusCode)
+		return nil, "", false, fmt.Errorf("update manifest returned HTTP %d", resp.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxManifestBytes))
 	if err != nil {
-		return nil, fmt.Errorf("could not read update manifest: %w", err)
+		return nil, "", false, fmt.Errorf("could not read update manifest: %w", err)
 	}
 	var man Manifest
 	if err := json.Unmarshal(body, &man); err != nil {
-		return nil, fmt.Errorf("invalid update manifest JSON: %w", err)
+		return nil, "", false, fmt.Errorf("invalid update manifest JSON: %w", err)
 	}
 	if strings.TrimSpace(man.Version) == "" {
-		return nil, fmt.Errorf("update manifest missing version")
+		return nil, "", false, fmt.Errorf("update manifest missing version")
 	}
-	return &man, nil
+	return &man, etag, false, nil
 }
 
 func validateDownloadURL(raw string) error {
@@ -408,7 +448,7 @@ func (m *Manager) Install(ctx context.Context, targetOverride string) (Status, e
 
 	man := cached
 	if man == nil || man.ZipURL == "" {
-		fresh, err := fetchManifest(ctx, ManifestURL(), m.Version)
+		fresh, _, _, err := fetchManifest(ctx, ManifestURL(), m.Version, "")
 		if err != nil {
 			return failInstall(err)
 		}
@@ -661,12 +701,33 @@ func (m *Manager) RunLoop(stop <-chan struct{}) {
 
 	ticker := time.NewTicker(checkInterval)
 	defer ticker.Stop()
+	wakeTick := time.NewTicker(wakePollInterval)
+	defer wakeTick.Stop()
+	lastWall := time.Now().Round(0)
 	for {
 		select {
 		case <-stop:
 			return
 		case <-ticker.C:
+			lastWall = time.Now().Round(0)
 			runOnce()
+		case <-m.triggerCh:
+			lastWall = time.Now().Round(0)
+			runOnce()
+		case <-wakeTick.C:
+			nowWall := time.Now().Round(0)
+			gap := nowWall.Sub(lastWall)
+			lastWall = nowWall
+			if gap > wakeJumpThreshold {
+				delay := time.NewTimer(wakeNetworkDelay)
+				select {
+				case <-stop:
+					delay.Stop()
+					return
+				case <-delay.C:
+					runOnce()
+				}
+			}
 		}
 	}
 }

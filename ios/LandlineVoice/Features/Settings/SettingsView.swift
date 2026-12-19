@@ -6,12 +6,14 @@ struct SettingsView: View {
         case addCorrection
         case editCorrection(Correction)
         case addTerm
+        case apiKey
 
         var id: String {
             switch self {
             case .addCorrection: return "add-correction"
             case .editCorrection(let item): return "edit-" + item.id
             case .addTerm: return "add-term"
+            case .apiKey: return "api-key"
             }
         }
     }
@@ -67,6 +69,8 @@ struct SettingsView: View {
                 AddCorrectionSheet(model: model, editing: item)
             case .addTerm:
                 AddTermSheet(model: model)
+            case .apiKey:
+                AddAPIKeySheet(model: model)
             }
         }
         .confirmationDialog(resetTitle, isPresented: resetBinding, titleVisibility: .visible, presenting: reset) { kind in
@@ -209,6 +213,21 @@ struct SettingsView: View {
                     }
                 }
                 DashedDivider()
+                Button {
+                    sheet = .apiKey
+                } label: {
+                    SettingsRow(title: "API key") {
+                        HStack(spacing: 5) {
+                            Text(model.keyStatusSummary)
+                                .font(.system(size: 15))
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 11, weight: .bold))
+                        }
+                        .foregroundStyle(model.keyStatusSummary == "Set up" ? LLColor.amberText : LLColor.greenText)
+                    }
+                }
+                .buttonStyle(RowPressStyle())
+                DashedDivider()
                 SettingsRow(title: "Learn from corrections") {
                     Toggle("Learn from corrections", isOn: autoLearnBinding)
                         .labelsHidden()
@@ -326,6 +345,21 @@ struct SettingsView: View {
                 }
                 DashedDivider()
                 Button {
+                    openURL(model.testFlightURL)
+                } label: {
+                    SettingsRow(title: "Automatic updates") {
+                        HStack(spacing: 5) {
+                            Text("TestFlight")
+                                .font(.system(size: 15))
+                            Image(systemName: "arrow.up.right")
+                                .font(.system(size: 11, weight: .bold))
+                        }
+                        .foregroundStyle(LLColor.dim)
+                    }
+                }
+                .buttonStyle(RowPressStyle())
+                DashedDivider()
+                Button {
                     confirmUnpair = true
                 } label: {
                     SettingsRow(title: "Unpair", titleColor: LLColor.red)
@@ -406,5 +440,86 @@ struct TermPopover: View {
         .padding(.bottom, 4)
         .frame(minWidth: 180, alignment: .leading)
         .background(LLColor.panel)
+    }
+}
+
+/// Save a speech-to-text API key straight into the Mac's Keychain (write-only).
+struct AddAPIKeySheet: View {
+    let model: SettingsModel
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var provider = "deepgram"
+    @State private var apiKey = ""
+    @State private var isSaving = false
+    @FocusState private var focused: Bool
+
+    private var canSave: Bool { !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isSaving }
+
+    private var providerLabel: String {
+        switch provider {
+        case "deepgram": return "Deepgram Nova-3 (Recommended)"
+        case "openai": return "OpenAI"
+        case "gemini": return "Gemini"
+        default: return provider.capitalized
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Menu {
+                    Picker("Provider", selection: $provider) {
+                        Text("Deepgram Nova-3 (Recommended)").tag("deepgram")
+                        Text("OpenAI (GPT-4o Transcribe)").tag("openai")
+                        Text("Gemini (2.5 Flash)").tag("gemini")
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Text(providerLabel)
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundStyle(LLColor.ink)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(LLColor.dim)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(minHeight: LLSpace.hitTarget)
+                }
+            }
+            .llField(focused: false)
+
+            SecureField("", text: $apiKey, prompt: Text("Paste API key (saved to Mac Keychain)").foregroundStyle(LLColor.dim))
+                .llFont(.fieldMono)
+                .foregroundStyle(LLColor.ink)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .focused($focused)
+                .submitLabel(.done)
+                .onSubmit { if canSave { save() } }
+                .llField(focused: focused)
+                .accessibilityLabel("API Key")
+
+            Spacer(minLength: 0)
+            ActionCapsule("Save to Keychain", style: .ink, height: 50, isLoading: isSaving, action: save)
+                .disabled(!canSave)
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 26)
+        .padding(.bottom, 12)
+        .background(LLColor.paper)
+        .presentationDetents([.height(270)])
+        .presentationDragIndicator(.visible)
+        .presentationBackground(LLColor.paper)
+        .onAppear { focused = true }
+    }
+
+    private func save() {
+        guard canSave else { return }
+        isSaving = true
+        Task {
+            let ok = await model.saveAPIKey(provider: provider, apiKey: apiKey)
+            isSaving = false
+            if ok { dismiss() }
+        }
     }
 }

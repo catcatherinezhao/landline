@@ -989,34 +989,55 @@ func skillCmd(args []string) {
 }
 
 func telemetryCmd(args []string) {
+	if len(args) > 0 && (args[0] == "on" || args[0] == "off") {
+		on := args[0] == "on"
+		if daemonUp() {
+			var resp struct {
+				Status map[string]any `json:"status"`
+			}
+			if err := call("POST", "/v1/telemetry/config", map[string]any{"enabled": on}, &resp); err == nil {
+				ok("anonymous telemetry: %s", args[0])
+				printJSON(resp.Status)
+				return
+			}
+		}
+		s, err := store.Open()
+		if err != nil {
+			die(err)
+		}
+		defer s.DB.Close()
+		if on {
+			s.Set("telemetry.enabled", "1")
+			s.Set("telemetry", "on")
+		} else {
+			s.Set("telemetry.enabled", "0")
+			s.Set("telemetry", "off")
+		}
+		ok("anonymous telemetry: %s", args[0])
+		return
+	}
+	if daemonUp() {
+		var resp struct {
+			Status map[string]any `json:"status"`
+		}
+		if err := call("GET", "/v1/telemetry/status", nil, &resp); err == nil {
+			say("Anonymous telemetry sends only basic counts (no message text, contacts, emails, phone numbers, or IP).")
+			say("Opt out anytime with: landline telemetry off (or DO_NOT_TRACK=1)")
+			printJSON(resp.Status)
+			return
+		}
+	}
 	s, err := store.Open()
 	if err != nil {
 		die(err)
 	}
 	defer s.DB.Close()
-	if len(args) > 0 && (args[0] == "on" || args[0] == "off") {
-		s.Set("telemetry", args[0])
+	state := "on"
+	if s.Get("telemetry.enabled") == "0" || s.Get("telemetry") == "off" {
+		state = "off"
 	}
-	types := map[string]bool{}
-	for _, a := range s.Agents() {
-		types[firstNonEmpty(a.Config["product"], a.Kind)] = true
-	}
-	srcs := []string{}
-	for _, t := range []string{"imessage", "calls", "contacts", "whatsapp"} {
-		if s.Get(t+".enabled") == "1" {
-			srcs = append(srcs, t)
-		}
-	}
-	kinds := []string{}
-	for k := range types {
-		kinds = append(kinds, k)
-	}
-	sort.Strings(kinds)
-	c := s.Counts()
-	say("Telemetry is %s. It is off unless you turn it on.", firstNonEmpty(s.Get("telemetry"), "off"))
-	say("This is everything a report would hold. No content, no names, no numbers, no identifier:")
-	printJSON(map[string]any{"version": api.Version, "sources": srcs, "agent_kinds": kinds, "events": c["events"], "batches_acked": c["batches_acked"], "batches_failed": c["batches_failed"]})
-	say("No report endpoint exists yet, so nothing is sent in this version.")
+	say("Anonymous telemetry is %s. Opt out anytime with: landline telemetry off (or DO_NOT_TRACK=1).", state)
+	say("Start the daemon (`landline status`) to inspect the exact JSON preview.")
 }
 
 // ---- MCP over stdio (for apps that start a local command) ----

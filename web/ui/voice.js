@@ -171,18 +171,20 @@
     const providerOpts = [
       `<option value="auto" ${cfg.provider === "auto" || !cfg.provider ? "selected" : ""}>Auto (${esc(st.effective_provider || "deepgram-nova3")})</option>`,
       ...providers.map((p) => {
-        const tag = p.recommended ? " (Fastest)" : (!p.configured ? " (No key)" : "");
+        const tag = p.recommended ? " (Recommended)" : (!p.configured ? " (No key)" : "");
         return `<option value="${esc(p.id)}" ${cfg.provider === p.id ? "selected" : ""}>${esc(p.label + tag)}</option>`;
       }),
     ].join("");
 
-    const keyPills = providers
+    const keyFamilies = providers
       .filter((p) => p.id !== "apple-on-device")
       .reduce((acc, p) => {
         const fam = p.id.startsWith("deepgram") ? "deepgram" : p.id.startsWith("openai") ? "openai" : "gemini";
         if (!acc.some((x) => x.fam === fam)) acc.push({ fam, ok: p.configured });
         return acc;
-      }, [])
+      }, []);
+    const hasAnyCloudKey = keyFamilies.some((k) => k.ok);
+    const keyPills = keyFamilies
       .map((k) => `<span class="tag ${k.ok ? "acked" : "waiting"}">${esc(k.fam)}: ${k.ok ? "ready" : "missing"}</span>`)
       .join(" ");
 
@@ -303,17 +305,20 @@
             <label for="vAutoLearn"><strong>Self-learning loop</strong></label>
             <input type="checkbox" id="vAutoLearn" ${cfg.auto_learn ? "checked" : ""}>
           </div>
-          <div style="margin-top:10px;display:flex;gap:6px;flex-wrap:wrap">${keyPills}</div>
-          <details class="pr-fixed" style="margin-top:10px">
-            <summary>Save STT API key to Keychain</summary>
+          <div style="margin-top:10px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">${keyPills}</div>
+          <details class="pr-fixed" style="margin-top:10px" ${hasAnyCloudKey ? "" : "open"}>
+            <summary>Speech-to-text API key (macOS Keychain)</summary>
+            <div style="font-size:12.5px;color:var(--dim);margin-top:6px;line-height:1.45">
+              <strong>Deepgram Nova-3 (Recommended)</strong> gives the fastest live streaming and vocabulary learning (<a target="_blank" rel="noopener" href="https://console.deepgram.com/">Get Deepgram key</a>). OpenAI, Gemini, or free Apple On-Device also work. Keys save directly to macOS Keychain.
+            </div>
             <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
-              <select id="vKeyProv" style="width:130px">
-                <option value="deepgram">Deepgram</option>
-                <option value="openai">OpenAI</option>
-                <option value="gemini">Gemini</option>
+              <select id="vKeyProv" style="width:200px">
+                <option value="deepgram">Deepgram Nova-3 (Recommended)</option>
+                <option value="openai">OpenAI (GPT-4o Transcribe)</option>
+                <option value="gemini">Gemini (2.5 Flash)</option>
               </select>
-              <input type="password" id="vKeyVal" placeholder="API key" autocomplete="off" style="flex:1;min-width:160px">
-              <button type="button" class="btn sm" id="vSaveKey">Save key</button>
+              <input type="password" id="vKeyVal" placeholder="Paste API key" autocomplete="off" style="flex:1;min-width:160px">
+              <button type="button" class="btn sm" id="vSaveKey">Save to Keychain</button>
             </div>
           </details>
           <div class="out" id="vCfgOut" style="margin-top:8px"></div>

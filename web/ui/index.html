@@ -654,6 +654,10 @@ img.qr{width:220px;height:220px;image-rendering:pixelated;border:8px solid #fff;
           <div class="out" id="updateOut"></div>
         </div>
       </div>
+      <div class="card" id="telemetryCard"><h2>Usage stats <span class="info-dot" tabindex="0" data-tip="Anonymous counts only (random local ID, version, connected source/agent types, paired iPhone count, event count). Never message text, contacts, emails, phone numbers, or IP.">?</span></h2>
+        <div id="telemetryBox"><div class="empty">Loading…</div></div>
+        <div class="out" id="telemetryOut"></div>
+      </div>
       <div class="card"><h2>App info</h2><div id="appInfoBox"><div class="empty">Loading…</div></div></div>
       <div class="card"><h2>Live Log <span class="pill-meta" tabindex="0" data-tip="Landline logs record operational metadata only — never message bodies, passwords, or tokens.">Metadata only</span></h2><div class="tail" id="log" style="max-height:420px"></div></div>
       <div class="card"><h2>Reset</h2><div class="help">Revoke every agent, remove local MCP configs and skills, stop Gmail watches, unlink WhatsApp, and wipe local data.</div><button type="button" class="kill danger" id="resetAll">Reset &amp; Clean Up All</button></div>
@@ -905,7 +909,7 @@ function show(v){
   }else if(location.hash.startsWith("#lifeline")||location.hash.startsWith("#cases")){
     history.replaceState(null,"",location.pathname+location.search);
   }
-  if(v==="settings"){mountPowerCard("powerSlotSettings");mountUpdateCard("updateSlotSettings");loadRet();loadPower();loadNotify();loadThreadHarnesses();loadUpdates();renderAppInfo();refresh()}
+  if(v==="settings"){mountPowerCard("powerSlotSettings");mountUpdateCard("updateSlotSettings");loadRet();loadPower();loadNotify();loadThreadHarnesses();loadUpdates();loadTelemetry();renderAppInfo();refresh()}
   window.scrollTo(0,0);
 }
 $("#settingsBtn").onclick=()=>{if(view==="settings") show(prevView||(setupDone?"dash":"sources")); else show("settings")};
@@ -1065,6 +1069,41 @@ function renderAppInfo(){
   box.innerHTML=`<div class="row"><span class="lbl">Bundle ID</span><span class="det" title="${esc(app.path||"")}">${esc(app.bundle_id||"Unknown")}</span></div>`
     +(app.path?`<div class="row"><span class="lbl">Location</span><span class="det">${esc(app.path)}</span></div>`:"")
     +(st?`<div class="row"><span class="lbl">Version</span><span class="det">v${esc(st.version||"")}${esc(cmt)}</span></div>`:"");
+}
+let telemetryState=null;
+async function loadTelemetry(){
+  const box=$("#telemetryBox"); if(!box) return;
+  try{
+    const j=await api("/v1/telemetry/status");
+    telemetryState=j.status||null;
+    renderTelemetry();
+  }catch(e){
+    box.innerHTML=`<div class="out">${errOut(e)}</div>`;
+  }
+}
+function renderTelemetry(){
+  const box=$("#telemetryBox"); if(!box||!telemetryState) return;
+  const t=telemetryState;
+  box.innerHTML=`
+    <div class="row" style="align-items:center;justify-content:space-between">
+      <div><strong>Anonymous usage stats</strong></div>
+      <button type="button" class="sw" role="switch" aria-checked="${!!t.enabled}" aria-label="Anonymous usage stats" id="telSw" ${t.env_disabled?"disabled":""}></button>
+    </div>
+    ${t.env_disabled?`<div class="row"><span class="det">Disabled via environment variable (<code>DO_NOT_TRACK</code> / <code>LANDLINE_TELEMETRY</code>)</span></div>`:""}
+    <details class="pr-fixed" style="margin-top:8px">
+      <summary>Inspect exact JSON sent</summary>
+      <pre class="mono" style="font-size:11.5px;margin:8px 0 0;padding:10px;background:var(--paper2);border:1px solid var(--rule2);overflow:auto">${esc(JSON.stringify(t.preview||{},null,2))}</pre>
+    </details>`;
+  const sw=$("#telSw");
+  if(sw) sw.onclick=async()=>{
+    const next=!t.enabled;
+    try{
+      const r=await api("/v1/telemetry/config","POST",{enabled:next});
+      telemetryState=r.status||null;
+      renderTelemetry();
+      toast(next?"Anonymous usage stats on":"Anonymous usage stats off");
+    }catch(e){$("#telemetryOut").innerHTML=errOut(e)}
+  };
 }
 let updateState=null;
 let updateOnboardChecked=false;
