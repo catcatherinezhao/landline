@@ -43,11 +43,12 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             build
 
-      - name: Verify Quick Record AppIntents metadata
+      - name: Verify Quick Record AppIntents and Share Extension
         run: |
           python3 - <<'PY'
-          import json, sys, os
-          p = os.path.join(os.environ["RUNNER_TEMP"], "ios-sim/Build/Products/Debug-iphonesimulator/LandlineVoice.app/Metadata.appintents/extract.actionsdata")
+          import json, os, plistlib, sys
+          app = os.path.join(os.environ["RUNNER_TEMP"], "ios-sim/Build/Products/Debug-iphonesimulator/LandlineVoice.app")
+          p = os.path.join(app, "Metadata.appintents/extract.actionsdata")
           data = json.load(open(p))
           rv = data["actions"].get("RecordVoiceIntent", {})
           protos = set(rv.get("systemProtocols", []))
@@ -57,6 +58,18 @@ jobs:
               print("ERROR: RecordVoiceIntent missing protocols:", missing)
               sys.exit(1)
           print("OK: RecordVoiceIntent protocols =", sorted(protos))
+
+          share_plist = os.path.join(app, "PlugIns/LandlineVoiceShare.appex/Info.plist")
+          if not os.path.exists(share_plist):
+              print("ERROR: LandlineVoiceShare.appex missing from PlugIns/")
+              sys.exit(1)
+          with open(share_plist, "rb") as f:
+              sp = plistlib.load(f)
+          ext_id = sp.get("NSExtension", {}).get("NSExtensionPointIdentifier")
+          if ext_id != "com.apple.share-services":
+              print("ERROR: unexpected share extension point:", ext_id)
+              sys.exit(1)
+          print("OK: LandlineVoiceShare.appex embedded (", ext_id, ")")
           PY
 
   testflight-upload:

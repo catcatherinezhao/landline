@@ -81,6 +81,7 @@ API keys are stored securely in macOS Keychain (`voice:key:<provider>`) from the
   - *"Talk to Landline"* (`ListenIntent` — opens Landline with the Deepgram Nova-3 hot mic).
   - *Note on Side Button direct replacement:* Apple's `com.apple.developer.side-button-access.allow` entitlement is region-locked by Apple to Japan only (Mobile Software Competition Act) and is not enabled by default so personal/US builds sign cleanly in Xcode.
 - **Home Screen app icon long-press:** Long-press the Landline icon -> **Listen**.
+- **iOS Share Sheet (`LandlineVoiceShare`):** Tap **Share** in Photos, Voice Memos, Safari, Chrome, Files, Notes, Mail, X, YouTube, or any other iOS app and select **Landline** to send photos, audio (automatically transcribed via your configured STT provider), videos, web links, text, PDFs, or files (with an optional instruction and target picker) straight to `POST /v1/voice/share`. Files are stored locally on your Mac under `~/Library/Application Support/Landline/shared/<YYYY-MM-DD>/` (`0600`) and routed directly into your Landline inbox or selected thread.
 - **Tap-to-latch or press-and-hold mic:** Pre-warmed audio session starts capture immediately; supports both quick 3-second commands and long multi-minute instructions (up to 10+ minutes over WebSocket streaming, with automatic 32 MB multipart upload fallback and offline queue retry if signal drops).
 
 ---
@@ -114,6 +115,7 @@ Landline Voice pairs with your Mac over **Landline's existing public HTTPS addre
 | `GET /v1/voice/targets` | Admin or iPhone Bearer | Resolved `inbox_agent`, detected harnesses, up to 30 active threads across local apps, and connected agents |
 | `GET /v1/voice/stream` | Admin or iPhone Bearer (WebSocket) | Stream 16 kHz mono PCM16 frames through Deepgram Nova-3 with live partial/final captions and instant `commit` dispatch |
 | `POST /v1/voice/dispatch` | Admin or iPhone Bearer | Upload short/long audio (multipart up to 32 MB) or JSON text (Siri) and dispatch fire-and-forget |
+| `POST /v1/voice/share` | Admin or iPhone Bearer | Receive photos, audio (auto-transcribed), videos, links, text, PDFs, and files from the iOS Share Sheet, save locally under `shared/<date>/`, and dispatch to the Landline inbox or chosen thread |
 | `GET /v1/voice/dispatches` | Admin or iPhone Bearer | List recent voice dispatches (newest first) |
 | `POST /v1/voice/dispatches/{id}/correct` | Admin or iPhone Bearer | Edit a transcript, learn word diffs automatically, and optionally re-route |
 | `GET /v1/voice/vocab` | Admin or iPhone Bearer | Inspect learned & manual vocabulary terms, correction rules, and hit stats |

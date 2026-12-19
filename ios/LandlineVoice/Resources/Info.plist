@@ -44,6 +44,8 @@
 	</array>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<key>LLKeychainAccessGroup</key>
+	<string>$(DEVELOPMENT_TEAM).$(LL_BUNDLE_ID).shared</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSAppTransportSecurity</key>

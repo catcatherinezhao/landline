@@ -53,6 +53,7 @@ func (s *Server) voiceRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/v1/voice/targets", s.voiceAuth(s.voiceTargets))
 	mux.HandleFunc("/v1/voice/stream", s.voiceAuth(s.voiceStream))
 	mux.HandleFunc("/v1/voice/dispatch", s.voiceAuth(s.voiceDispatch))
+	mux.HandleFunc("/v1/voice/share", s.voiceAuth(s.voiceShare))
 	mux.HandleFunc("/v1/voice/dispatches", s.voiceAuth(s.voiceDispatches))
 	mux.HandleFunc("/v1/voice/dispatches/", s.voiceAuth(s.voiceDispatchOne))
 	mux.HandleFunc("/v1/voice/vocab", s.voiceAuth(s.voiceVocab))

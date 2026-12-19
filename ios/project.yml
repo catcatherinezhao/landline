@@ -39,6 +39,7 @@ targets:
         CFBundleName: Landline
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LLKeychainAccessGroup: $(DEVELOPMENT_TEAM).$(LL_BUNDLE_ID).shared
         LSRequiresIPhoneOS: true
         ITSAppUsesNonExemptEncryption: false
         INAlternativeAppNames:
@@ -72,6 +73,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(LL_BUNDLE_ID)
         PRODUCT_NAME: LandlineVoice
+        CODE_SIGN_ENTITLEMENTS: LandlineVoice/LandlineVoice.entitlements
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         ASSETCATALOG_COMPILER_GENERATE_ASSET_SYMBOLS: YES
@@ -79,6 +81,9 @@ targets:
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) LANDLINE_APP
     dependencies:
       - target: LandlineVoiceControls
+        embed: true
+        codeSign: true
+      - target: LandlineVoiceShare
         embed: true
         codeSign: true
       - sdk: ActivityKit.framework
@@ -113,12 +118,51 @@ targets:
       - sdk: AppIntents.framework
       - sdk: ActivityKit.framework
 
+  LandlineVoiceShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: LandlineVoiceShare
+      - path: LandlineVoice/Services/KeychainStore.swift
+    info:
+      path: LandlineVoiceShare/Info.plist
+      properties:
+        CFBundleDisplayName: Landline
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LLKeychainAccessGroup: $(DEVELOPMENT_TEAM).$(LL_BUNDLE_ID).shared
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        NSExtension:
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsAttachmentsWithMaxCount: 10
+              NSExtensionActivationSupportsFileWithMaxCount: 10
+              NSExtensionActivationSupportsImageWithMaxCount: 10
+              NSExtensionActivationSupportsMovieWithMaxCount: 5
+              NSExtensionActivationSupportsText: true
+              NSExtensionActivationSupportsWebPageWithMaxCount: 1
+              NSExtensionActivationSupportsWebURLWithMaxCount: 5
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(LL_BUNDLE_ID).share
+        PRODUCT_NAME: LandlineVoiceShare
+        CODE_SIGN_ENTITLEMENTS: LandlineVoiceShare/LandlineVoiceShare.entitlements
+        SKIP_INSTALL: YES
+        APPLICATION_EXTENSION_API_ONLY: YES
+    dependencies:
+      - sdk: SwiftUI.framework
+      - sdk: UniformTypeIdentifiers.framework
+
 schemes:
   LandlineVoice:
     build:
       targets:
         LandlineVoice: all
         LandlineVoiceControls: all
+        LandlineVoiceShare: all
     run:
       config: Debug
     archive:

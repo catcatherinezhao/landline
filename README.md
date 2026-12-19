@@ -45,7 +45,7 @@ Your AI apps can write code, plan trips, and research anything — but they cann
   1. **Existing thread owns the topic** → route to that thread immediately (`thread_send`, delivered right away even if busy).
   2. **Small task** → handle directly inside the Landline inbox thread.
   3. **Big task (multi-day or multiple back-and-forths)** → spawn a dedicated new visible thread (`thread_create`, automatically visible in the app sidebar).
-- **Voice-first iPhone app on TestFlight (works while locked).** Press your Action Button, Lock Screen button/widget, Control Center, Home Screen widget, Back Tap, or Siri to speak short or long prompts — **even without unlocking your iPhone**. Prompts stream over **Deepgram Nova-3**, route to whichever AI app hosts your Landline inbox, and automatically teach the transcription loop your vocabulary via `voice_learn` with zero manual editing.
+- **Voice-first iPhone app + iOS Share Sheet on TestFlight (works while locked).** Press your Action Button, Lock Screen button/widget, Control Center, Home Screen widget, Back Tap, or Siri to speak short or long prompts — **even without unlocking your iPhone**. Tap the iOS **Share** button from any app (Photos, Safari, Voice Memos, Files, X, YouTube, Mail, Notes, WhatsApp) to send photos, audio (auto-transcribed), videos, links, text, PDFs, and files straight to your Landline inbox or any active thread. Prompts stream over **Deepgram Nova-3**, route to whichever AI app hosts your Landline inbox, and automatically teach the transcription loop your vocabulary via `voice_learn` with zero manual editing.
 - **Smart spam filtering.** An optional lightweight decision model screens out login codes, promos, reactions, and group chatter before waking your main agent — and safely auto-archives junk mail (`Send`, `Skip`, or `Skip + Archive`) regardless of attachments.
 - **Per-app permissions, your own rules, and auto-updates.** Every AI app gets its own OAuth/scoped token and Read/Send switches (**Send is off by default**). Plain-text rules (`INSTRUCTIONS.md` and `LEARNINGS.md`) control **Notify only**, **Assist**, or **Act automatically** mode. Both the Mac app and iPhone TestFlight app update automatically.
 - **100% local and open source.** Landline runs on your Mac with zero cloud servers operated by us. Secrets stay in the macOS Keychain.
@@ -147,7 +147,15 @@ Speak a quick 3-second instruction or a 5-minute brain dump from your iPhone —
 
 *(Make sure **Live Activities** are enabled in iOS **Settings → Apps → Landline → Live Activities** and **Settings → Face ID & Passcode → Live Activities** under Allow Access When Locked. If Live Activities are off, Quick Record automatically opens the hot microphone instead of failing silently.)*
 
-### 4. Automatic self-learning transcription loop
+### 4. Share anything from iOS (`Landline` in the Share Sheet)
+
+Tap the standard iOS **Share** button in any app and pick **Landline**:
+
+- **Supports all media types:** Photos (single or multiple), audio/Voice Memos (saved locally AND automatically transcribed via Deepgram Nova-3), videos, web links/URLs, selected text, PDFs, and arbitrary files (up to 10 files, 48 MB each).
+- **Add an instruction & choose a destination:** Optionally type an instruction alongside the shared items, keep **Landline inbox** selected (default) or switch to any active thread or agent, and tap **Send**.
+- **Saved safely on your Mac:** Media files are saved locally under `~/Library/Application Support/Landline/shared/<YYYY-MM-DD>/` (`0600`) and their paths, links, notes, and audio transcripts are delivered directly to your Landline inbox or chosen thread.
+
+### 5. Automatic self-learning transcription loop
 
 - Defaults to **Deepgram Nova-3** (live WebSocket streaming + native `keyterm` biasing; sub-second latency even on 60+ second prompts) with **OpenAI GPT-4o Mini/Transcribe**, **Gemini 2.5 Flash**, and **Apple On-Device** fallbacks.
 - **Zero manual editing required:** When your Landline inbox receives a `USER_PROMPT`, it compares the raw transcript against your active threads, workspaces, and contacts, silently fixes obvious speech-to-text mistakes, and calls `voice_learn(heard, intended, dispatch_id)` so future recordings hear the right word directly from audio.
@@ -202,7 +210,7 @@ Both the macOS app and the iOS companion app stay up to date automatically whene
 | **Gmail & Google Workspace** (Gmail API) | ✅ Supported | ✅ | ✅ (Push & Pull) | ✅ + Labels & Auto-Archive | Recommended email mode; 3-state filter (`Send` / `Skip` / `Skip + Archive`), triage labels (`✅ <Agent>`, `⚠️ Action`) |
 | **Email via IMAP / SMTP** (iCloud, Fastmail, etc.) | ✅ Supported | ✅ | ✅ (IMAP IDLE) | ✅ (SMTP) | Works with any IMAP/SMTP provider or Google OAuth |
 | **WhatsApp** (Linked Device) | ✅ Supported | ✅ | ✅ | ✅ (with approval) | Optional; uses an unofficial linked-device client (off by default) |
-| **iPhone Voice & Siri (`USER_PROMPT`)** | ✅ Supported | ✅ Dispatches & vocab | ✅ Live WS + HTTPS | — | TestFlight app; works while locked (`Quick Record`); auto-learning transcription |
+| **iPhone Voice, Siri & Share Sheet (`USER_PROMPT`)** | ✅ Supported | ✅ Dispatches & vocab | ✅ Live WS + HTTPS | — | TestFlight app; works while locked (`Quick Record`); iOS Share Sheet for photos/audio/video/links/files; auto-learning transcription |
 | **Custom Local Events** (`landline events publish`) | ✅ Supported | ✅ | ✅ | — | Pipe any local script, webhook, or sensor into Landline |
 | **Apple Calendar & Reminders** | 🗓️ Planned | — | — | — | Native macOS EventKit read/schedule events |
 | **Slack / Discord / Telegram / Signal** | 🗓️ Planned | — | — | — | Community contributions welcome |

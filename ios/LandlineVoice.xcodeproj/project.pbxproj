@@ -29,13 +29,17 @@
 		2A9BC8899E16D86EAEBE1213 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0791D741DAB2C6A406F9EE06 /* SettingsView.swift */; };
 		2BE4E94F0554E825302903E0 /* TermsListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27BB8F5F96B9A8E9926D24EE /* TermsListView.swift */; };
 		2D5A62A231C1CB2506D48F9A /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B8590042A836260E2C86878 /* AppDelegate.swift */; };
+		2DA31D148F707DA4C42EB734 /* ShareClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D62EBA892B5E1936910FAC0 /* ShareClient.swift */; };
 		2E4C6E8BCD426156E1F83A54 /* DispatchDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 80B61B03A9A2D983E476FB1B /* DispatchDetailView.swift */; };
 		2EE12663D2785C7CB29D6810 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = E75EC7865E92F5CDC54D0615 /* SceneDelegate.swift */; };
+		32E60B82FA5DD1A6710E8A1D /* ShareExtractor.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF39CDDA48C92AEF09453E89 /* ShareExtractor.swift */; };
+		3379BF4B5B9151F5D5E15F38 /* ShareSheetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F443771A5477D6D950D2A4EA /* ShareSheetView.swift */; };
 		3E7F1384AF1C0A205C3951B9 /* ScanTile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8450077CE387F062A01FA2AF /* ScanTile.swift */; };
 		41DF5FA58AADDD4C30BCF8AB /* TargetsModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 249A1E3CBB9089BEA264DD99 /* TargetsModel.swift */; };
 		44A4003A21B8BB70424C254E /* HarnessBadge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10D25263080A821FB7E225FA /* HarnessBadge.swift */; };
 		45FB7FDD581E57F188A9AB73 /* FlowLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 16C36F77B77DAC3D1AC071D4 /* FlowLayout.swift */; };
 		4AF60E4656111CBA152ECBEE /* BackgroundListenControl.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B5C3655A58CF5A8816012EE /* BackgroundListenControl.swift */; };
+		4D4E0E46AB0D852EEFB0F1DA /* LandlineVoiceShare.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 2FD13277B5076769126AFACF /* LandlineVoiceShare.appex */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		50539FF4196C8CECA67E5424 /* QuickRecordWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A70133072DE1CE4287DDD56 /* QuickRecordWidget.swift */; };
 		5070CD1BA4C87F57C469CD3D /* SectionLabel.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABA5000529AFAF25B6185E65 /* SectionLabel.swift */; };
 		526A8D55649771399019C490 /* WidgetPalette.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05602ECF61689A951DAE8862 /* WidgetPalette.swift */; };
@@ -52,17 +56,20 @@
 		612E0F7341865F77EF3722E3 /* ListenAccessoryWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD56FBAFFD058A0158FE7001 /* ListenAccessoryWidget.swift */; };
 		61DE2E8270F48ECCE61336E9 /* RecordingIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E50457C44550004363986BC /* RecordingIntents.swift */; };
 		6672826BAC4582DAB2F6F2F9 /* ActivityKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 961302E28F499A0A20260DE7 /* ActivityKit.framework */; };
+		67F954ABAD9B336D5BAAFEB7 /* KeychainStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 06B347329418581D7BFCFB1D /* KeychainStore.swift */; };
 		6D89134AAF473CC2FBF48484 /* HistoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D02DDD8256CCD67211D282CC /* HistoryView.swift */; };
 		708031C5867C9947BA1A2C51 /* ActivityKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 961302E28F499A0A20260DE7 /* ActivityKit.framework */; };
 		718F132DA93BA5ECA5E77B80 /* AddTermSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC8A0D51CC8D76E19AC74C14 /* AddTermSheet.swift */; };
 		726847641D40F98AB48B6C5E /* ListenControl.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5F74CF8542C5F56C3FF52B7 /* ListenControl.swift */; };
 		79FF1C81062BFA3125AC1658 /* LevelMeter.swift in Sources */ = {isa = PBXBuildFile; fileRef = F58BF6446C81D698ACB93A08 /* LevelMeter.swift */; };
+		7E84B92261FF47222AA5369D /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0E6A3A22AA9D86F8AEA79F8 /* ShareViewController.swift */; };
 		7EACE7B1F969CC899AEA1C31 /* MicButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0496B1296B52445E4E38CDE7 /* MicButton.swift */; };
 		808CFBA65C6993F89C97A1DB /* VoiceStream.swift in Sources */ = {isa = PBXBuildFile; fileRef = 06580F31D069A18014D325C9 /* VoiceStream.swift */; };
 		84F90AD1CB0E28746A0842AB /* TargetPickerSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68049781EB2C0147FEFE914C /* TargetPickerSheet.swift */; };
 		8645FFF4CBABEEDC3EABE891 /* TargetRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6523110416EA2885A44772AB /* TargetRow.swift */; };
 		8D1269A8FCEED7D1E22893A1 /* RecordingIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E50457C44550004363986BC /* RecordingIntents.swift */; };
 		91188DBDABD870B8BAD39B63 /* ActionCapsule.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3BA494866B0C05D512158D07 /* ActionCapsule.swift */; };
+		923FD1ED5838FA85EB6B5C3B /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 123CD7EFFE387BD818EB76DE /* SwiftUI.framework */; };
 		96585A2B53D7884B1C1D12D1 /* ListenHomeWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2AB05179AEE59886B306276D /* ListenHomeWidget.swift */; };
 		96C70DFA2D95A05DB8C097D7 /* LLFont.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD0A5E9FB5B595FB755707CC /* LLFont.swift */; };
 		971D79D94E70FD4F94F24F60 /* QRScannerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C21FD35781B83B89260B396A /* QRScannerView.swift */; };
@@ -81,6 +88,7 @@
 		CB7AC02EF5DA8858EF72BE19 /* RuleRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2827F5E656E78AB3CA832E9 /* RuleRow.swift */; };
 		D53E1FE4FF530FA21CF33BF6 /* PairedSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15168330E855106FA8DC7391 /* PairedSession.swift */; };
 		D6BB6B417DFCA6D0A4DC79ED /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = E3F45D06EDD53A6403FEFA03 /* Localizable.xcstrings */; };
+		D940CE8AB390A7DA06FA0E1A /* UniformTypeIdentifiers.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BB94CBE5AE0A2EFF97D028ED /* UniformTypeIdentifiers.framework */; };
 		DA6168DF14159D4BC95652A3 /* LandlineVoiceApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6C03683960F15940FB1A7CA /* LandlineVoiceApp.swift */; };
 		DBB7EE8388A56BD25E355CA5 /* PendingDispatchStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 965B3F374A51E696532C3780 /* PendingDispatchStore.swift */; };
 		DDEBEA82F12C50B2A6088711 /* HomeModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4DEC90D9340D0AD932EA2BD1 /* HomeModel.swift */; };
@@ -107,6 +115,13 @@
 			remoteGlobalIDString = 12435B2CC2EFEE5D398A0E99;
 			remoteInfo = LandlineVoiceControls;
 		};
+		E8512D0FF271C338143FD60F /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F451136E3D22918F901EA6DF /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 6FF3DFE4A483BB5788B86338;
+			remoteInfo = LandlineVoiceShare;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -117,6 +132,7 @@
 			dstSubfolderSpec = 13;
 			files = (
 				E353677AF57D2D4D7EA52825 /* LandlineVoiceControls.appex in Embed Foundation Extensions */,
+				4D4E0E46AB0D852EEFB0F1DA /* LandlineVoiceShare.appex in Embed Foundation Extensions */,
 			);
 			name = "Embed Foundation Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -136,6 +152,7 @@
 		0AC09E4EF69EE7093380D1D0 /* GroupStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GroupStyle.swift; sourceTree = "<group>"; };
 		0B8590042A836260E2C86878 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		0C8CB0C57D4AB80CEA7FEC17 /* SwipeRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SwipeRow.swift; sourceTree = "<group>"; };
+		0D62EBA892B5E1936910FAC0 /* ShareClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareClient.swift; sourceTree = "<group>"; };
 		0DDB3550442614E7B3EAF813 /* RecentList.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecentList.swift; sourceTree = "<group>"; };
 		10D25263080A821FB7E225FA /* HarnessBadge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HarnessBadge.swift; sourceTree = "<group>"; };
 		123CD7EFFE387BD818EB76DE /* SwiftUI.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SwiftUI.framework; path = System/Library/Frameworks/SwiftUI.framework; sourceTree = SDKROOT; };
@@ -151,6 +168,7 @@
 		29CF077AFA0BE954DA5A33FA /* TargetPill.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TargetPill.swift; sourceTree = "<group>"; };
 		2A70133072DE1CE4287DDD56 /* QuickRecordWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickRecordWidget.swift; sourceTree = "<group>"; };
 		2AB05179AEE59886B306276D /* ListenHomeWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListenHomeWidget.swift; sourceTree = "<group>"; };
+		2FD13277B5076769126AFACF /* LandlineVoiceShare.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = LandlineVoiceShare.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		3BA494866B0C05D512158D07 /* ActionCapsule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActionCapsule.swift; sourceTree = "<group>"; };
 		3DB80C6E2BAC5A4631F35FAF /* ShortcutGuideView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShortcutGuideView.swift; sourceTree = "<group>"; };
 		3FECC11A7D8E75E083CEF849 /* LLColor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LLColor.swift; sourceTree = "<group>"; };
@@ -170,11 +188,13 @@
 		74DE4304C3499F10971F8394 /* LandlineVoice.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = LandlineVoice.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		775120E647CDE0A4D731D7DD /* Haptics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Haptics.swift; sourceTree = "<group>"; };
 		77883C6AEACD4CF6BFCB8226 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		785C1CEFD2FA978E61B25CCB /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		7DEE37C2DE27D7A71D92D62A /* DashedDivider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DashedDivider.swift; sourceTree = "<group>"; };
 		7E50457C44550004363986BC /* RecordingIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingIntents.swift; sourceTree = "<group>"; };
 		7E51114DBA21597F5A477675 /* SearchField.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchField.swift; sourceTree = "<group>"; };
 		7E9C050C8826A92FA5A99FE9 /* ThreadPill.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThreadPill.swift; sourceTree = "<group>"; };
 		80B61B03A9A2D983E476FB1B /* DispatchDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DispatchDetailView.swift; sourceTree = "<group>"; };
+		8245D29EF443D1A238EE15A7 /* LandlineVoice.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = LandlineVoice.entitlements; sourceTree = "<group>"; };
 		83738E1266FB31BB952AED93 /* RecordingDock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingDock.swift; sourceTree = "<group>"; };
 		8450077CE387F062A01FA2AF /* ScanTile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanTile.swift; sourceTree = "<group>"; };
 		8BB52A0BDCE87D7D783C1E3B /* ReceiptCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReceiptCard.swift; sourceTree = "<group>"; };
@@ -193,15 +213,18 @@
 		B0255CC7F6BF6F2FDC848606 /* FilterPill.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilterPill.swift; sourceTree = "<group>"; };
 		B6C03683960F15940FB1A7CA /* LandlineVoiceApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LandlineVoiceApp.swift; sourceTree = "<group>"; };
 		BAC7BD03FF2E820D09F8E948 /* LLSpace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LLSpace.swift; sourceTree = "<group>"; };
+		BB94CBE5AE0A2EFF97D028ED /* UniformTypeIdentifiers.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = UniformTypeIdentifiers.framework; path = System/Library/Frameworks/UniformTypeIdentifiers.framework; sourceTree = SDKROOT; };
 		BD56FBAFFD058A0158FE7001 /* ListenAccessoryWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListenAccessoryWidget.swift; sourceTree = "<group>"; };
 		BE39060A0F75DFC20B03F209 /* AppState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppState.swift; sourceTree = "<group>"; };
 		C21FD35781B83B89260B396A /* QRScannerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QRScannerView.swift; sourceTree = "<group>"; };
 		C2827F5E656E78AB3CA832E9 /* RuleRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RuleRow.swift; sourceTree = "<group>"; };
+		C2C25988D84383B3D7AB4AB1 /* LandlineVoiceShare.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = LandlineVoiceShare.entitlements; sourceTree = "<group>"; };
 		C52DF08E199018959AA7C91B /* SendToLandlineIntent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SendToLandlineIntent.swift; sourceTree = "<group>"; };
 		CD0A5E9FB5B595FB755707CC /* LLFont.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LLFont.swift; sourceTree = "<group>"; };
 		D02DDD8256CCD67211D282CC /* HistoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryView.swift; sourceTree = "<group>"; };
 		DA2BD6036D2777D8324B57E3 /* ListenIntent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListenIntent.swift; sourceTree = "<group>"; };
 		DC8A0D51CC8D76E19AC74C14 /* AddTermSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AddTermSheet.swift; sourceTree = "<group>"; };
+		E0E6A3A22AA9D86F8AEA79F8 /* ShareViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareViewController.swift; sourceTree = "<group>"; };
 		E12C9FD8ADE5F605E948E6D0 /* TranscriptCanvas.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranscriptCanvas.swift; sourceTree = "<group>"; };
 		E3F45D06EDD53A6403FEFA03 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
 		E6C3A08F7CEE01C1AB86A9A5 /* SettingsRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsRow.swift; sourceTree = "<group>"; };
@@ -211,9 +234,11 @@
 		EB7A4BF3CA032EFFF95EDA0F /* SettingsModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsModel.swift; sourceTree = "<group>"; };
 		EED973F706AC2CC0C1762087 /* RecordingLiveActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingLiveActivity.swift; sourceTree = "<group>"; };
 		F26D115F8637BAF7FD3592B6 /* HomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeView.swift; sourceTree = "<group>"; };
+		F443771A5477D6D950D2A4EA /* ShareSheetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareSheetView.swift; sourceTree = "<group>"; };
 		F58BF6446C81D698ACB93A08 /* LevelMeter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LevelMeter.swift; sourceTree = "<group>"; };
 		F5F74CF8542C5F56C3FF52B7 /* ListenControl.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListenControl.swift; sourceTree = "<group>"; };
 		F800F54357CDA4A5532AD9B3 /* ControlsBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ControlsBundle.swift; sourceTree = "<group>"; };
+		FF39CDDA48C92AEF09453E89 /* ShareExtractor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareExtractor.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -222,6 +247,15 @@
 			buildActionMask = 2147483647;
 			files = (
 				708031C5867C9947BA1A2C51 /* ActivityKit.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D3DBC2E527E17122146C33CA /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				923FD1ED5838FA85EB6B5C3B /* SwiftUI.framework in Frameworks */,
+				D940CE8AB390A7DA06FA0E1A /* UniformTypeIdentifiers.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -253,6 +287,19 @@
 				05602ECF61689A951DAE8862 /* WidgetPalette.swift */,
 			);
 			path = LandlineVoiceControls;
+			sourceTree = "<group>";
+		};
+		0FF5EACAA67BA2A4C08DA7BB /* LandlineVoiceShare */ = {
+			isa = PBXGroup;
+			children = (
+				785C1CEFD2FA978E61B25CCB /* Info.plist */,
+				C2C25988D84383B3D7AB4AB1 /* LandlineVoiceShare.entitlements */,
+				0D62EBA892B5E1936910FAC0 /* ShareClient.swift */,
+				FF39CDDA48C92AEF09453E89 /* ShareExtractor.swift */,
+				F443771A5477D6D950D2A4EA /* ShareSheetView.swift */,
+				E0E6A3A22AA9D86F8AEA79F8 /* ShareViewController.swift */,
+			);
+			path = LandlineVoiceShare;
 			sourceTree = "<group>";
 		};
 		1AF1517147E502146D7D95FB /* App */ = {
@@ -288,6 +335,7 @@
 				FE16B102BAC5C50FFB737A5F /* Intents */,
 				A4CF6D3B583163F3D5368F55 /* Resources */,
 				2E755221B41734BDFC7E9060 /* Services */,
+				8245D29EF443D1A238EE15A7 /* LandlineVoice.entitlements */,
 			);
 			path = LandlineVoice;
 			sourceTree = "<group>";
@@ -324,6 +372,7 @@
 			children = (
 				74DE4304C3499F10971F8394 /* LandlineVoice.app */,
 				57C96CC84924864CCC83EAE8 /* LandlineVoiceControls.appex */,
+				2FD13277B5076769126AFACF /* LandlineVoiceShare.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -441,6 +490,7 @@
 				BDD3B2511B904892357D8011 /* Config */,
 				2BB76FCB9BECD82C50B792A1 /* LandlineVoice */,
 				080D82BCA5040E3FC88AFFE1 /* LandlineVoiceControls */,
+				0FF5EACAA67BA2A4C08DA7BB /* LandlineVoiceShare */,
 				DA8FBE8CF0CB0F40473DCE0B /* Frameworks */,
 				7AA65B7236AC47ECB27ED2E7 /* Products */,
 			);
@@ -462,6 +512,7 @@
 				961302E28F499A0A20260DE7 /* ActivityKit.framework */,
 				410D4A616A02449519BE81D3 /* AppIntents.framework */,
 				123CD7EFFE387BD818EB76DE /* SwiftUI.framework */,
+				BB94CBE5AE0A2EFF97D028ED /* UniformTypeIdentifiers.framework */,
 				8F4FB188E0C0157C1E851980 /* WidgetKit.framework */,
 			);
 			name = Frameworks;
@@ -500,6 +551,24 @@
 			productReference = 57C96CC84924864CCC83EAE8 /* LandlineVoiceControls.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
+		6FF3DFE4A483BB5788B86338 /* LandlineVoiceShare */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = E8F8B8354D64B994DC125F85 /* Build configuration list for PBXNativeTarget "LandlineVoiceShare" */;
+			buildPhases = (
+				01C7F45F26BC68F9705FF684 /* Sources */,
+				D3DBC2E527E17122146C33CA /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = LandlineVoiceShare;
+			packageProductDependencies = (
+			);
+			productName = LandlineVoiceShare;
+			productReference = 2FD13277B5076769126AFACF /* LandlineVoiceShare.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 		8F508915FD1A2A28F92AD63D /* LandlineVoice */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 8E0663B468B2EF1DE33C2626 /* Build configuration list for PBXNativeTarget "LandlineVoice" */;
@@ -513,6 +582,7 @@
 			);
 			dependencies = (
 				C5A4F8B1EE03EF5030AC8EE7 /* PBXTargetDependency */,
+				7AA82087CC36C7751AE67F79 /* PBXTargetDependency */,
 			);
 			name = LandlineVoice;
 			packageProductDependencies = (
@@ -531,6 +601,9 @@
 				LastUpgradeCheck = 1430;
 				TargetAttributes = {
 					12435B2CC2EFEE5D398A0E99 = {
+						ProvisioningStyle = Automatic;
+					};
+					6FF3DFE4A483BB5788B86338 = {
 						ProvisioningStyle = Automatic;
 					};
 					8F508915FD1A2A28F92AD63D = {
@@ -554,6 +627,7 @@
 			targets = (
 				8F508915FD1A2A28F92AD63D /* LandlineVoice */,
 				12435B2CC2EFEE5D398A0E99 /* LandlineVoiceControls */,
+				6FF3DFE4A483BB5788B86338 /* LandlineVoiceShare */,
 			);
 		};
 /* End PBXProject section */
@@ -571,6 +645,18 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
+		01C7F45F26BC68F9705FF684 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				67F954ABAD9B336D5BAAFEB7 /* KeychainStore.swift in Sources */,
+				2DA31D148F707DA4C42EB734 /* ShareClient.swift in Sources */,
+				32E60B82FA5DD1A6710E8A1D /* ShareExtractor.swift in Sources */,
+				3379BF4B5B9151F5D5E15F38 /* ShareSheetView.swift in Sources */,
+				7E84B92261FF47222AA5369D /* ShareViewController.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		20F93AB814EA7A0B0F211E5C /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -670,6 +756,11 @@
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
+		7AA82087CC36C7751AE67F79 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 6FF3DFE4A483BB5788B86338 /* LandlineVoiceShare */;
+			targetProxy = E8512D0FF271C338143FD60F /* PBXContainerItemProxy */;
+		};
 		C5A4F8B1EE03EF5030AC8EE7 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			target = 12435B2CC2EFEE5D398A0E99 /* LandlineVoiceControls */;
@@ -756,6 +847,7 @@
 				ASSETCATALOG_COMPILER_GENERATE_ASSET_SYMBOLS = YES;
 				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = NO;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = LandlineVoice/LandlineVoice.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				INFOPLIST_FILE = LandlineVoice/Resources/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -795,6 +887,7 @@
 				ASSETCATALOG_COMPILER_GENERATE_ASSET_SYMBOLS = YES;
 				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = NO;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = LandlineVoice/LandlineVoice.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				INFOPLIST_FILE = LandlineVoice/Resources/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -821,6 +914,25 @@
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = "$(LL_BUNDLE_ID).controls";
 				PRODUCT_NAME = LandlineVoiceControls;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		7E3377E45BBA041B04E84923 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = LandlineVoiceShare/LandlineVoiceShare.entitlements;
+				INFOPLIST_FILE = LandlineVoiceShare/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(LL_BUNDLE_ID).share";
+				PRODUCT_NAME = LandlineVoiceShare;
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -891,6 +1003,25 @@
 			};
 			name = Release;
 		};
+		FE4E63421F701B1408F72B7F /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = LandlineVoiceShare/LandlineVoiceShare.entitlements;
+				INFOPLIST_FILE = LandlineVoiceShare/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(LL_BUNDLE_ID).share";
+				PRODUCT_NAME = LandlineVoiceShare;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -908,6 +1039,15 @@
 			buildConfigurations = (
 				7C67A953922F5D1E74384207 /* Debug */,
 				43C4DA8C0E4AC70EA9907DDF /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		E8F8B8354D64B994DC125F85 /* Build configuration list for PBXNativeTarget "LandlineVoiceShare" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				7E3377E45BBA041B04E84923 /* Debug */,
+				FE4E63421F701B1408F72B7F /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
