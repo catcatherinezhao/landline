@@ -241,6 +241,7 @@ struct SettingsView: View {
 
     private func isReady(_ kind: ShortcutKind) -> Bool {
         switch kind {
+        case .shareSheet: return UserDefaults.standard.bool(forKey: AppState.shareSetupDoneKey)
         case .siri, .appIcon: return true
         case .actionButton, .lockScreen, .homeWidget, .backTap: return false
         case .controlCenter: return model.controlInstalled

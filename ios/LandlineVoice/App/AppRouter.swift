@@ -24,10 +24,11 @@ enum SettingsRoute: Hashable {
 
 /// The fast entry points, in the order of the Shortcuts group in Settings.
 enum ShortcutKind: String, Hashable, CaseIterable {
-    case actionButton, lockScreen, homeWidget, controlCenter, backTap, siri, appIcon
+    case shareSheet, actionButton, lockScreen, homeWidget, controlCenter, backTap, siri, appIcon
 
     var title: String {
         switch self {
+        case .shareSheet: return "Share Sheet"
         case .actionButton: return "Action Button"
         case .lockScreen: return "Lock Screen"
         case .homeWidget: return "Home Screen Widget"

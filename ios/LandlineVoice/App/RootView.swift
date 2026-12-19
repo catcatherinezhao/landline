@@ -34,6 +34,13 @@ struct RootView: View {
             Button("Replace", role: .destructive) { appState.confirmReplace() }
             Button("Cancel", role: .cancel) { appState.replaceRequest = nil }
         }
+        .sheet(isPresented: $appState.showShareSetup, onDismiss: { appState.finishShareSetup() }) {
+            NavigationStack {
+                ShortcutGuideView(kind: .shareSheet) {
+                    appState.finishShareSetup()
+                }
+            }
+        }
     }
 
     private var replaceBinding: Binding<Bool> {

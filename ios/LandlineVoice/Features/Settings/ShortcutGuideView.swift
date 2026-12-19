@@ -5,15 +5,51 @@ import AppIntents
 struct ShortcutGuideView: View {
     let kind: ShortcutKind
     var isReady = false
+    var onDone: (() -> Void)? = nil
 
     @Environment(\.openURL) private var openURL
     @Environment(\.colorScheme) private var scheme
     @State private var tipVisible = true
+    @State private var shareReady = UserDefaults.standard.bool(forKey: AppState.shareSetupDoneKey)
+
+    private static let shareSetupURL = URL(string: "https://github.com/darkshadoww/landline")!
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 switch kind {
+                case .shareSheet:
+                    if isReady || shareReady {
+                        HStack(spacing: 6) {
+                            Image(systemName: "checkmark").font(.system(size: 12, weight: .bold))
+                            Text("Pinned").llFont(.pill)
+                        }
+                        .foregroundStyle(LLColor.greenText)
+                        .padding(.leading, 4)
+                    }
+                    steps(["Tap Open Share Sheet below.",
+                           "Scroll the app row right, tap More, then tap Edit.",
+                           "Tap + next to Landline and drag it to the top of Favorites.",
+                           "Tap Done twice."])
+                    ShareLink(item: Self.shareSetupURL, label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "square.and.arrow.up")
+                                .font(.system(size: 16, weight: .bold))
+                            Text("Open Share Sheet")
+                                .llFont(.button)
+                        }
+                        .foregroundStyle(LLColor.onAmber)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 56)
+                        .background(AmberSurface(shape: Capsule()))
+                        .contentShape(Capsule())
+                    })
+                    .buttonStyle(PressScaleStyle(scale: 0.97))
+                    ActionCapsule(onDone != nil ? "Done" : "Mark Done", style: .ink) {
+                        UserDefaults.standard.set(true, forKey: AppState.shareSetupDoneKey)
+                        shareReady = true
+                        onDone?()
+                    }
                 case .actionButton:
                     steps(["Open Settings, then Action Button.",
                            "Swipe to Controls, then tap the control picker.",

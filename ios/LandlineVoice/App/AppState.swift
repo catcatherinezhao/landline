@@ -25,6 +25,10 @@ final class AppState {
     var replaceRequest: PairRequest?
     /// Shown on Pairing after the server rejected the token.
     var pairingNotice: LandlineError?
+    /// Shown once right after pairing so the user can pin Landline in the iOS Share Sheet.
+    var showShareSetup = false
+
+    static let shareSetupDoneKey = "landline.share_setup_done"
 
     init() {
         if let pairing = KeychainStore.load() {
@@ -61,6 +65,14 @@ final class AppState {
         pendingPair = nil
         path = NavigationPath()
         session = makeSession(pairing)
+        if !UserDefaults.standard.bool(forKey: Self.shareSetupDoneKey) {
+            showShareSetup = true
+        }
+    }
+
+    func finishShareSetup() {
+        UserDefaults.standard.set(true, forKey: Self.shareSetupDoneKey)
+        showShareSetup = false
     }
 
     func unpair() {
