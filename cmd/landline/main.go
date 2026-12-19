@@ -42,6 +42,7 @@ import (
 	"github.com/delty/landline/internal/osx"
 	"github.com/delty/landline/internal/store"
 	"github.com/delty/landline/internal/updater"
+	"github.com/delty/landline/internal/voice"
 	"github.com/delty/landline/internal/wa"
 	"github.com/delty/landline/internal/webhook"
 	"github.com/delty/landline/web"
@@ -307,7 +308,15 @@ func serve() {
 		case "imessage":
 			go (&imsg.Source{S: s, Publish: p.Publish}).Run(stop)
 		case "calls":
-			go (&calls.Source{S: s, Publish: p.Publish}).Run(stop)
+			vmgr := voice.NewManager(s)
+			go (&calls.Source{
+				S:       s,
+				Publish: p.Publish,
+				History: p.StoreHistory,
+				TranscribeAudio: func(audioPath string) string {
+					return transcribeVoicemailAudio(vmgr, audioPath)
+				},
+			}).Run(stop)
 		case "whatsapp":
 			if client != nil {
 				go client.Run(stop)
@@ -1756,4 +1765,58 @@ func main() {
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(2)
 	}
+}
+
+// transcribeVoicemailAudio converts macOS carrier voicemail audio (.amr/.caf) to m4a if needed
+// and transcribes it using Landline's configured STT provider when Apple has no transcript yet.
+func transcribeVoicemailAudio(vmgr *voice.Manager, audioPath string) string {
+	cfg := vmgr.Config()
+	eff := voice.EffectiveProvider(cfg.Provider)
+	if eff == "" || eff == "apple-on-device" {
+		return ""
+	}
+	readPath := audioPath
+	mimeType := "audio/mp4"
+	ext := strings.ToLower(filepath.Ext(audioPath))
+	switch ext {
+	case ".amr", ".caf", ".mov":
+		tmp, err := os.CreateTemp("", "landline-vm-*.m4a")
+		if err != nil {
+			return ""
+		}
+		tmpPath := tmp.Name()
+		tmp.Close()
+		defer os.Remove(tmpPath)
+		cctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		err = exec.CommandContext(cctx, "/usr/bin/afconvert", "-f", "m4af", "-d", "aac", audioPath, tmpPath).Run()
+		cancel()
+		if err != nil {
+			return ""
+		}
+		readPath = tmpPath
+	case ".wav":
+		mimeType = "audio/wav"
+	case ".mp3":
+		mimeType = "audio/mpeg"
+	}
+	data, err := os.ReadFile(readPath)
+	if err != nil || len(data) == 0 || len(data) > 24<<20 {
+		return ""
+	}
+	vocab := vmgr.Vocab()
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	txt, _, _, err := voice.Transcribe(ctx, voice.TranscribeRequest{
+		Provider:    cfg.Provider,
+		Audio:       data,
+		Filename:    filepath.Base(readPath),
+		MimeType:    mimeType,
+		Terms:       vmgr.TermStrings(80),
+		Corrections: vocab.Corrections,
+	})
+	if err != nil || strings.TrimSpace(txt) == "" {
+		return ""
+	}
+	cleaned, _ := vmgr.ApplyCorrections(txt)
+	return strings.TrimSpace(cleaned)
 }

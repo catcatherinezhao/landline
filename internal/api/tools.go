@@ -855,23 +855,30 @@ func (s *Server) baseTools() []toolBase {
 				return s.contactCreate(a, asStr(args["name"]), asList(args["phones"]), asList(args["emails"]))
 			}},
 
-		{"calls_recent", "List the user's recent phone and FaceTime calls, newest first. Calls made on the iPhone can arrive some minutes late." + untrusted,
-			obj(map[string]any{"since": str("Optional: start time, e.g. 24h or 2026-11-01"), "direction": str("Optional: in, out or missed"), "limit": num("Maximum calls, default 20")}), true, "calls:read",
+		{"calls_recent", "List the user's recent phone calls, FaceTime calls, and voicemails, newest first. Pass direction=\"voicemail\" to list only voicemails. Calls and voicemails from the iPhone can arrive some minutes late." + untrusted,
+			obj(map[string]any{"since": str("Optional: start time, e.g. 24h or 2026-11-01"), "direction": str("Optional: in, out, missed, or voicemail"), "limit": num("Maximum calls or voicemails, default 20")}), true, "calls:read",
 			func(a *store.Agent, args map[string]any) (any, error) {
 				since, err := asTime(args["since"])
 				if err != nil {
 					return nil, err
 				}
 				dir := asStr(args["direction"])
-				if dir != "" && dir != "in" && dir != "out" && dir != "missed" {
-					return nil, fmt.Errorf("direction must be in, out or missed")
+				if dir != "" && dir != "in" && dir != "out" && dir != "missed" && dir != "voicemail" {
+					return nil, fmt.Errorf("direction must be in, out, missed or voicemail")
 				}
 				limit := limitOf(args, 20, 200)
 				evs, err := calls.Recent(since, dir, limit)
 				if err != nil {
 					return nil, err
 				}
-				return map[string]any{"calls": s.visible(a, evs), "truncated": len(evs) >= limit}, nil
+				resp := map[string]any{"calls": s.visible(a, evs), "truncated": len(evs) >= limit}
+				if vmInfo, verr := calls.InspectVoicemail(); verr == nil {
+					resp["voicemail_count"] = vmInfo.Count
+					if vmInfo.SyncState != "ok" {
+						resp["voicemail_sync"] = vmInfo
+					}
+				}
+				return resp, nil
 			}},
 		{"send_status", "Check what happened to a send of message_send or email_send. States: pending, accepted (handed over and confirmed), uncertain (do not retry; ask the user), failed, refused, revoked. Pass revoke: true to take the send back: a pending send is cancelled, and an accepted WhatsApp message is deleted for everyone when this Landline supports it. A text or an email that left the Mac cannot be taken back: the answer is 409 not_revocable with the reason.",
 			obj(map[string]any{"id": str("The send id"), "revoke": flag("Optional: true takes the send back")}, "id"), false, "",

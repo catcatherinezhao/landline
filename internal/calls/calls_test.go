@@ -6,7 +6,10 @@ package calls
 
 import (
 	"database/sql"
+	"encoding/hex"
 	"errors"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -347,5 +350,151 @@ func TestAsyncVoicemailTranscriptPublishedAndHealthPreservesVMErr(t *testing.T) 
 	}
 	if got := s.healthDetail("schema error"); !strings.Contains(got, "voicemail is not read: schema error") {
 		t.Errorf("healthDetail lost vm error: %q", got)
+	}
+}
+
+func TestVoicemailDirectionFilterRichFormatsAndSyncDiagnostics(t *testing.T) {
+	db := setup(t)
+	fullVMSchema := `
+		CREATE TABLE ZSTOREDMESSAGE(
+			Z_PK INTEGER PRIMARY KEY AUTOINCREMENT,
+			ZFROM TEXT, ZDATECREATED REAL, ZDATEDELETED REAL, ZDURATION REAL,
+			ZTRANSCRIPT BLOB, ZTRANSCRIPTDATA BLOB, ZSUMMARYDATA BLOB,
+			ZPROVIDER TEXT, ZRECORDUUID BLOB, ZFILETYPE TEXT, ZTRANSCRIPTTYPE TEXT,
+			ZMESSAGETYPE INTEGER, ZISREAD INTEGER
+		);
+		CREATE TABLE ANSCKEVENT(
+			Z_PK INTEGER PRIMARY KEY AUTOINCREMENT,
+			ZSUCCEEDED INTEGER, ZERRORCODE INTEGER, ZERRORDOMAIN TEXT, ZENDEDAT REAL
+		);`
+	vdb := makeDB(t, "LANDLINE_VOICEMAIL_DB", fullVMSchema)
+	vmPath := VoicemailPath()
+	storeDir := filepath.Dir(vmPath)
+
+	// 1. Test ANSCKEVENT CloudKit error 134400 detection when store is empty.
+	nowEpoch := float64(time.Now().Unix() - epoch)
+	if _, err := vdb.Exec(`INSERT INTO ANSCKEVENT(ZSUCCEEDED,ZERRORCODE,ZERRORDOMAIN,ZENDEDAT) VALUES(0,134400,'NSCocoaErrorDomain',?)`, nowEpoch); err != nil {
+		t.Fatal(err)
+	}
+	info, err := InspectVoicemail()
+	if err != nil || !info.Present || info.SyncState != "icloud_disabled" || info.ErrorCode != 134400 || !strings.Contains(info.Fix, "Phone & FaceTime") {
+		t.Fatalf("InspectVoicemail icloud_disabled: %+v err=%v", info, err)
+	}
+
+	// 2. Test binary plist in ZTRANSCRIPTDATA + summary in ZSUMMARYDATA + Assets/<XX>/<UUID>.amr.
+	uuidBytes, _ := hex.DecodeString("9A22475AFC5655E0BFBDE1A1B6AEB0FB")
+	assetsDir := filepath.Join(storeDir, "Assets", "9A")
+	if err := os.MkdirAll(assetsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	audioPath := filepath.Join(assetsDir, "9A22475A-FC56-55E0-BFBD-E1A1B6AEB0FB.amr")
+	if err := os.WriteFile(audioPath, []byte("fake-amr-bytes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("/usr/bin/plutil", "-convert", "binary1", "-o", "-", "-")
+	cmd.Stdin = strings.NewReader(`{"$archiver":"NSKeyedArchiver","$objects":["$null","SFTranscription","Hi this is Dr Patel confirming your Thursday appointment"]}`)
+	bplist, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("plutil failed: %v", err)
+	}
+	at1 := time.Date(2026, 12, 18, 15, 0, 0, 0, time.UTC)
+	if _, err := vdb.Exec(`INSERT INTO ZSTOREDMESSAGE(ZFROM,ZDATECREATED,ZDATEDELETED,ZDURATION,ZTRANSCRIPT,ZTRANSCRIPTDATA,ZSUMMARYDATA,ZPROVIDER,ZRECORDUUID,ZFILETYPE,ZTRANSCRIPTTYPE,ZMESSAGETYPE,ZISREAD)
+		VALUES(?,?,?,?,NULL,?,?,?,?,?,?,?,?)`,
+		"+16505550201", float64(at1.Unix()-epoch), nil, 32.0, bplist, []byte(`{"summary":"Dr Patel confirming Thursday appointment"}`),
+		"com.apple.Telephony", uuidBytes, "org.3gpp.adaptive-multi-rate-audio", "transcript", 1, 0); err != nil {
+		t.Fatal(err)
+	}
+
+	// 3. Test external Assets/<XX>/<UUID>.transcript file (JSON segments) when inline transcript is NULL.
+	uuid2Bytes, _ := hex.DecodeString("6D871F085F8C4410BC41E994AF5456F3")
+	assetsDir2 := filepath.Join(storeDir, "Assets", "6D")
+	if err := os.MkdirAll(assetsDir2, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	trPath2 := filepath.Join(assetsDir2, "6D871F08-5F8C-4410-BC41-E994AF5456F3.transcript")
+	if err := os.WriteFile(trPath2, []byte(`{"segments":[{"substring":"Package"},{"substring":"arriving"},{"substring":"at"},{"substring":"noon"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	at2 := at1.Add(10 * time.Minute)
+	if _, err := vdb.Exec(`INSERT INTO ZSTOREDMESSAGE(ZFROM,ZDATECREATED,ZDATEDELETED,ZDURATION,ZTRANSCRIPT,ZTRANSCRIPTDATA,ZSUMMARYDATA,ZPROVIDER,ZRECORDUUID,ZFILETYPE,ZTRANSCRIPTTYPE,ZMESSAGETYPE,ZISREAD)
+		VALUES(?,?,?,?,NULL,NULL,NULL,?,?,?,?,?,?)`,
+		"+16505550202", float64(at2.Unix()-epoch), nil, 14.0, "com.apple.Telephony", uuid2Bytes, "amr", "transcript", 1, 1); err != nil {
+		t.Fatal(err)
+	}
+
+	// 4. Test direction="voicemail" merges CallHistory ZHASMESSAGE=1 without duplicating same caller/time.
+	addCall(t, db, call{addr: "+16505550201", hasMsg: 1, at: at1.Add(30 * time.Second)}) // dup of vm1 -> deduped
+	addCall(t, db, call{addr: "+16505550203", hasMsg: 1, at: at1.Add(20 * time.Minute)}) // distinct -> included
+	addCall(t, db, call{addr: "+16505550204", hasMsg: 0, at: at1.Add(25 * time.Minute)}) // plain missed -> excluded
+
+	vms, err := Recent(time.Time{}, "voicemail", 20)
+	if err != nil || len(vms) != 3 {
+		t.Fatalf("Recent(voicemail): want 3, got %d (err=%v): %+v", len(vms), err, vms)
+	}
+	if vms[0].Actor != "+16505550203" {
+		t.Fatalf("expected newest CallHistory voicemail first, got %+v", vms[0])
+	}
+	if vms[1].Text != "Package arriving at noon" || vms[1].Meta["transcript"] != "1" {
+		t.Fatalf("expected external .transcript segments, got %+v", vms[1])
+	}
+	if vms[2].Text != "Hi this is Dr Patel confirming your Thursday appointment" ||
+		vms[2].Meta["summary"] != "Dr Patel confirming Thursday appointment" ||
+		vms[2].Meta["audio_path"] != audioPath ||
+		vms[2].Meta["is_read"] != "0" {
+		t.Fatalf("expected bplist transcript + summary + audio_path, got %+v", vms[2])
+	}
+}
+
+func TestVoicemailSTTFallbackAndBackfillProtection(t *testing.T) {
+	setup(t)
+	vdb := makeDB(t, "LANDLINE_VOICEMAIL_DB", vmSchema)
+	storeDir := filepath.Dir(VoicemailPath())
+
+	s, cap := source(t)
+	var hist []store.Event
+	s.History = func(e *store.Event) (bool, error) {
+		hist = append(hist, *e)
+		return true, nil
+	}
+	s.TranscribeAudio = func(audioPath string) string {
+		if strings.HasSuffix(audioPath, ".amr") {
+			return "Transcribed from carrier AMR audio"
+		}
+		return ""
+	}
+	// First run on empty store sets cursor = 0.
+	if err := s.syncVoicemail(); err != nil || s.S.Get("voicemail.cursor") != "0" {
+		t.Fatalf("empty init: err=%v cursor=%q", err, s.S.Get("voicemail.cursor"))
+	}
+
+	// Simulate iCloud backfill: 11 old voicemails (>48h ago) + 1 fresh voicemail without Apple transcript (with .amr on disk).
+	oldBase := time.Now().Add(-72 * time.Hour)
+	for i := 0; i < 11; i++ {
+		addVoicemail(t, vdb, "+16505550300", oldBase.Add(time.Duration(i)*time.Minute), "old synced voicemail", false)
+	}
+	freshUUID, _ := hex.DecodeString("11223344556677889900AABBCCDDEEFF")
+	assetsDir := filepath.Join(storeDir, "Assets", "11")
+	if err := os.MkdirAll(assetsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(assetsDir, "11223344-5566-7788-9900-AABBCCDDEEFF.amr"), []byte("amr"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := vdb.Exec(`INSERT INTO ZSTOREDMESSAGE(ZFROM,ZDATECREATED,ZDATEDELETED,ZDURATION,ZTRANSCRIPT,ZPROVIDER,ZRECORDUUID) VALUES(?,?,?,?,NULL,?,?)`,
+		"+16505550399", float64(time.Now().Add(-5*time.Minute).Unix()-epoch), nil, 18.0, "com.apple.Telephony", freshUUID); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.syncVoicemail(); err != nil {
+		t.Fatal(err)
+	}
+	if len(hist) != 11 {
+		t.Fatalf("want 11 old backfill voicemails routed to History, got %d", len(hist))
+	}
+	if len(cap.evs) != 1 {
+		t.Fatalf("want only 1 recent voicemail published live, got %d: %+v", len(cap.evs), cap.evs)
+	}
+	if cap.evs[0].Text != "Transcribed from carrier AMR audio" || cap.evs[0].Meta["transcript_source"] != "stt" {
+		t.Fatalf("expected STT fallback transcript, got %+v", cap.evs[0])
 	}
 }
