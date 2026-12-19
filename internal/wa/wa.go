@@ -120,7 +120,8 @@ func New(home string, publish func(*store.Event) (bool, error), log func(level, 
 func (c *Client) attach(dev *wastore.Device) {
 	cli := whatsmeow.NewClient(dev, wlog{c})
 	// WhatsApp sends a new linked device the recent chats. They are downloaded and saved as history (handle).
-	cli.SynchronousAck = true // ack a message only after it is saved, so a crash loses nothing
+	cli.SynchronousAck = true      // ack a message only after it is saved, so a crash loses nothing
+	cli.SendReportingTokens = true // required by WhatsApp for group delivery when a @bot participant (e.g. Meta AI) is present
 	cli.AddEventHandlerWithSuccessStatus(c.handle)
 	c.mu.Lock()
 	c.cli = cli

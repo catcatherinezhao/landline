@@ -359,3 +359,20 @@ func TestFatalStatesNotClobberedGroupEditMentionAndOwnSeenEviction(t *testing.T)
 		t.Fatal("ownSeen was not evicted alongside receipts")
 	}
 }
+
+func TestAttachEnablesSendReportingTokens(t *testing.T) {
+	c, err := New(t.TempDir(), (&captured{}).publish, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+
+	if !c.client().SendReportingTokens {
+		t.Fatal("SendReportingTokens must be true after New so groups with @bot participants deliver")
+	}
+
+	c.reset()
+	if !c.client().SendReportingTokens {
+		t.Fatal("SendReportingTokens must remain true after reset")
+	}
+}
