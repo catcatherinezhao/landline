@@ -54,6 +54,9 @@ targets:
           - UIApplicationShortcutItemType: listen
             UIApplicationShortcutItemTitle: Listen
             UIApplicationShortcutItemIconSymbolName: mic.fill
+          - UIApplicationShortcutItemType: type
+            UIApplicationShortcutItemTitle: Type
+            UIApplicationShortcutItemIconSymbolName: keyboard
         UIBackgroundModes:
           - audio
         NSSupportsLiveActivities: true
@@ -95,6 +98,7 @@ targets:
       - path: LandlineVoiceControls
       # Shared with the app. The app target sets LANDLINE_APP, so the intents do their work only there.
       - path: LandlineVoice/Intents/ListenIntent.swift
+      - path: LandlineVoice/Intents/TypeIntent.swift
       - path: LandlineVoice/Intents/RecordingIntents.swift
       - path: LandlineVoice/Intents/RecordingActivityAttributes.swift
     info:

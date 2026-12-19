@@ -1,10 +1,12 @@
 import SwiftUI
 
-/// The dock. Idle shows the mic. Recording shows the level meter plus Cancel and Route.
-/// The amber mic disc becomes the Route capsule, so the thumb position does not move.
+/// The dock. Idle shows the mic plus a quiet Type button. Recording shows the level meter,
+/// an inline text input (typing immediately stops and discards voice), and Cancel/Route.
+/// Typing mode keeps the same composer focused with Cancel and Send.
 struct RecordingDock: View {
-    let model: HomeModel
+    @Bindable var model: HomeModel
     let namespace: Namespace.ID
+    var composerFocused: FocusState<Bool>.Binding
 
     @Environment(\.llMetrics) private var metrics
 
@@ -14,12 +16,39 @@ struct RecordingDock: View {
                 MeterRow(model: model)
                     .transition(.opacity)
             }
-            if model.phase == .latched {
+            if model.phase == .latched || model.phase == .typing {
+                composerField
+                    .padding(.horizontal, metrics.screenMargin)
+                    .padding(.top, model.phase == .typing ? 12 : 6)
+
                 HStack(spacing: 12) {
-                    ActionCapsule("Cancel", style: .outline, height: metrics.actionHeight) { model.cancel() }
-                        .frame(width: metrics.cancelWidth)
-                        .transition(.opacity.combined(with: .scale(scale: 0.9)))
-                    ActionCapsule("Route", systemImage: "arrow.up", style: .amber, height: metrics.actionHeight, namespace: namespace) { model.route() }
+                    ActionCapsule("Cancel", style: .outline, height: metrics.actionHeight) {
+                        composerFocused.wrappedValue = false
+                        model.cancel()
+                    }
+                    .frame(width: metrics.cancelWidth)
+                    .disabled(model.isSendingTyped)
+                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
+
+                    if model.phase == .typing {
+                        ActionCapsule(
+                            "Send",
+                            systemImage: "arrow.up",
+                            style: .amber,
+                            height: metrics.actionHeight,
+                            isLoading: model.isSendingTyped,
+                            namespace: namespace
+                        ) {
+                            composerFocused.wrappedValue = false
+                            model.sendTyped()
+                        }
+                        .disabled(!model.canSendTyped)
+                    } else {
+                        ActionCapsule("Route", systemImage: "arrow.up", style: .amber, height: metrics.actionHeight, namespace: namespace) {
+                            composerFocused.wrappedValue = false
+                            model.route()
+                        }
+                    }
                 }
                 .padding(.horizontal, metrics.screenMargin)
                 .padding(.top, 10)
@@ -39,6 +68,12 @@ struct RecordingDock: View {
                         onUp: { model.micUp($0) },
                         onDrag: { model.micDrag($0) }
                     )
+                    if model.phase == .idle {
+                        typeButton
+                            .frame(maxWidth: .infinity, alignment: .trailing)
+                            .padding(.trailing, metrics.screenMargin + 4)
+                            .transition(.opacity)
+                    }
                 }
                 .frame(maxWidth: .infinity)
                 .frame(height: metrics.dockHeight)
@@ -46,9 +81,54 @@ struct RecordingDock: View {
         }
     }
 
+    private var composerField: some View {
+        TextField(
+            model.phase == .latched ? "Type instead..." : "Type a prompt...",
+            text: $model.typedText,
+            axis: .vertical
+        )
+        .llFont(.row)
+        .foregroundStyle(LLColor.ink)
+        .tint(LLColor.amber)
+        .lineLimit(1...6)
+        .focused(composerFocused)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(LLColor.panel)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(composerFocused.wrappedValue ? LLColor.amber : LLColor.rule2, lineWidth: 1)
+                )
+        )
+        .onChange(of: model.typedText) { _, _ in
+            model.handleTypedTextChanged()
+        }
+    }
+
+    private var typeButton: some View {
+        Button {
+            model.startTyping()
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(60))
+                composerFocused.wrappedValue = true
+            }
+        } label: {
+            Image(systemName: "keyboard")
+                .font(.system(size: 18, weight: .medium))
+                .foregroundStyle(LLColor.ink2)
+                .frame(width: 52, height: 52)
+                .background(Circle().fill(LLColor.panel))
+                .overlay(Circle().strokeBorder(LLColor.rule2, lineWidth: 1))
+        }
+        .buttonStyle(PressScaleStyle())
+        .accessibilityLabel("Type prompt")
+    }
+
     private var micPhase: MicButton.Phase {
         switch model.phase {
-        case .idle, .latched: return .idle
+        case .idle, .latched, .typing: return .idle
         case .arming: return .pressed
         case .holding: return .holding
         case .committing: return .busy

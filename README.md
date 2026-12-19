@@ -141,8 +141,8 @@ Speak a quick 3-second instruction or a 5-minute brain dump from your iPhone —
 - **Action Button (fastest, works in your pocket while locked):** **Settings → Action Button → Controls → Landline → Quick Record**. Press once to feel a haptic tick and start recording; press again (or tap **Route** on the Lock Screen Live Activity) to send.
 - **Lock Screen corner button (no unlock):** Touch and hold the Lock Screen → **Customize** → replace a corner button with **Landline → Quick Record**.
 - **Lock Screen circular widget (no unlock):** Touch and hold the Lock Screen → **Customize** → tap the widget row → add **Landline → Quick Record**.
-- **Control Center (locked or unlocked):** Swipe down → **Add a Control** → **Landline → Quick Record** or **Listen**.
-- **Home Screen widgets:** Add **Quick Record** (records in the Dynamic Island without leaving the Home Screen) or **Listen** (opens the app with the mic already hot).
+- **Control Center (locked or unlocked):** Swipe down → **Add a Control** → **Landline → Quick Record**, **Listen**, or **Type**.
+- **Home Screen & Lock Screen widgets:** Add **Quick Record** (records in the Dynamic Island without leaving the Home Screen), **Listen** (opens the app with the mic already hot plus an inline text box where typing immediately stops/discards voice), or **Type** (opens directly into the focused typing composer with no voice capture).
 - **Back Tap & Siri:** Bind Double/Triple Back Tap in Accessibility to **Quick Record**, or say *"Tell Landline"*, *"Send to Landline"*, or *"Talk to Landline"* hands-free (including on AirPods).
 
 *(Make sure **Live Activities** are enabled in iOS **Settings → Apps → Landline → Live Activities** and **Settings → Face ID & Passcode → Live Activities** under Allow Access When Locked. If Live Activities are off, Quick Record automatically opens the hot microphone instead of failing silently.)*

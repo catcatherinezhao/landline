@@ -73,8 +73,9 @@ API keys are stored securely in macOS Keychain (`voice:key:<provider>`) from the
 - **Action Button, Lock Screen corner button, & Control Center (`Quick Record`, iOS 18+):** Conforms to both Apple's `LiveActivityIntent` (`SessionStarting`) and `AudioRecordingIntent` with `authenticationPolicy = .alwaysAllowed` and an `ActivityKit` **Live Activity**. Press once **even while your iPhone is locked (no unlock needed)** to feel a haptic tick and start Deepgram Nova-3 recording with live captions on the Lock Screen and Dynamic Island; press again (or tap **Route** on the Live Activity) to dispatch to your Landline inbox without opening the app.
 - **Home Screen & Lock Screen widgets:**
   - **Quick Record widget (`.accessoryCircular` on Lock Screen + `.systemSmall` on Home Screen, iOS 18+):** Interactive `Button(intent: RecordVoiceIntent())` that records in the background without unlocking or leaving the screen (with automatic fallback to the hot mic if Live Activities are off).
-  - **Listen widget (`.accessoryCircular` on Lock Screen + `.systemSmall` on Home Screen):** Tap to open `landline://listen` with the Deepgram Nova-3 mic already hot.
-- **Control Center (`Listen` and `Quick Record`):** Swipe down and tap either control.
+  - **Listen widget (`.accessoryCircular` on Lock Screen + `.systemSmall` on Home Screen):** Tap to open `landline://listen` with the Deepgram Nova-3 mic already hot plus an inline text box (typing immediately stops and discards voice so only your typed text is sent).
+  - **Type widget (`.accessoryCircular` on Lock Screen + `.systemSmall` on Home Screen):** Tap to open `landline://type` straight into the focused typing composer with zero microphone capture.
+- **Control Center (`Listen`, `Type`, and `Quick Record`):** Swipe down and tap any control.
 - **Back Tap:** Bind double-tap or triple-tap on the back of your iPhone (Settings -> Accessibility -> Touch -> Back Tap) to the `Quick Record` or `Listen` Shortcut.
 - **Siri App Intents (hands-free & AirPods):**
   - *"Tell Landline"* / *"Send to Landline"* (`SendToLandlineIntent` — works locked without opening the app; Siri asks what to send and delivers to your Landline inbox).

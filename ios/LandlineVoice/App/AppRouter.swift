@@ -3,6 +3,7 @@ import Foundation
 /// One action from a system entry point: deep link, quick action, Siri, control or widget.
 enum EntryAction: Equatable {
     case listen
+    case type
     case pair(url: String, code: String)
 }
 
@@ -46,6 +47,7 @@ final class AppRouter {
 
     static let scheme = "landline"
     static let listenShortcutType = "listen"
+    static let typeShortcutType = "type"
 
     private weak var state: AppState?
     private var ready = false
@@ -80,10 +82,14 @@ final class AppRouter {
     }
 
     func handle(shortcutType: String) {
-        if shortcutType == Self.listenShortcutType { handle(.listen) }
+        switch shortcutType {
+        case Self.listenShortcutType: handle(.listen)
+        case Self.typeShortcutType: handle(.type)
+        default: break
+        }
     }
 
-    /// `landline://listen` and `landline://pair?url=<url>&code=<6 digits>`.
+    /// `landline://listen`, `landline://type`, and `landline://pair?url=<url>&code=<6 digits>`.
     /// Other hosts, such as `landline://home` from the Live Activity, open the app with no action.
     static func parse(_ url: URL) -> EntryAction? {
         guard url.scheme?.lowercased() == scheme,
@@ -92,6 +98,8 @@ final class AppRouter {
         switch command {
         case "listen":
             return .listen
+        case "type":
+            return .type
         case "pair":
             let items = parts.queryItems ?? []
             let server = items.first { $0.name == "url" }?.value ?? ""

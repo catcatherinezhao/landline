@@ -17,6 +17,8 @@ final class AppState {
     var path = NavigationPath()
     /// A `listen` entry action that Home has not started yet.
     var pendingListen = false
+    /// A `type` entry action that Home has not started yet.
+    var pendingType = false
     /// A pairing deep link that Pairing has not used yet.
     var pendingPair: PairRequest?
     /// A pairing deep link that arrived while the device is paired. It needs one confirmation.
@@ -36,7 +38,13 @@ final class AppState {
             // Not paired: show Pairing and drop the action.
             guard session != nil else { return }
             path = NavigationPath()
+            pendingType = false
             pendingListen = true
+        case .type:
+            guard session != nil else { return }
+            path = NavigationPath()
+            pendingListen = false
+            pendingType = true
         case .pair(let url, let code):
             let request = PairRequest(url: url, code: code)
             if session != nil {
@@ -61,6 +69,7 @@ final class AppState {
         UserDefaults.standard.removeObject(forKey: PairedSession.targetKey)
         path = NavigationPath()
         pendingListen = false
+        pendingType = false
         session = nil
     }
 
@@ -70,6 +79,7 @@ final class AppState {
         KeychainStore.clear()
         path = NavigationPath()
         pendingListen = false
+        pendingType = false
         session = nil
         pairingNotice = .unauthorized
         Haptics.shared.failed()

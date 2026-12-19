@@ -34,7 +34,7 @@ struct ShortcutGuideView: View {
                 case .homeWidget:
                     steps(["Touch and hold an empty area of the Home Screen.",
                            "Tap Edit, then Add Widget.",
-                           "Search for Landline, then add Quick Record (background) or Listen (opens app)."])
+                           "Search for Landline, then add Quick Record, Listen, or Type."])
                     widgetPreview
                 case .controlCenter:
                     if isReady {
@@ -47,7 +47,7 @@ struct ShortcutGuideView: View {
                     }
                     steps(["Open Control Center, then touch and hold an empty area.",
                            "Tap Add a Control.",
-                           "Search for Landline, then tap Listen or Quick Record."])
+                           "Search for Landline, then tap Listen, Type, or Quick Record."])
                 case .backTap:
                     steps([DeviceInfo.hasControls
                                ? "Open Shortcuts and add a shortcut with the Landline action Quick Record or Listen."

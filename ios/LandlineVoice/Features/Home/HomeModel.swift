@@ -17,7 +17,7 @@ import UIKit
 @MainActor
 @Observable
 final class HomeModel {
-    enum Phase: Equatable { case idle, arming, holding, latched, committing }
+    enum Phase: Equatable { case idle, arming, holding, latched, typing, committing }
 
     private enum StreamOutcome { case routed(Dispatch), empty, failed }
 
@@ -27,13 +27,16 @@ final class HomeModel {
     static let limit: TimeInterval = 600
 
     private(set) var phase: Phase = .idle {
-        didSet { BackgroundRecorder.shared.foregroundCaptureActive = phase != .idle }
+        didSet { BackgroundRecorder.shared.foregroundCaptureActive = isRecording }
     }
     private(set) var finalText = ""
     private(set) var partialText = ""
     private(set) var levels: [Float] = []
     private(set) var elapsedSeconds = 0
     private(set) var inCancelZone = false
+    var typedText = ""
+    private(set) var isSendingTyped = false
+    var typeError: LandlineError?
     var receiptID: String?
     var micError: LandlineError?
     var confirmDiscard = false
@@ -57,6 +60,7 @@ final class HomeModel {
     }
 
     var isRecording: Bool { phase == .arming || phase == .holding || phase == .latched }
+    var canSendTyped: Bool { !isSendingTyped && !typedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     var timerIsRed: Bool { TimeInterval(elapsedSeconds) >= Self.warnAt }
     var receipt: Dispatch? { receiptID.flatMap { session.dispatch(id: $0) } }
 
@@ -114,6 +118,14 @@ final class HomeModel {
     }
 
     func cancel() {
+        if phase == .typing {
+            guard !isSendingTyped else { return }
+            typedText = ""
+            typeError = nil
+            Haptics.shared.cancel()
+            withAnimation(dockAnimation) { phase = .idle }
+            return
+        }
         guard phase == .latched else { return }
         if elapsed > 30 {
             confirmDiscard = true
@@ -127,9 +139,64 @@ final class HomeModel {
         discard(haptic: true)
     }
 
+    /// Direct typing entry (`landline://type`, Type widget/control, quick action, or keyboard button).
+    /// Stops any active voice capture and opens the typing composer with no microphone activation.
+    func startTyping() {
+        guard phase != .committing else { return }
+        if isRecording {
+            stopAndDiscardVoiceCapture()
+        }
+        micError = nil
+        typeError = nil
+        receiptID = nil
+        typedText = ""
+        isSendingTyped = false
+        withAnimation(dockAnimation) { phase = .typing }
+    }
+
+    /// Typing while in Listen mode immediately stops and discards the voice capture so only typed text is sent.
+    func handleTypedTextChanged() {
+        guard phase == .latched, !typedText.isEmpty else { return }
+        stopAndDiscardVoiceCapture()
+        typeError = nil
+        withAnimation(dockAnimation) { phase = .typing }
+    }
+
+    /// Dispatches ONLY the typed prompt (never mixes or appends discarded voice audio/transcript).
+    func sendTyped() {
+        guard phase == .typing, !isSendingTyped else { return }
+        let trimmed = typedText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        isSendingTyped = true
+        typeError = nil
+        Haptics.shared.route()
+        let target = session.target
+        Task {
+            do {
+                let dispatch = try await session.client.dispatch(text: trimmed, target: target, source: "ios-text")
+                session.upsert([dispatch])
+                session.lamp = .connected
+                typedText = ""
+                isSendingTyped = false
+                finish(receipt: dispatch.id)
+                if dispatch.status == .failed { Haptics.shared.failed() } else { Haptics.shared.routed() }
+            } catch {
+                isSendingTyped = false
+                session.handle(error)
+                typeError = (error as? LandlineError) ?? .server(message: error.localizedDescription, fix: "Try sending again.")
+                Haptics.shared.failed()
+            }
+        }
+    }
+
     /// Hot mic entry (`landline://listen`, Siri, quick action, control, widget).
     /// The finger is not on the button, so the mic starts latched with no animation from idle.
     func startLatched() {
+        if phase == .typing {
+            typedText = ""
+            typeError = nil
+            phase = .idle
+        }
         guard phase == .idle, !BackgroundRecorder.shared.isActive else { return }
         switch AudioCapture.permission {
         case .granted:
@@ -167,6 +234,9 @@ final class HomeModel {
         let gen = generation
         if initial == .arming { Haptics.shared.micDown() }
         micError = nil
+        typeError = nil
+        typedText = ""
+        isSendingTyped = false
         finalText = ""
         partialText = ""
         levels = []
@@ -341,12 +411,16 @@ final class HomeModel {
         withAnimation(cardAnimation) { receiptID = id }
         finalText = ""
         partialText = ""
+        typedText = ""
+        typeError = nil
+        isSendingTyped = false
         levels = []
         elapsedSeconds = 0
         Haptics.shared.prepare()
     }
 
-    private func discard(haptic: Bool) {
+    /// Stops audio capture, cancels live streaming, clears partial/final voice text, and removes the temp file.
+    private func stopAndDiscardVoiceCapture() {
         holdTimer?.cancel()
         ticker?.cancel()
         generation += 1
@@ -356,21 +430,29 @@ final class HomeModel {
         stream = nil
         streamAlive = false
         resolve(.failed)
-        if haptic { Haptics.shared.cancel() }
-        withAnimation(dockAnimation) {
-            phase = .idle
-            inCancelZone = false
-        }
         finalText = ""
         partialText = ""
         levels = []
         elapsedSeconds = 0
+        inCancelZone = false
         confirmDiscard = false
         UIApplication.shared.isIdleTimerDisabled = false
         let session = session
         Task {
             await session.audio.stop()
             if let record { session.pending.discardFile(id: record.id) }
+        }
+    }
+
+    private func discard(haptic: Bool) {
+        stopAndDiscardVoiceCapture()
+        typedText = ""
+        typeError = nil
+        isSendingTyped = false
+        if haptic { Haptics.shared.cancel() }
+        withAnimation(dockAnimation) {
+            phase = .idle
+            inCancelZone = false
         }
     }
 

@@ -7,6 +7,10 @@ struct LandlineShortcuts: AppShortcutsProvider {
                     phrases: ["Talk to \(.applicationName)", "Open \(.applicationName) mic"],
                     shortTitle: "Listen",
                     systemImageName: "mic.fill")
+        AppShortcut(intent: TypeIntent(),
+                    phrases: ["Type to \(.applicationName)", "Write to \(.applicationName)"],
+                    shortTitle: "Type",
+                    systemImageName: "keyboard")
         AppShortcut(intent: SendToLandlineIntent(),
                     phrases: ["Tell \(.applicationName)", "Send to \(.applicationName)"],
                     shortTitle: "Send",

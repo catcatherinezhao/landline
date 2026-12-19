@@ -74,6 +74,14 @@
 			<key>UIApplicationShortcutItemType</key>
 			<string>listen</string>
 		</dict>
+		<dict>
+			<key>UIApplicationShortcutItemIconSymbolName</key>
+			<string>keyboard</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>Type</string>
+			<key>UIApplicationShortcutItemType</key>
+			<string>type</string>
+		</dict>
 	</array>
 	<key>UIBackgroundModes</key>
 	<array>

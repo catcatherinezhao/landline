@@ -10,6 +10,7 @@ struct HomeView: View {
     let session: PairedSession
     @State private var model: HomeModel
     @State private var showTargets = false
+    @FocusState private var composerFocused: Bool
     @Namespace private var dockSpace
 
     init(session: PairedSession) {
@@ -45,8 +46,14 @@ struct HomeView: View {
                         }
                         .padding(.top, 10)
                         Spacer(minLength: 0)
+                    } else if model.phase == .typing {
+                        if let error = model.typeError {
+                            ErrorNote(error: error, actionTitle: nil) {}
+                                .padding(.top, 10)
+                        }
+                        Spacer(minLength: 0)
                     } else {
-                        TranscriptCanvas(final: model.finalText, partial: model.partialText, isLive: model.phase != .idle)
+                        TranscriptCanvas(final: model.finalText, partial: model.partialText, isLive: model.isRecording)
                     }
                 }
                 .padding(.horizontal, metrics.canvasMargin)
@@ -64,10 +71,10 @@ struct HomeView: View {
                 .transition(.opacity)
             }
 
-            RecordingDock(model: model, namespace: dockSpace)
+            RecordingDock(model: model, namespace: dockSpace, composerFocused: $composerFocused)
         }
         .background(LLColor.paper.ignoresSafeArea())
-        .ignoresSafeArea(.keyboard, edges: .bottom)
+        .ignoresSafeArea(.keyboard, edges: model.phase == .idle ? .bottom : [])
         .toolbar(.hidden, for: .navigationBar)
         .animation(LLMotion.fade, value: model.phase == .idle)
         .sheet(isPresented: $showTargets) {
@@ -85,13 +92,14 @@ struct HomeView: View {
             guard scenePhase == .active else { return }
             Haptics.shared.prepare()
             session.audio.prewarm()
-            consumeListen()
+            consumeEntryActions()
             while !Task.isCancelled {
                 await session.refresh()
                 try? await Task.sleep(for: .seconds(30))
             }
         }
-        .onChange(of: appState.pendingListen) { _, _ in consumeListen() }
+        .onChange(of: appState.pendingListen) { _, _ in consumeEntryActions() }
+        .onChange(of: appState.pendingType) { _, _ in consumeEntryActions() }
     }
 
     private var topBar: some View {
@@ -131,11 +139,24 @@ struct HomeView: View {
         return session.all.filter { $0.id != shown }
     }
 
-    private func consumeListen() {
-        guard appState.pendingListen, scenePhase == .active else { return }
-        appState.pendingListen = false
-        showTargets = false
-        model.startLatched()
+    private func consumeEntryActions() {
+        guard scenePhase == .active else { return }
+        if appState.pendingType {
+            appState.pendingType = false
+            showTargets = false
+            model.startTyping()
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(60))
+                composerFocused = true
+            }
+            return
+        }
+        if appState.pendingListen {
+            appState.pendingListen = false
+            showTargets = false
+            composerFocused = false
+            model.startLatched()
+        }
     }
 
     private func correct(_ dispatch: Dispatch, text: String) async -> Bool {
