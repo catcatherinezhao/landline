@@ -14,7 +14,7 @@ Watch any live webpage chat that lacks a native Landline connector in near-realt
 
 ## How it works
 
-1. **Background tab (visibly marked):** Keep the target chat open in an existing background Chrome tab (`background: true`). Never steal focus. By default, the watcher marks the tab with a bright green dot favicon and a `🟢 ` title prefix so the user can spot it and avoid closing it.
+1. **Background tab (visibly marked):** Keep the target chat open in an existing background Chrome tab (`background: true`). Never steal focus. By default, the watcher keeps the app's original favicon and composites a green watcher dot onto its bottom-right corner (falling back to the untouched app favicon if CORS blocks compositing), plus a `🟢 ` title prefix so the user can identify both the app and the active watcher at a glance.
 2. **In-page `MutationObserver`:** Injects a lightweight observer into the tab that watches the message list DOM and queues unseen messages in `window.__tw[<namespace>].queue`.
 3. **Local Python daemon:** `scripts/watch_webpage_chat.py` polls via Chrome DevTools MCP (`http://127.0.0.1:9225/mcp` by default), deduplicates against a cursor JSON file (`seenIds`), and dispatches unseen messages:
    - `--agent landline` *(default)*: Publishes each new message directly into Landline (`landline events publish --source webchat --kind message ...`) so your Primary Inbox wakes automatically regardless of which AI app hosts it.

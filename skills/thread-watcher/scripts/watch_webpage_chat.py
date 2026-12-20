@@ -110,26 +110,117 @@ def build_install_and_drain_js(
     if (tabPrefix && !document.title.startsWith(tabPrefix)) {{
       document.title = tabPrefix + document.title;
     }}
-    const badgeHref = 'data:image/svg+xml,' + encodeURIComponent(
-      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">' +
-      '<circle cx="32" cy="32" r="30" fill="#10b981" stroke="#064e3b" stroke-width="4"/>' +
-      '<circle cx="32" cy="32" r="12" fill="#ffffff"/>' +
-      '</svg>'
+    const st = (window.__twIcon = window.__twIcon || {{ busy: false, lastSrc: '', dataUrl: '', origSrc: '' }});
+    const siteIconEl = Array.from(document.querySelectorAll('link[rel*="icon"]')).find(
+      (el) => el.getAttribute('data-tw-favicon') !== '1' && el.href
     );
-    let icon = document.querySelector('link[data-tw-favicon="1"]');
-    if (!icon) {{
-      document.querySelectorAll('link[rel*="icon"]').forEach((el) => el.remove());
-      icon = document.createElement('link');
-      icon.rel = 'icon';
-      icon.type = 'image/svg+xml';
-      icon.setAttribute('data-tw-favicon', '1');
-      document.head.appendChild(icon);
+    if (siteIconEl && siteIconEl.href) {{
+      st.origSrc = siteIconEl.href;
     }}
-    if (icon.href !== badgeHref) icon.href = badgeHref;
+    const setComposited = (src, dataUrl) => {{
+      st.lastSrc = src;
+      st.dataUrl = dataUrl;
+      let icon = document.querySelector('link[data-tw-favicon="1"]');
+      document.querySelectorAll('link[rel*="icon"]').forEach((el) => {{
+        if (el !== icon) el.remove();
+      }});
+      if (!icon) {{
+        icon = document.createElement('link');
+        icon.rel = 'icon';
+        icon.setAttribute('data-tw-favicon', '1');
+        document.head.appendChild(icon);
+      }}
+      icon.type = 'image/png';
+      if (icon.href !== dataUrl) icon.href = dataUrl;
+    }};
+    if (st.dataUrl && (!siteIconEl || siteIconEl.href === st.lastSrc)) {{
+      const cur = document.querySelector('link[data-tw-favicon="1"]');
+      if (cur && cur.href === st.dataUrl) return;
+      setComposited(st.lastSrc, st.dataUrl);
+      return;
+    }}
+    if (st.busy) return;
+    st.busy = true;
+    const drawWithBadge = (url) => new Promise((resolve) => {{
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = () => {{
+        try {{
+          const c = document.createElement('canvas');
+          c.width = 64;
+          c.height = 64;
+          const ctx = c.getContext('2d');
+          ctx.drawImage(img, 0, 0, 64, 64);
+          ctx.beginPath();
+          ctx.arc(47, 47, 16, 0, Math.PI * 2);
+          ctx.fillStyle = '#ffffff';
+          ctx.fill();
+          ctx.beginPath();
+          ctx.arc(47, 47, 13.5, 0, Math.PI * 2);
+          ctx.fillStyle = '#064e3b';
+          ctx.fill();
+          ctx.beginPath();
+          ctx.arc(47, 47, 11.5, 0, Math.PI * 2);
+          ctx.fillStyle = '#10b981';
+          ctx.fill();
+          ctx.beginPath();
+          ctx.arc(47, 47, 4.5, 0, Math.PI * 2);
+          ctx.fillStyle = '#ffffff';
+          ctx.fill();
+          resolve(c.toDataURL('image/png'));
+        }} catch (_) {{
+          resolve('');
+        }}
+      }};
+      img.onerror = () => resolve('');
+      img.src = url;
+    }});
+    (async () => {{
+      try {{
+        const candidates = [];
+        if (st.origSrc) candidates.push(st.origSrc);
+        const touch = document.querySelector('link[rel="apple-touch-icon"]');
+        if (touch && touch.href) candidates.push(touch.href);
+        try {{
+          for (const r of performance.getEntriesByType('resource')) {{
+            if (r.name && /favicon|\\bicon\\b/i.test(r.name) && /\\.(ico|png|svg|webp)(\\?|$)/i.test(r.name)) {{
+              candidates.push(r.name);
+            }}
+          }}
+        }} catch (_) {{}}
+        const manifest = document.querySelector('link[rel="manifest"]');
+        if (manifest && manifest.href) {{
+          try {{
+            const resp = await fetch(manifest.href);
+            if (resp.ok) {{
+              const j = await resp.json();
+              for (const ic of (j.icons || [])) {{
+                if (ic && ic.src) candidates.push(new URL(ic.src, manifest.href).href);
+              }}
+            }}
+          }} catch (_) {{}}
+        }}
+        candidates.push(location.origin + '/favicon.ico');
+        const tried = new Set();
+        for (const u of candidates) {{
+          if (!u || tried.has(u)) continue;
+          tried.add(u);
+          const dataUrl = await drawWithBadge(u);
+          if (dataUrl) {{
+            st.origSrc = u;
+            setComposited(u, dataUrl);
+            return;
+          }}
+        }}
+      }} finally {{
+        st.busy = false;
+      }}
+    }})();
   }};
+  window.__twApplyTabMark = applyTabMark;
   window.__tw = window.__tw || {{}};
   if (!window.__tw[ns]) {{
-    const state = {{ queue: [], seenDomIds: new Set(), observer: null, titleObserver: null }};
+    const state = {{ queue: [], seenDomIds: new Set(), observer: null, titleObserver: null, v2Icon: true }};
     const scan = () => {{
       const items = document.querySelectorAll(cfg.itemSelector);
       for (const el of items) {{
@@ -156,13 +247,25 @@ def build_install_and_drain_js(
     state.observer = obs;
     if (shouldMarkTab) {{
       applyTabMark();
-      const titleNode = document.querySelector('title') || document.head;
-      const tobs = new MutationObserver(() => applyTabMark());
-      tobs.observe(titleNode, {{ childList: true, subtree: true, characterData: true }});
-      state.titleObserver = tobs;
+      const headNode = document.head || document.querySelector('title');
+      if (headNode) {{
+        const tobs = new MutationObserver(() => window.__twApplyTabMark && window.__twApplyTabMark());
+        tobs.observe(headNode, {{ childList: true, subtree: true, characterData: true }});
+        state.titleObserver = tobs;
+      }}
     }}
     window.__tw[ns] = state;
   }} else if (shouldMarkTab) {{
+    if (!window.__tw[ns].v2Icon) {{
+      try {{ window.__tw[ns].titleObserver?.disconnect(); }} catch (_) {{}}
+      const headNode = document.head || document.querySelector('title');
+      if (headNode) {{
+        const tobs = new MutationObserver(() => window.__twApplyTabMark && window.__twApplyTabMark());
+        tobs.observe(headNode, {{ childList: true, subtree: true, characterData: true }});
+        window.__tw[ns].titleObserver = tobs;
+      }}
+      window.__tw[ns].v2Icon = true;
+    }}
     applyTabMark();
   }}
   const st = window.__tw[ns];
