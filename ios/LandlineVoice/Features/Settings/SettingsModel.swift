@@ -1,5 +1,6 @@
 import SwiftUI
 import Observation
+import UserNotifications
 import WidgetKit
 
 /// Vocabulary, speech settings and shortcut status for the Settings screens.
@@ -78,6 +79,37 @@ final class SettingsModel {
 
     var testFlightURL: URL {
         updateURL ?? URL(string: "https://testflight.apple.com/join/DXfap1Ku")!
+    }
+
+    var latestBuildLabel: String? {
+        guard let b = iosUpdate?.latestBuild?.trimmingCharacters(in: .whitespacesAndNewlines), !b.isEmpty else {
+            return nil
+        }
+        return "Build \(b)"
+    }
+
+    /// Posts at most one local notification per new TestFlight build if the user already granted notification permission.
+    func notifyUpdateIfNeeded() {
+        guard updateAvailable, let info = iosUpdate else { return }
+        let sig = "\(info.latestVersion ?? appVersion):\(info.latestBuild ?? "")"
+        let key = "landline.notified_ios_update"
+        guard UserDefaults.standard.string(forKey: key) != sig else { return }
+        let label = latestBuildLabel ?? "A new build"
+        Task {
+            let center = UNUserNotificationCenter.current()
+            let settings = await center.notificationSettings()
+            guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else {
+                return
+            }
+            let content = UNMutableNotificationContent()
+            content.title = "Landline update available"
+            content.body = "\(label) is ready in TestFlight."
+            content.sound = .default
+            let req = UNNotificationRequest(identifier: "landline.ios.update.\(sig)", content: content, trigger: nil)
+            if (try? await center.add(req)) != nil {
+                UserDefaults.standard.set(sig, forKey: key)
+            }
+        }
     }
 
     var keyStatusSummary: String {

@@ -25,28 +25,36 @@ struct HomeView: View {
         @Bindable var model = model
         VStack(spacing: 0) {
             topBar
-            if model.phase == .idle, session.settings.updateAvailable, let url = session.settings.updateURL {
+            if model.phase == .idle, session.settings.updateAvailable {
                 Button {
-                    openURL(url)
+                    openURL(session.settings.testFlightURL)
                 } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "arrow.down.circle.fill")
-                            .font(.system(size: 13, weight: .semibold))
-                        Text("Update available in TestFlight")
-                            .font(.system(size: 13, weight: .semibold))
-                        Spacer(minLength: 0)
-                        Image(systemName: "arrow.up.right")
-                            .font(.system(size: 11, weight: .bold))
+                    HStack(spacing: 8) {
+                        Circle()
+                            .fill(LLColor.red)
+                            .frame(width: 8, height: 8)
+                        Text(session.settings.latestBuildLabel.map { "Update available · \($0)" } ?? "Update available")
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(LLColor.ink)
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        Text("Update")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(LLColor.paper)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(Capsule().fill(LLColor.amber))
                     }
-                    .foregroundStyle(LLColor.amberText)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(LLColor.amber.opacity(0.12)))
-                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(LLColor.amber.opacity(0.35), lineWidth: 1))
+                    .padding(.leading, 12)
+                    .padding(.trailing, 8)
+                    .padding(.vertical, 7)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(LLColor.amber.opacity(0.16)))
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(LLColor.amber.opacity(0.55), lineWidth: 1.25))
                 }
                 .buttonStyle(PressScaleStyle(scale: 0.98))
                 .padding(.horizontal, metrics.canvasMargin)
                 .padding(.top, 4)
+                .accessibilityLabel("Update available in TestFlight")
             }
             if let receipt = model.receipt, model.phase == .idle {
                 ReceiptCard(
@@ -118,6 +126,7 @@ struct HomeView: View {
             consumeEntryActions()
             while !Task.isCancelled {
                 await session.refresh()
+                session.settings.notifyUpdateIfNeeded()
                 try? await Task.sleep(for: .seconds(30))
             }
         }
@@ -132,7 +141,7 @@ struct HomeView: View {
             if model.phase == .idle {
                 HStack(spacing: 0) {
                     barButton("bubble.left.and.bubble.right", size: 17, label: "Active threads", route: .threads)
-                    barButton("slider.horizontal.3", size: 20, label: "Settings", route: .settings)
+                    barButton("slider.horizontal.3", size: 20, label: "Settings", route: .settings, badge: session.settings.updateAvailable)
                 }
                 .transition(.opacity)
             }
@@ -142,18 +151,26 @@ struct HomeView: View {
         .frame(height: metrics.topBarHeight)
     }
 
-    private func barButton(_ symbol: String, size: CGFloat, label: String, route: AppRoute) -> some View {
+    private func barButton(_ symbol: String, size: CGFloat, label: String, route: AppRoute, badge: Bool = false) -> some View {
         Button {
             appState.path.append(route)
         } label: {
-            Image(systemName: symbol)
-                .font(.system(size: size, weight: .medium))
-                .foregroundStyle(LLColor.ink2)
-                .frame(width: LLSpace.hitTarget, height: LLSpace.hitTarget)
-                .contentShape(Rectangle())
+            ZStack(alignment: .topTrailing) {
+                Image(systemName: symbol)
+                    .font(.system(size: size, weight: .medium))
+                    .foregroundStyle(LLColor.ink2)
+                    .frame(width: LLSpace.hitTarget, height: LLSpace.hitTarget)
+                    .contentShape(Rectangle())
+                if badge {
+                    Circle()
+                        .fill(LLColor.red)
+                        .frame(width: 8, height: 8)
+                        .offset(x: -10, y: 11)
+                }
+            }
         }
         .buttonStyle(PressScaleStyle())
-        .accessibilityLabel(label)
+        .accessibilityLabel(badge ? "\(label), update available" : label)
     }
 
     /// The dispatch on the receipt card is not in Recent until the card goes away.

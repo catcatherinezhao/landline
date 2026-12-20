@@ -320,14 +320,17 @@ struct SettingsView: View {
                         .lineLimit(1)
                 }
                 DashedDivider()
-                if model.updateAvailable, let url = model.updateURL {
+                if model.updateAvailable {
                     Button {
-                        openURL(url)
+                        openURL(model.testFlightURL)
                     } label: {
                         SettingsRow(title: "Update") {
-                            HStack(spacing: 5) {
-                                Text("Available")
-                                    .font(.system(size: 15, weight: .medium))
+                            HStack(spacing: 6) {
+                                Circle()
+                                    .fill(LLColor.red)
+                                    .frame(width: 7, height: 7)
+                                Text(model.latestBuildLabel ?? "Available")
+                                    .font(.system(size: 15, weight: .semibold))
                                 Image(systemName: "arrow.up.right")
                                     .font(.system(size: 11, weight: .bold))
                             }
