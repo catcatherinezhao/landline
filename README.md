@@ -9,6 +9,7 @@
 <p align="center">
   <a href="https://github.com/darkshadoww/landline/releases/latest/download/Landline.dmg"><strong>Download for Mac (.dmg)</strong></a> ·
   <a href="https://testflight.apple.com/join/DXfap1Ku"><strong>Install iPhone App (TestFlight)</strong></a> ·
+  <a href="https://discord.gg/ax6b7yfGnR"><strong>Join Discord</strong></a> ·
   <a href="#demo">Watch Demo</a> ·
   <a href="#quick-setup">Quick Setup</a> ·
   <a href="#iphone-voice-companion-app">iPhone Voice</a> ·
@@ -304,6 +305,7 @@ Landline handles your most personal communications, so every boundary is enforce
 
 Found a bug, a broken permission flow, or an AI app you want Landline to support?
 
+- **Community & setup help:** [Join the Landline Discord](https://discord.gg/ax6b7yfGnR) (`#setup-help`, `#bug-reports`, `#feature-requests`, `#show-and-tell`)
 - **Bug reports:** [Open a Bug Report](https://github.com/darkshadoww/landline/issues/new?template=bug_report.md)
 - **New agent or channel requests:** [Request an Agent or Channel](https://github.com/darkshadoww/landline/issues/new?template=agent_request.md)
 - **General questions or ideas:** Open an issue in [GitHub Issues](https://github.com/darkshadoww/landline/issues).
