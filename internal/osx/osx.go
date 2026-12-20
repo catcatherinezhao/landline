@@ -413,7 +413,7 @@ func WriteAgentFile(binary, home, logPath string) error {
 <key>Label</key><string>` + esc(Label) + `</string>` + assoc + `
 <key>ProgramArguments</key><array><string>` + esc(binary) + `</string><string>serve</string></array>
 <key>EnvironmentVariables</key><dict><key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>` + env + `</dict>
-<key>RunAtLoad</key><true/><key>KeepAlive</key><true/><key>ThrottleInterval</key><integer>10</integer>
+<key>RunAtLoad</key><true/><key>KeepAlive</key><true/><key>ThrottleInterval</key><integer>2</integer>
 <key>ProcessType</key><string>Background</string>
 <key>LimitLoadToSessionType</key><string>Aqua</string>
 <key>StandardOutPath</key><string>` + esc(logPath) + `</string><key>StandardErrorPath</key><string>` + esc(logPath) + `</string>
