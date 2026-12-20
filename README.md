@@ -23,13 +23,9 @@
 ## Demo
 
 <!-- LAUNCH_VIDEO_START -->
-<p align="center">
-  <a href="https://github.com/darkshadoww/landline/raw/main/docs/assets/landline-launch.mp4">
-    <img src="./docs/assets/landline-launch-poster.png" alt="Landline launch video" width="100%" />
-  </a>
-  <br />
-  <a href="https://github.com/darkshadoww/landline/raw/main/docs/assets/landline-launch.mp4"><strong>Watch the 69-second launch video (MP4)</strong></a>
-</p>
+
+https://github.com/user-attachments/assets/7fb037ec-61ce-4f61-b8d4-dd274aa225e7
+
 <!-- LAUNCH_VIDEO_END -->
 
 ---
@@ -46,7 +42,7 @@ Your AI apps can write code, plan trips, and research anything — but they cann
   1. **Existing thread owns the topic** → route to that thread immediately (`thread_send`, delivered right away even if busy).
   2. **Small task** → handle directly inside the Landline inbox thread.
   3. **Big task (multi-day or multiple back-and-forths)** → spawn a dedicated new visible thread (`thread_create`, automatically visible in the app sidebar).
-- **Voice-first iPhone app + iOS Share Sheet on TestFlight (works while locked).** Press your Action Button, Lock Screen button/widget, Control Center, Home Screen widget, Back Tap, or Siri to speak short or long prompts — **even without unlocking your iPhone**. Tap the iOS **Share** button from any app (Photos, Safari, Voice Memos, Files, X, YouTube, Mail, Notes, WhatsApp) to send photos, audio (auto-transcribed), videos, links, text, PDFs, and files straight to your Landline inbox or any active thread. Prompts stream over **Deepgram Nova-3**, route to whichever AI app hosts your Landline inbox, and automatically teach the transcription loop your vocabulary via `voice_learn` with zero manual editing.
+- **Voice-first iPhone app + iOS Share Sheet on TestFlight (works while locked).** Press your Action Button, Lock Screen button/widget, Control Center, Home Screen widget, Back Tap, or Siri to speak short or long prompts — **even without unlocking your iPhone** — or tap **Type** (`Quick Type`) / start typing inside **Listen** (typing immediately stops and discards voice). Tap the iOS **Share** button from any app (Photos, Safari, Voice Memos, Files, X, YouTube, Mail, Notes, WhatsApp) to send photos, audio (auto-transcribed), videos, links, text, PDFs, and files straight to your Landline inbox or any active thread. Prompts stream over **Deepgram Nova-3**, route to whichever AI app hosts your Landline inbox, and automatically teach the transcription loop your vocabulary via `voice_learn` with zero manual editing.
 - **Smart spam filtering.** An optional lightweight decision model screens out login codes, promos, reactions, and group chatter before waking your main agent — and safely auto-archives junk mail (`Send`, `Skip`, or `Skip + Archive`) regardless of attachments.
 - **Per-app permissions, your own rules, and auto-updates.** Every AI app gets its own OAuth/scoped token and Read/Send switches (**Send is off by default**). Plain-text rules (`INSTRUCTIONS.md` and `LEARNINGS.md`) control **Notify only**, **Assist**, or **Act automatically** mode. Both the Mac app and iPhone TestFlight app update automatically.
 - **100% local and open source.** Your messages, emails, calls, and contacts stay on your Mac. Secrets stay in macOS Keychain. An optional, minimal anonymous usage heartbeat can be disabled with one switch (see [Security and Privacy](#security-and-privacy)).
@@ -216,7 +212,7 @@ Both the macOS app and the iOS companion app stay up to date automatically whene
 | **iPhone Voice, Siri & Share Sheet (`USER_PROMPT`)** | ✅ Supported | ✅ Dispatches & vocab | ✅ Live WS + HTTPS | — | TestFlight app; works while locked (`Quick Record`); iOS Share Sheet for photos/audio/video/links/files; auto-learning transcription |
 | **Custom Local Events** (`landline events publish`) | ✅ Supported | ✅ | ✅ | — | Pipe any local script, webhook, or sensor into Landline |
 | **Apple Calendar & Reminders** | 🗓️ Planned | — | — | — | Native macOS EventKit read/schedule events |
-| **Slack / Discord / Telegram / Signal** | 🗓️ Planned | — | — | — | Community contributions welcome |
+| **Slack / Discord / Teams / Messenger / Instagram** | 🟡 Web watcher / 🗓️ Native Planned | Via browser | ✅ (`thread-watcher` skill) | — | Bundled [`thread-watcher`](./skills/thread-watcher/SKILL.md) skill watches live web chats today; native connectors welcome |
 | **Windows & Linux** | 🗓️ Planned | — | — | — | macOS 13+ only today (iMessage/Calls/Contacts are macOS-native) |
 
 ### 2. AI Agents & Apps

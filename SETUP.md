@@ -263,7 +263,7 @@ Inspect `/v1/permissions`, `/v1/status`, `/v1/gmail`, `/v1/gate`, and `/v1/ingre
      - `WhatsApp`: Click **Link WhatsApp** in Sources and scan the QR code.
      - `Closed-lid wake`: Say yes if you want Landline awake with the lid closed (triggers one macOS admin prompt via `POST /v1/power/authorize-closed-lid`).
      - `Additional / cloud agents (Dots / Grok Bot / Muse)`: Connect as many as you want — only your single Primary Inbox receives automatic incoming wakes, while other connected agents stay on-demand and handoff-capable (`agent_send`).
-     - `Web chats without a native connector (Discord / Teams / Slack / Messenger)`: Copy `skills/thread-watcher/` into your agent's skills folder so agents can watch active browser tabs with judgment and publish new replies into Landline (`landline events publish`).
+     - `Web chats without a native connector (Discord / Teams / Slack / Messenger)`: Install the bundled `thread-watcher` skill (no repo clone needed: `mkdir -p ~/.agents/skills/thread-watcher/scripts && curl -fsSL https://raw.githubusercontent.com/darkshadoww/landline/main/skills/thread-watcher/SKILL.md -o ~/.agents/skills/thread-watcher/SKILL.md && curl -fsSL https://raw.githubusercontent.com/darkshadoww/landline/main/skills/thread-watcher/scripts/watch_webpage_chat.py -o ~/.agents/skills/thread-watcher/scripts/watch_webpage_chat.py`) so agents can watch active browser tabs with judgment and publish new replies into Landline (`landline events publish`).
      - `Autonomy Mode`: Defaults to **`Act automatically`** (`act`); say if you prefer `Assist` or `Notify only`.
 
 Tell the user: **"Do whichever items you want in any order, then reply `done` (plus any optional preferences)."**
@@ -341,4 +341,4 @@ Use this section whenever the user wants to adjust rules, filters, permissions, 
 - **Adjust notifications (macOS / ntfy):** `POST /v1/notify` with `{"macos":"true","ntfy_url":"https://ntfy.sh/<topic>"}` (test: `POST /v1/notify/test`)
 - **Adjust history retention:** `POST /v1/retention` with `{"days":90}` (`0` keeps forever)
 - **Emergency Pause / Resume all wakes & sends:** `POST /v1/pause` with `{"paused":"true"|"false"}`
-- **CLI shortcuts (`landline` or `/Applications/Landline.app/Contents/MacOS/landline`):** `status`, `doctor`, `open`, `agents`, `logs`, `sends`, `pause`, `resume`
+- **CLI shortcuts (`landline` or `/Applications/Landline.app/Contents/MacOS/landline`):** `status`, `doctor`, `open`, `agents`, `inbox`, `update`, `telemetry`, `version`, `logs`, `sends`, `pause`, `resume`

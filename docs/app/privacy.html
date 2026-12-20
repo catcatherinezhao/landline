@@ -14,4 +14,6 @@
 <li><b>Removal:</b> use Reset in Landline to delete all local data and sign-ins, and remove the app at <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>.</li>
 </ul>
 <p>The use of information received from Google APIs follows the Google API Services User Data Policy, including the Limited Use requirements.</p>
+<h2>Optional anonymous usage stats</h2>
+<p>The macOS app can send a minimal anonymous heartbeat every 6 hours containing only a random install UUID, app version, commit SHA, auto-update flag, connected source/agent type counts, Primary Inbox agent type, paired iPhone count, and aggregate event counts. It never sends message text, emails, contacts, prompts, transcripts, file paths, keys, or IP addresses. The iPhone app sends no telemetry. Disable anytime in Settings, via <code>landline telemetry off</code>, or with <code>DO_NOT_TRACK=1</code>.</p>
 </body></html>

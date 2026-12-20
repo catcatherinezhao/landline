@@ -1649,6 +1649,7 @@ const usage = `landline: real-time texts, calls, email and contacts for your AI 
   landline doctor     check everything and show the fix for each problem
 
   landline agents     list | add <kind> | remove | permissions | install | uninstall | send <id> off|allow | scopes | rotate
+  landline inbox      show or set the single Primary Inbox agent   (set <id>)
   landline sources    list | enable <type> | disable <type> | recover --email <address>
   landline whatsapp   link | unlink | status
   landline email      gmail-setup | remove --email <address>

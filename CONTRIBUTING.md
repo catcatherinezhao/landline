@@ -11,16 +11,20 @@ Thanks for helping improve Landline! Landline is an open-source, local-first mac
 
 ## Repository Layout
 
-- `cmd/landline/` — Daemon entrypoint and CLI commands (`setup`, `serve`, `status`, `doctor`, `mcp`, `agents`, `email`, `gate`, `ingress`, `reset`).
+- `cmd/landline/` — Daemon entrypoint and CLI commands (`setup`, `serve`, `status`, `doctor`, `mcp`, `agents`, `inbox`, `email`, `gate`, `ingress`, `update`, `telemetry`, `reset`).
 - `app/Landline/` — Native macOS Swift menu-bar app, WKWebView dashboard wrapper, and drag-and-drop permissions window.
-- `web/ui/` — Local dashboard SPA (`index.html`, embedded into the Go binary).
-- `internal/api/` — Local admin HTTP API, OAuth 2.1 + MCP server, tools (`batch_read`, `agent_send`, `email_label`, `threads_search`, etc.).
-- `internal/core/` — Event pipeline, batching, routing, and safe auto-archive orchestration.
+- `ios/` — SwiftUI iPhone companion app (`LandlineVoice`), Control Center/Lock Screen/Home Screen widgets (`LandlineVoiceControls`), and iOS Share Extension (`LandlineVoiceShare`), generated via `xcodegen`.
+- `web/ui/` — Local dashboard SPA (`index.html`, `voice.js`, embedded into the Go binary).
+- `skills/thread-watcher/` — Bundled browser-tab watcher skill for web chats without a native connector (Discord, Teams, Slack, Instagram, Messenger).
+- `internal/api/` — Local admin HTTP API, OAuth 2.1 + MCP server, tools (`batch_read`, `agent_send`, `email_label`, `threads_search`, `thread_create`, `voice_learn`, etc.).
+- `internal/core/` — Event pipeline, batching, Primary Inbox routing, and safe auto-archive orchestration.
 - `internal/store/` — Single-connection SQLite store with retention pruning.
 - `internal/imsg/`, `internal/calls/`, `internal/contacts/`, `internal/gmailapi/`, `internal/imapsrc/`, `internal/wa/` — Channel watchers and readers.
+- `internal/voice/` — Deepgram Nova-3 / OpenAI / Gemini speech-to-text streaming, iOS Share Sheet intake, and self-learning vocabulary loop.
 - `internal/codex/`, `internal/claudecode/`, `internal/antigravity/`, `internal/emailwake/`, `internal/webhook/`, `internal/fire/`, `internal/hookagent/` — Agent wake adapters.
 - `internal/gate/` — Optional decision-model noise filter and simulation engine.
 - `internal/awake/` — Battery-safe Keep Mac Awake manager (`caffeinate` + optional `pmset`).
+- `internal/updater/`, `internal/telemetry/`, `telemetry-server/` — Verified Developer ID auto-updater and optional minimal anonymous usage heartbeat server.
 
 ## Safe Local Testing
 
@@ -65,6 +69,7 @@ zsh app/build.sh --adhoc
 ## Pull Request Checklist
 
 - [ ] `go test -race ./...` passes cleanly.
+- [ ] `./scripts/check-no-personal-data.sh --all` passes with zero matches.
 - [ ] New behavior is covered by real HTTP / SQLite / integration tests (avoid unnecessary mocks).
 - [ ] `README.md` support matrix and `docs/STATUS.md` updated if adding or verifying a source or agent.
 - [ ] No secrets, personal paths, or generated binaries (`bin/`, `dist/`, `work/`) staged.

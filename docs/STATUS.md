@@ -53,7 +53,7 @@ All of these are covered by `go test -race ./internal/store ./internal/api` (21 
 | Logs hold no message text, token or query string | TestLogsNeverHoldContentOrTokens |
 | Claude Code wakes have no file access; rules come through `rules_read` | regression with `LANDLINE_E2E_AGENT=claude-code` |
 
-Closed later the same day: the admin token is now a Keychain item; a proxy secret header and the peer address decide what is remote; Codex wakes pass `--disable shell_tool` (Codex has no sandbox narrower than read-only). The full checklist is in `work/build/AGENTS.md`.
+Closed later the same day: the admin token is now a Keychain item; a proxy secret header and the peer address decide what is remote; Codex wakes pass `--disable shell_tool` (Codex has no sandbox narrower than read-only).
 
 ## Added on 2026-11-25 evening (all covered by `go test -race ./...`: 13 packages, no race report)
 

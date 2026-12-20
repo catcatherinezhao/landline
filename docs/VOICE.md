@@ -133,7 +133,7 @@ Landline Voice pairs with your Mac over **Landline's existing public HTTPS addre
 
 1. Install Apple's **TestFlight** app on your iPhone.
 2. Open **[https://testflight.apple.com/join/DXfap1Ku](https://testflight.apple.com/join/DXfap1Ku)** on your iPhone and tap **Install**.
-3. Keep **Automatic Updates** enabled in TestFlight for **Landline Voice**. Every push to `main` touching `ios/**` automatically builds, signs, and uploads a new TestFlight build.
+3. Keep **Automatic Updates** enabled in TestFlight for **Landline Voice**. Every push to `main` touching `ios/**` automatically builds, signs, and uploads a new TestFlight build, and the app displays an in-app **Update available** banner, a Settings badge, and a one-time notification when a newer build is live.
 
 ### Option 2: Building & running from source (Developers)
 
@@ -145,10 +145,11 @@ xcodegen generate
 
 # Build for iPhone Simulator (no signing needed):
 xcodebuild -project LandlineVoice.xcodeproj -scheme LandlineVoice \
-  -destination 'platform=iOS Simulator,name=iPhone 17 Pro' \
+  -destination 'generic/platform=iOS Simulator' \
   CODE_SIGNING_ALLOWED=NO build
 
-# Or open in Xcode, select your Apple Developer Team under Signing & Capabilities
-# for both LandlineVoice and LandlineVoiceControls, and run on your physical iPhone:
+# Or copy ios/Config/Local.xcconfig.example -> ios/Config/Local.xcconfig,
+# set DEVELOPMENT_TEAM (shared across LandlineVoice, LandlineVoiceControls, and LandlineVoiceShare),
+# and open in Xcode to run on your physical iPhone:
 open LandlineVoice.xcodeproj
 ```
