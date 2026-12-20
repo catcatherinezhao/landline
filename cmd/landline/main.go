@@ -1656,7 +1656,6 @@ const usage = `landline: real-time texts, calls, email and contacts for your AI 
   landline retention  how long data is kept   (--days N, 0 keeps everything)
   landline ingress    public address for cloud agents: tailscale | cloudflare | ngrok | off
   landline gate       optional decision model that can skip a wake
-  landline lifeline   Lifeline meta-analysis & life-improvement engine: init | serve | doctor | onboard | map | open | list | show | action | next | check | exit | verify | event | recall | ingest | backup | rollback | replay
   landline pause      kill switch: stop outside access and sends   (landline resume)
 
   landline events     tail | publish

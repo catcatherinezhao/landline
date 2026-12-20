@@ -381,7 +381,14 @@ func (s *Server) testAgent(w http.ResponseWriter, r *http.Request, a *store.Agen
 		return
 	}
 	in := body(r)
-	viaSource, viaAcct, err := s.pickAgentTestSource(a, in["source"])
+	isPrimary := s.inboxAgentID() == a.ID
+	reqSource := strings.TrimSpace(in["source"])
+	// Non-inbox agents never receive automatic source wakes in normal operation; test them via direct
+	// Landline wake/MCP callback (without sending a stray Gmail/WhatsApp/iMessage) unless a source is explicitly requested.
+	if !isPrimary && reqSource == "" {
+		reqSource = "landline"
+	}
+	viaSource, viaAcct, err := s.pickAgentTestSource(a, reqSource)
 	if err != nil {
 		fail(w, 400, err.Error(), "Connect a source on the Sources tab or omit source to auto-select.")
 		return
@@ -618,6 +625,13 @@ func (s *Server) testAgent(w http.ResponseWriter, r *http.Request, a *store.Agen
 		detail = fmt.Sprintf("%s notification received -> wake delivered to %s. Waiting for acknowledgement…", viaLabel, a.Name)
 	case mode == "mcp_push":
 		detail = fmt.Sprintf("%s notification received -> batch %s queued and MCP event push sent to %s. Waiting for acknowledgement…", viaLabel, batchID, a.Name)
+	case !isPrimary && mode == "pull":
+		state = "pull_ready"
+		if a.Config["verified_at"] != "" {
+			detail = fmt.Sprintf("MCP connected (pull-only, does not auto-wake). Queued test batch %s — ask %s to call whoami or batches_pending to confirm live MCP access.", batchID, a.Name)
+		} else {
+			detail = fmt.Sprintf("Pull-only MCP agent (does not auto-wake). Queued test batch %s — ask %s to call whoami or batches_pending to complete connection check.", batchID, a.Name)
+		}
 	default:
 		detail = fmt.Sprintf("%s notification received -> batch %s queued for %s. Waiting for acknowledgement…", viaLabel, batchID, a.Name)
 	}
@@ -626,6 +640,7 @@ func (s *Server) testAgent(w http.ResponseWriter, r *http.Request, a *store.Agen
 		"ok":            ok,
 		"agent":         a.ID,
 		"kind":          a.Kind,
+		"is_inbox":      isPrimary,
 		"delivery_mode": mode,
 		"via":           viaSource,
 		"via_account":   viaAcct,

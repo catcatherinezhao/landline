@@ -37,24 +37,48 @@ func defaultCasesModules() casesModules {
 	}
 }
 
+func (s *Server) lifelineFeatureEnabled() bool {
+	if v := strings.ToLower(strings.TrimSpace(os.Getenv("LANDLINE_ENABLE_LIFELINE"))); v == "1" || v == "true" || v == "on" {
+		return true
+	}
+	if v := strings.ToLower(strings.TrimSpace(os.Getenv("LANDLINE_ENABLE_LIFELINE"))); v == "0" || v == "false" || v == "off" {
+		return false
+	}
+	if s.S != nil && (s.S.Get("lifeline.feature") == "1" || s.S.Get("cases.enabled") == "1") {
+		return true
+	}
+	return false
+}
+
+func (s *Server) lifelineGate(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !s.lifelineFeatureEnabled() {
+			fail(w, 404, "Lifeline is disabled", "Set LANDLINE_ENABLE_LIFELINE=1 to enable experimental Lifeline features")
+			return
+		}
+		h(w, r)
+	}
+}
+
 func (s *Server) casesRoutes(mux *http.ServeMux) {
 	// Primary /v1/lifeline/* endpoints plus backward-compatible /v1/cases/* aliases.
+	// Gated behind LANDLINE_ENABLE_LIFELINE=1 (disabled by default for public installs).
 	for _, pref := range []string{"/v1/cases", "/v1/lifeline"} {
-		mux.HandleFunc(pref+"/status", s.admin(s.casesStatus))
-		mux.HandleFunc(pref+"/onboarding", s.admin(s.casesOnboarding))
-		mux.HandleFunc(pref+"/map/events", s.admin(s.casesMapEvents))
-		mux.HandleFunc(pref+"/map/prune", s.admin(s.casesMapPrune))
-		mux.HandleFunc(pref+"/map", s.admin(s.casesMap))
-		mux.HandleFunc(pref+"/enable", s.admin(s.casesEnable))
-		mux.HandleFunc(pref+"/daemon/start", s.admin(s.casesDaemonStart))
-		mux.HandleFunc(pref+"/list", s.admin(s.casesList))
-		mux.HandleFunc(pref+"/goals", s.admin(s.casesGoals))
-		mux.HandleFunc(pref+"/runs", s.admin(s.casesRuns))
-		mux.HandleFunc(pref+"/facts", s.admin(s.casesFacts))
-		mux.HandleFunc(pref+"/improvements", s.admin(s.casesImprovements))
-		mux.HandleFunc(pref+"/notifications", s.admin(s.casesNotifications))
-		mux.HandleFunc(pref+"/backfill/start", s.admin(s.casesBackfillStart))
-		mux.HandleFunc(pref+"/", s.admin(s.casesItem))
+		mux.HandleFunc(pref+"/status", s.admin(s.lifelineGate(s.casesStatus)))
+		mux.HandleFunc(pref+"/onboarding", s.admin(s.lifelineGate(s.casesOnboarding)))
+		mux.HandleFunc(pref+"/map/events", s.admin(s.lifelineGate(s.casesMapEvents)))
+		mux.HandleFunc(pref+"/map/prune", s.admin(s.lifelineGate(s.casesMapPrune)))
+		mux.HandleFunc(pref+"/map", s.admin(s.lifelineGate(s.casesMap)))
+		mux.HandleFunc(pref+"/enable", s.admin(s.lifelineGate(s.casesEnable)))
+		mux.HandleFunc(pref+"/daemon/start", s.admin(s.lifelineGate(s.casesDaemonStart)))
+		mux.HandleFunc(pref+"/list", s.admin(s.lifelineGate(s.casesList)))
+		mux.HandleFunc(pref+"/goals", s.admin(s.lifelineGate(s.casesGoals)))
+		mux.HandleFunc(pref+"/runs", s.admin(s.lifelineGate(s.casesRuns)))
+		mux.HandleFunc(pref+"/facts", s.admin(s.lifelineGate(s.casesFacts)))
+		mux.HandleFunc(pref+"/improvements", s.admin(s.lifelineGate(s.casesImprovements)))
+		mux.HandleFunc(pref+"/notifications", s.admin(s.lifelineGate(s.casesNotifications)))
+		mux.HandleFunc(pref+"/backfill/start", s.admin(s.lifelineGate(s.casesBackfillStart)))
+		mux.HandleFunc(pref+"/", s.admin(s.lifelineGate(s.casesItem)))
 	}
 }
 
@@ -69,6 +93,9 @@ func (s *Server) casesDir() string {
 }
 
 func (s *Server) casesEnabled() bool {
+	if !s.lifelineFeatureEnabled() {
+		return false
+	}
 	if s.S.Get("cases.enabled") == "1" {
 		return true
 	}

@@ -10,7 +10,20 @@ import (
 	"github.com/delty/landline/internal/cases"
 )
 
+func TestCasesDisabledByDefaultWithoutFlag(t *testing.T) {
+	e := start(t)
+	code, st, _ := e.do("GET", "/v1/status", e.s.Admin, nil)
+	if code != 200 || st["lifeline_enabled"] != false {
+		t.Fatalf("expected lifeline_enabled=false by default, got code=%d val=%v", code, st["lifeline_enabled"])
+	}
+	code, _, _ = e.do("GET", "/v1/lifeline/status", e.s.Admin, nil)
+	if code != 404 {
+		t.Fatalf("expected 404 on /v1/lifeline/status when feature flag is off, got %d", code)
+	}
+}
+
 func TestCasesHTTPAndMCPContract(t *testing.T) {
+	t.Setenv("LANDLINE_ENABLE_LIFELINE", "1")
 	lifeDir := filepath.Join(t.TempDir(), "lifeline")
 	t.Setenv("LANDLINE_LIFELINE_DIR", lifeDir)
 	e := start(t)

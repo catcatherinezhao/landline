@@ -824,9 +824,9 @@ function navItems(){
       {v:"updates",step:"7",label:"Updates",done:updateOK()}
     ];
   }
-  return [
+  const items=[
     {v:"dash",label:"Activity"},
-    {v:"lifeline",label:"Lifeline"},
+    ...(st&&st.lifeline_enabled?[{v:"lifeline",label:"Lifeline"}]:[]),
     {v:"sources",label:"Sources"},
     {v:"agents",label:"Agents"},
     {v:"voice",label:"iPhone"},
@@ -834,6 +834,7 @@ function navItems(){
     {v:"perms",label:"Permissions"},
     {v:"settings",label:"Settings"}
   ];
+  return items;
 }
 function renderNav(){
   document.body.classList.toggle("onboarding",!setupDone);
@@ -884,6 +885,7 @@ function mountUpdateCard(slotId){
 function show(v){
   if(v==="debug") v="settings";
   if(v==="cases") v="lifeline";
+  if(v==="lifeline"&&!(st&&st.lifeline_enabled)) v="dash";
   if(!VIEWS.includes(v)) v=setupDone?"dash":"sources";
   cleanupTabTimers(v);
   if(v!=="settings") prevView=v;
@@ -1714,18 +1716,20 @@ async function runAgentTest(id,btn,source){
   if(btn){btn.disabled=true;btn.textContent="Testing…"}
   const a=st&&st.agents.find(x=>x.id===id);
   const name=a?a.name:id;
-  agentTestNote={id,batchId:"",via:source||"",html:busyLine(`Sending a real source notification to ${name}…`),done:false};
+  const isInbox=!!(a&&a.is_inbox);
+  agentTestNote={id,batchId:"",via:source||"",html:busyLine(isInbox?`Sending a real source notification to ${name}…`:`Testing direct wake and MCP callback for ${name}…`),done:false};
   renderAgentTestOut();
   try{
     const payload=source?{source}:{};
     const r=await api("/v1/agents/"+encodeURIComponent(id)+"/test","POST",payload);
     const viaTag=r.via?(VIA_LABELS[r.via]||r.via):(r.delivery_mode||"test");
-    const waiting=r.ok&&r.state!=="acked";
+    const doneNow=r.state==="acked"||r.state==="pull_ready"||!r.ok;
+    const waiting=r.ok&&!doneNow;
     agentTestNote={
       id,
       batchId:r.batch_id||"",
       via:r.via||"",
-      done:r.state==="acked"||!r.ok,
+      done:doneNow,
       html:(waiting?busyLine(`${name} [${viaTag}]: ${r.detail} (${r.latency_ms} ms)`):line(r.ok?"ok":"fail",`${name} [${viaTag}]: ${r.detail} (${r.latency_ms} ms)`))+(r.fix?line("fix",r.fix):"")
         +(r.ok?"":healBarHTML({area:"agent",target:a?a.kind:id,action:`Testing ${name}`,error:r.detail||"Agent test failed",fix:r.fix||""}))
     };
@@ -3678,7 +3682,7 @@ document.addEventListener("visibilitychange",()=>{
   if(view==="perms") loadMP().then(()=>{drawMP();renderNav()});
   if(view==="sources"){loadGcloud();if(!gmPoll) renderGmail()}
   if(view==="rules") loadRules(true);
-  if(view==="lifeline"&&window.LLCases) window.LLCases.onRefresh();
+  if(view==="lifeline"&&st&&st.lifeline_enabled&&window.LLCases) window.LLCases.onRefresh();
   if(view==="power"||view==="settings") loadPower();
 });
 
@@ -3712,7 +3716,7 @@ document.addEventListener("visibilitychange",()=>{
   });
 
   setInterval(()=>{if(!document.hidden) refresh()},2000);
-  setInterval(()=>{if(!document.hidden&&view==="lifeline"&&window.LLCases) window.LLCases.onRefresh()},5000);
+  setInterval(()=>{if(!document.hidden&&view==="lifeline"&&st&&st.lifeline_enabled&&window.LLCases) window.LLCases.onRefresh()},5000);
   setInterval(async()=>{if(document.hidden||view!=="perms") return;await loadMP();drawMP();renderNav()},2000);
   setInterval(()=>{if(document.hidden||view!=="sources") return;loadGcloud();if(!gmPoll) renderGmail()},3000);
   setInterval(()=>{if(document.hidden||view!=="rules") return;loadRules(true)},4000);
