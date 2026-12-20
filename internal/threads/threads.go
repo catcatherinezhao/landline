@@ -7,6 +7,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -1086,7 +1087,7 @@ func sendClaude(ctx context.Context, threadID, message string) (*SendResult, err
 		Result  string `json:"result"`
 		IsError bool   `json:"is_error"`
 	}
-	json.Unmarshal(bytes.TrimSpace(out.Bytes()), &res)
+	parseClaudeJSON(out.Bytes(), &res)
 	if res.IsError {
 		return nil, fmt.Errorf("Claude Code returned an error: %s", store.Clip(res.Result, 400))
 	}
@@ -1666,41 +1667,69 @@ func createCodex(ctx context.Context, title, workspace, message string) (*SendRe
 	}, nil
 }
 
+func newUUIDv4() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	b[6] = (b[6] & 0x0f) | 0x40
+	b[8] = (b[8] & 0x3f) | 0x80
+	return fmt.Sprintf("%08x-%04x-%04x-%04x-%012x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
+}
+
+func parseClaudeJSON(raw []byte, dst any) bool {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return false
+	}
+	if json.Unmarshal(trimmed, dst) == nil {
+		return true
+	}
+	lines := bytes.Split(trimmed, []byte("\n"))
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := bytes.TrimSpace(lines[i])
+		if len(line) < 2 || line[0] != '{' {
+			continue
+		}
+		if json.Unmarshal(line, dst) == nil {
+			return true
+		}
+	}
+	return false
+}
+
 func createClaude(ctx context.Context, title, workspace, message string) (*SendResult, error) {
 	bin := claudecode.Path()
 	if bin == "" {
 		return nil, fmt.Errorf("Claude Code CLI (`claude`) not found on this Mac")
 	}
-	args := []string{"-p", "--output-format", "json", "--permission-mode", "bypassPermissions"}
+	sessionID := newUUIDv4()
+	args := []string{"-p", "--session-id", sessionID, "--output-format", "json", "--permission-mode", "bypassPermissions"}
 	if title != "" {
 		args = append(args, "--name", title)
 	}
-	cmd := osx.Command(ctx, bin, args...)
+	// Detach onto a 30-minute background context so multi-step Claude Code tasks run to completion
+	// without hitting a short MCP timeout or spawning duplicate sessions.
+	bgCtx, bgCancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	cmd := osx.Command(bgCtx, bin, args...)
 	cmd.Dir = validWorkspaceDir(workspace)
 	cmd.Stdin = strings.NewReader(message)
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
-	if err := cmd.Run(); err != nil {
-		tail := strings.TrimSpace(errb.String() + " " + out.String())
-		return nil, fmt.Errorf("claude create failed: %s", store.Clip(tail, 400))
+	if err := cmd.Start(); err != nil {
+		bgCancel()
+		return nil, fmt.Errorf("claude create failed to start: %v", err)
 	}
-	var res struct {
-		SessionID string `json:"session_id"`
-		Result    string `json:"result"`
-		IsError   bool   `json:"is_error"`
-	}
-	json.Unmarshal(bytes.TrimSpace(out.Bytes()), &res)
-	if res.IsError || res.SessionID == "" {
-		return nil, fmt.Errorf("claude create failed: %s", store.Clip(res.Result+" "+out.String(), 300))
-	}
+	go func() {
+		defer bgCancel()
+		_ = cmd.Wait()
+	}()
 	return &SendResult{
 		OK:       true,
 		Harness:  "claude-code",
-		ThreadID: res.SessionID,
+		ThreadID: sessionID,
 		Title:    title,
 		Channel:  "claude-cli",
 		Status:   "created",
-		Response: store.Clip(strings.TrimSpace(res.Result), 500),
+		Response: "Claude Code session created and running in background.",
 		SentAt:   store.Now(),
 	}, nil
 }

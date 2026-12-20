@@ -1161,6 +1161,14 @@ async function loadUpdates(silent,autoCheck){
     if(!silent) box.innerHTML=`<div class="out">${errOut(e)}</div>`;
   }
 }
+function renderUpdateLogs(logs,extraLine){
+  const all=[...(Array.isArray(logs)?logs:[])];
+  if(extraLine) all.push(extraLine);
+  if(!all.length) return "";
+  return `<pre class="mono" style="font-size:11.5px;line-height:1.5;margin:8px 0 0;padding:8px 10px;background:var(--paper);border:1px solid var(--rule2);max-height:170px;overflow:auto;white-space:pre-wrap">${esc(all.join("\n"))}</pre>`;
+}
+let updLiveTimer=0;
+function stopUpdateLogPoll(){if(updLiveTimer){clearInterval(updLiveTimer);updLiveTimer=0}}
 function renderUpdates(){
   const box=$("#updateBox"); if(!box||!updateState) return;
   const u=updateState.status||{};
@@ -1170,7 +1178,8 @@ function renderUpdates(){
   const statusTag=u.update_available
     ? `<span class="tag ready">Update available</span>`
     : (u.state==="error"?`<span class="tag failed">Error</span>`:`<span class="tag acked">Up to date</span>`);
-  const busy=u.state==="checking"||u.state==="downloading"||u.state==="installing"||u.state==="restarting";
+  const busy=u.state==="checking"||u.state==="downloading"||u.state==="installing";
+  const isRestarting=u.state==="restarting";
   box.innerHTML=`
     <div class="row" style="align-items:center;justify-content:space-between">
       <div><strong>Automatic updates</strong></div>
@@ -1181,9 +1190,10 @@ function renderUpdates(){
     ${u.last_error?`<div class="out" style="margin-top:6px">${line("warn",u.last_error)}</div>`:""}
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
       <button type="button" class="btn sm ghost" id="updCheckBtn" ${busy?"disabled":""}>${u.state==="checking"?"Checking…":"Check now"}</button>
-      ${u.update_available&&u.can_self_update?`<button type="button" class="btn sm" id="updInstallBtn" ${busy?"disabled":""}>${busy?"Updating…":"Install & restart"}</button>`:""}
+      ${u.update_available&&u.can_self_update?`<button type="button" class="btn sm" id="updInstallBtn" ${busy?"disabled":""}>${busy?"Updating…":(isRestarting?"Retry install & restart":"Install & restart")}</button>`:""}
       ${latest&&latest.release_url?`<a class="btn sm ghost" target="_blank" rel="noopener" href="${esc(safeUrl(latest.release_url))}">Release notes</a>`:""}
-    </div>`;
+    </div>
+    ${(u.progress_log&&u.progress_log.length&&!$("#updateOut")?.innerHTML)?renderUpdateLogs(u.progress_log):""}`;
   const sw=$("#updAutoSw");
   if(sw) sw.onclick=async()=>{
     const next=!u.auto_update;
@@ -1212,41 +1222,68 @@ function renderUpdates(){
   };
   const inst=$("#updInstallBtn");
   if(inst) inst.onclick=async()=>{
-    const out=$("#updateOut"); if(out) out.innerHTML=busyLine("Downloading, verifying signature, and installing…");
-    inst.disabled=true; inst.textContent="Updating…";
+    const out=$("#updateOut");
     const prevCommit=u.current_commit||"";
     const startedAt=Date.now();
-    restartingUntil=startedAt+30000;
+    let lastLogs=[];
+    const paintProgress=(banner,logs,extra)=>{
+      if(logs&&logs.length) lastLogs=logs;
+      if(out) out.innerHTML=banner+renderUpdateLogs(lastLogs,extra);
+    };
+    paintProgress(busyLine("Starting update…"),["Starting download and verification…"]);
+    inst.disabled=true; inst.textContent="Updating…";
+    restartingUntil=startedAt+45000;
+    stopUpdateLogPoll();
+    updLiveTimer=setInterval(async()=>{
+      try{
+        const s=await api("/v1/update/status");
+        const st2=s&&s.status;
+        if(st2&&st2.progress_log&&st2.progress_log.length){
+          const stage=st2.state==="downloading"?"Downloading update…":st2.state==="installing"?"Verifying and installing…":st2.state==="restarting"?"Restarting Landline…":"Updating…";
+          paintProgress(busyLine(stage),st2.progress_log);
+        }
+      }catch(_){}
+    },500);
     try{
-      await api("/v1/update/install","POST",{});
-      if(out) out.innerHTML=line("ok","Update installed. Restarting Landline…");
+      const res=await api("/v1/update/install","POST",{});
+      stopUpdateLogPoll();
+      if(res&&res.status&&res.status.progress_log) lastLogs=res.status.progress_log;
+      paintProgress(busyLine("Update installed. Waiting for Landline to restart…"),lastLogs,"Waiting for new daemon on /healthz…");
       toast("Update installed; restarting");
       const pollRestart=async()=>{
-        for(let i=0;i<25;i++){
-          await new Promise(r=>setTimeout(r,1200));
+        for(let i=0;i<30;i++){
+          await new Promise(r=>setTimeout(r,1000));
           try{
             const hr=await fetch("/healthz",{cache:"no-store"});
             if(hr.ok){
               const hj=await hr.json();
               const elapsed=Date.now()-startedAt;
-              if(hj&&hj.ok&&((hj.commit&&prevCommit&&hj.commit!==prevCommit)||elapsed>4500)){
+              if(hj&&hj.ok&&hj.commit&&prevCommit&&hj.commit!==prevCommit){
                 restartingUntil=0;
-                if(out) out.innerHTML=line("ok","Landline restarted. Reloading…");
+                paintProgress(line("ok",`Updated to v${hj.version||""} (${String(hj.commit).slice(0,7)}). Reloading…`),lastLogs,`New daemon ready (${String(hj.commit).slice(0,7)})`);
                 toast("Landline updated");
-                setTimeout(()=>location.reload(),350);
+                setTimeout(()=>location.reload(),450);
                 return;
               }
+              if(elapsed>18000&&i%3===0){
+                paintProgress(busyLine("Still waiting for restarted daemon…"),lastLogs,`Still answering on ${String((hj&&hj.commit)||"").slice(0,7)} (${Math.round(elapsed/1000)}s)`);
+              }
             }
-          }catch(_){}
+          }catch(_){
+            paintProgress(busyLine("Restarting Landline daemon…"),lastLogs,"Daemon stopped; waiting for launchd to start new build…");
+          }
         }
         restartingUntil=0;
-        if(out) out.innerHTML=line("warn","Restart finished or timed out. Reload this page to see the new version.");
+        paintProgress(line("warn","Restart timed out — click Check now or reload this page."),lastLogs,"Timed out waiting for new commit on /healthz");
+        inst.disabled=false; inst.textContent="Retry install & restart";
         loadUpdates(true);
       };
       pollRestart();
     }catch(e){
+      stopUpdateLogPoll();
       restartingUntil=0;
-      if(out) out.innerHTML=errOut(e);
+      if(out) out.innerHTML=errOut(e)+renderUpdateLogs(lastLogs);
+      inst.disabled=false; inst.textContent="Install & restart";
       loadUpdates(true);
     }
   };

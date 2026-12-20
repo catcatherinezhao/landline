@@ -67,6 +67,7 @@ type Status struct {
 	UpdateAvailable bool      `json:"update_available"`
 	UpdateReason    string    `json:"update_reason"`
 	Latest          *Manifest `json:"latest,omitempty"`
+	ProgressLog     []string  `json:"progress_log,omitempty"`
 }
 
 type Manager struct {
@@ -77,14 +78,15 @@ type Manager struct {
 	// OnRestart overrides the detached relaunch helper in tests.
 	OnRestart func(appPath string)
 
-	mu         sync.Mutex
-	state      string
-	lastError  string
-	lastCheck  string
-	etag       string
-	latest     *Manifest
-	installing bool
-	triggerCh  chan struct{}
+	mu          sync.Mutex
+	state       string
+	lastError   string
+	lastCheck   string
+	etag        string
+	latest      *Manifest
+	installing  bool
+	progressLog []string
+	triggerCh   chan struct{}
 }
 
 func New(s *store.Store, version, commit, buildTime string) *Manager {
@@ -203,6 +205,7 @@ func (m *Manager) statusLocked() Status {
 		AutoUpdate:     m.AutoUpdateEnabled(),
 		State:          m.state,
 		LastCheck:      m.lastCheck,
+		ProgressLog:    append([]string(nil), m.progressLog...),
 		LastError:      m.lastError,
 		UpdateReason:   "not checked yet",
 	}
@@ -427,14 +430,35 @@ func (m *Manager) Install(ctx context.Context, targetOverride string) (Status, e
 	m.installing = true
 	m.state = "checking"
 	m.lastError = ""
+	m.progressLog = []string{time.Now().Format("15:04:05") + " Checking release manifest…"}
 	cached := m.latest
 	m.mu.Unlock()
+
+	logStep := func(msg string) {
+		m.mu.Lock()
+		m.progressLog = append(m.progressLog, time.Now().Format("15:04:05")+" "+msg)
+		if len(m.progressLog) > 30 {
+			m.progressLog = m.progressLog[len(m.progressLog)-30:]
+		}
+		m.mu.Unlock()
+	}
+	updateLastStep := func(prefix, msg string) {
+		m.mu.Lock()
+		line := time.Now().Format("15:04:05") + " " + msg
+		if n := len(m.progressLog); n > 0 && strings.Contains(m.progressLog[n-1], prefix) {
+			m.progressLog[n-1] = line
+		} else {
+			m.progressLog = append(m.progressLog, line)
+		}
+		m.mu.Unlock()
+	}
 
 	failInstall := func(err error) (Status, error) {
 		m.mu.Lock()
 		m.installing = false
 		m.state = "error"
 		m.lastError = err.Error()
+		m.progressLog = append(m.progressLog, time.Now().Format("15:04:05")+" Error: "+err.Error())
 		st := m.statusLocked()
 		m.mu.Unlock()
 		if m.S != nil {
@@ -483,6 +507,7 @@ func (m *Manager) Install(ctx context.Context, targetOverride string) (Status, e
 	m.mu.Lock()
 	m.state = "downloading"
 	m.mu.Unlock()
+	logStep(fmt.Sprintf("Downloading v%s (%s)…", man.Version, shortSHA(man.Commit)))
 
 	tmpDir, err := os.MkdirTemp("", "landline-update-*")
 	if err != nil {
@@ -491,18 +516,26 @@ func (m *Manager) Install(ctx context.Context, targetOverride string) (Status, e
 	defer os.RemoveAll(tmpDir)
 
 	zipPath := filepath.Join(tmpDir, "Landline.zip")
-	gotSHA, err := downloadAndHash(ctx, man.ZipURL, zipPath, m.Version)
+	gotSHA, err := downloadAndHash(ctx, man.ZipURL, zipPath, m.Version, func(done, total int64) {
+		if total > 0 {
+			updateLastStep("Downloading ", fmt.Sprintf("Downloading v%s (%s): %.1f / %.1f MB", man.Version, shortSHA(man.Commit), float64(done)/(1<<20), float64(total)/(1<<20)))
+		} else {
+			updateLastStep("Downloading ", fmt.Sprintf("Downloading v%s (%s): %.1f MB", man.Version, shortSHA(man.Commit), float64(done)/(1<<20)))
+		}
+	})
 	if err != nil {
 		return failInstall(err)
 	}
 	if gotSHA != wantSHA {
 		return failInstall(fmt.Errorf("checksum mismatch: expected %s, got %s", wantSHA[:12], gotSHA[:12]))
 	}
+	logStep("Verified SHA-256 checksum (" + gotSHA[:12] + ")")
 
 	m.mu.Lock()
 	m.state = "installing"
 	m.mu.Unlock()
 
+	logStep("Extracting Landline.app…")
 	extractDir := filepath.Join(tmpDir, "extract")
 	if err := os.MkdirAll(extractDir, 0o755); err != nil {
 		return failInstall(err)
@@ -515,14 +548,18 @@ func (m *Manager) Install(ctx context.Context, targetOverride string) (Status, e
 		return failInstall(fmt.Errorf("update archive did not contain Landline.app"))
 	}
 
+	logStep("Verifying Apple Developer ID signature and notarization…")
 	if err := verifyBundleSignature(stagedApp, target); err != nil {
 		return failInstall(err)
 	}
+	logStep("Signature and notarization verified")
 
+	logStep("Swapping " + target + "…")
 	if err := atomicSwapBundle(stagedApp, target); err != nil {
 		return failInstall(err)
 	}
 
+	logStep("Update installed; restarting Landline…")
 	m.mu.Lock()
 	m.installing = false
 	m.state = "restarting"
@@ -544,7 +581,23 @@ func (m *Manager) Install(ctx context.Context, targetOverride string) (Status, e
 	return st, nil
 }
 
-func downloadAndHash(ctx context.Context, rawURL, dstPath, version string) (string, error) {
+type progressWriter struct {
+	total    int64
+	done     int64
+	lastStep int64
+	onTick   func(done, total int64)
+}
+
+func (p *progressWriter) Write(b []byte) (int, error) {
+	p.done += int64(len(b))
+	if p.onTick != nil && (p.done-p.lastStep >= 1<<20 || (p.total > 0 && p.done >= p.total)) {
+		p.lastStep = p.done
+		p.onTick(p.done, p.total)
+	}
+	return len(b), nil
+}
+
+func downloadAndHash(ctx context.Context, rawURL, dstPath, version string, onProgress func(done, total int64)) (string, error) {
 	reqCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, rawURL, nil)
@@ -575,8 +628,9 @@ func downloadAndHash(ctx context.Context, rawURL, dstPath, version string) (stri
 	}
 	defer f.Close()
 	h := sha256.New()
+	pw := &progressWriter{total: resp.ContentLength, onTick: onProgress}
 	limited := io.LimitReader(resp.Body, maxArchiveBytes+1)
-	n, err := io.Copy(io.MultiWriter(f, h), limited)
+	n, err := io.Copy(io.MultiWriter(f, h, pw), limited)
 	if err != nil {
 		return "", fmt.Errorf("download interrupted: %w", err)
 	}
@@ -678,7 +732,12 @@ func scheduleRelaunch(targetApp string) {
 		// Running inside launchd (KeepAlive=true): flushing HTTP response then exiting cleanly lets launchd
 		// spawn the newly swapped binary with a fresh PID and macOS TCC identity, without killing our own helper.
 		time.AfterFunc(800*time.Millisecond, func() {
-			_ = exec.Command("osascript", "-e", `tell application "Landline" to quit`).Run()
+			hadApp := exec.Command("pgrep", "-x", "Landline").Run() == nil
+			if hadApp {
+				_ = exec.Command("osascript", "-e", `tell application "Landline" to quit`).Run()
+				time.Sleep(400 * time.Millisecond)
+				_ = exec.Command("open", "-g", "-a", targetApp).Start()
+			}
 			os.Exit(0)
 		})
 		return
