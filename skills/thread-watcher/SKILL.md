@@ -62,7 +62,7 @@ For Slack, LinkedIn, Intercom, or any other web chat, pass `--selectors-file <pa
      --preset teams \
      --title-contains "Support" \
      --label "Teams Support" \
-     --cursor-file ~/.landline/watchers/teams-support.json \
+     --cursor-file "$HOME/Library/Application Support/Landline/watchers/teams-support.json" \
      --debounce-seconds 15 \
      --agent landline
    ```
