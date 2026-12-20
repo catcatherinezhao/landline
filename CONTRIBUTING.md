@@ -7,7 +7,7 @@ Thanks for helping improve Landline! Landline is an open-source, local-first mac
 1. Fork and clone `https://github.com/darkshadoww/landline`.
 2. Ensure you have **macOS 13+** and **Go 1.22+** installed.
 3. Read [docs/SPEC.md](./docs/SPEC.md) and [docs/STATUS.md](./docs/STATUS.md) before making large architectural changes.
-4. For substantial new features or new agent integrations, open an issue first so we can align on the design.
+4. For substantial new features, new agent integrations, or recurring friction/issues, flag them (sanitized, zero personal data) in the [Landline Discord](https://discord.gg/ax6b7yfGnR) or open an issue so we can align on the design.
 
 ## Repository Layout
 

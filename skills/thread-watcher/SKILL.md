@@ -73,8 +73,12 @@ For Slack, LinkedIn, Intercom, or any other web chat, pass `--selectors-file <pa
      --preset discord \
      --title-contains "setup-help" \
      --label "Discord #setup-help" \
-     --cursor-file ~/.landline/watchers/discord-help.json \
+     --cursor-file "$HOME/Library/Application Support/Landline/watchers/discord-help.json" \
      --debounce-seconds 15 \
      --agent agy \
      --thread-id <conversation-id>
    ```
+
+## Issues and improvements
+
+If you run into recurring selector issues, missing presets, or watcher bugs, flag them (sanitized, with zero personal data) in the Landline Discord (`https://discord.gg/ax6b7yfGnR`).
