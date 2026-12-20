@@ -1192,11 +1192,36 @@ function renderUpdates(){
   if(inst) inst.onclick=async()=>{
     const out=$("#updateOut"); if(out) out.innerHTML=busyLine("Downloading, verifying signature, and installing…");
     inst.disabled=true; inst.textContent="Updating…";
-    restartingUntil=Date.now()+20000;
+    const prevCommit=u.current_commit||"";
+    const startedAt=Date.now();
+    restartingUntil=startedAt+30000;
     try{
       await api("/v1/update/install","POST",{});
       if(out) out.innerHTML=line("ok","Update installed. Restarting Landline…");
       toast("Update installed; restarting");
+      const pollRestart=async()=>{
+        for(let i=0;i<25;i++){
+          await new Promise(r=>setTimeout(r,1200));
+          try{
+            const hr=await fetch("/healthz",{cache:"no-store"});
+            if(hr.ok){
+              const hj=await hr.json();
+              const elapsed=Date.now()-startedAt;
+              if(hj&&hj.ok&&((hj.commit&&prevCommit&&hj.commit!==prevCommit)||elapsed>4500)){
+                restartingUntil=0;
+                if(out) out.innerHTML=line("ok","Landline restarted. Reloading…");
+                toast("Landline updated");
+                setTimeout(()=>location.reload(),350);
+                return;
+              }
+            }
+          }catch(_){}
+        }
+        restartingUntil=0;
+        if(out) out.innerHTML=line("warn","Restart finished or timed out. Reload this page to see the new version.");
+        loadUpdates(true);
+      };
+      pollRestart();
     }catch(e){
       restartingUntil=0;
       if(out) out.innerHTML=errOut(e);
