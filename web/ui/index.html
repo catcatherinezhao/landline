@@ -1063,7 +1063,7 @@ const HELP_OAUTH=`<div class="help">Sign in on Google's page without an app pass
 // ---------- macOS permissions ----------
 let mp=null, mpShown="", mpNote={k:"",html:""}, mpBusy="", mpShowDrag=false, lastMpKey="";
 const mpNoteFor=k=>mpNote.k===k&&mpNote.html?`<div class="out mp-note">${mpNote.html}</div>`:"";
-const isPermErr=t=>/(full disk|permission|not permitted|macos blocked|contacts.*access|automation.*denied|address book)/i.test(String(t||""));
+const isPermErr=t=>/(full disk|permission|not permitted|macos blocked|contacts.*access|automation.*denied|address book|unable to open|access denied|cannot read the (messages|call|address))/i.test(String(t||""));
 async function loadMP(){
   if(mpInFlight) return mp;
   mpInFlight=true;
@@ -1319,7 +1319,7 @@ function drawMP(){
         ${badge("2",contacts.granted)}
         <div class="perm-list-text">
           <div class="perm-list-name">Contacts ${infoDot(MP_TIPS.contacts||"")}</div>
-          <div class="perm-list-sub">Resolves phone numbers and emails to real names.</div>
+          <div class="perm-list-sub">${contacts.granted?"Resolves phone numbers and emails to real names.":(!fda.granted?"Grant Full Disk Access above first, or click Request Access below.":"Click Request Access and approve the macOS prompt, or enable Landline in System Settings → Contacts.")}</div>
         </div>
         ${pill(contacts.granted,"Granted","Needs access",contactsTip)}
         ${!contacts.granted?`<button type="button" class="kill primary" data-mpreq="contacts" ${mpBusy==="contacts"?"disabled":""}>${mpBusy==="contacts"?"Waiting for macOS…":"Request Access"}</button><button type="button" class="kill" data-mpopen="contacts">Open Settings</button>`:""}
@@ -1339,7 +1339,7 @@ function drawMP(){
           <div class="perm-list-name">Automation (Messages) ${infoDot(MP_TIPS.automation||"")}</div>
           <div class="perm-list-sub">${auto.granted?"Allowed to send texts through Apple Messages.":"Optional, needed only if you let agents send texts."}</div>
         </div>
-        ${auto.granted?pill(true,"Granted","",autoTip):`<span class="mp-pill" data-tip="${esc(autoTip)}">Optional</span><button type="button" class="kill" data-mpreq="automation" ${mpBusy==="automation"?"disabled":""}>${mpBusy==="automation"?"Waiting…":"Allow"}</button>`}
+        ${auto.granted?pill(true,"Granted","",autoTip):`<span class="mp-pill" data-tip="${esc(autoTip)}">Optional</span><button type="button" class="kill" data-mpreq="automation" ${mpBusy==="automation"?"disabled":""}>${mpBusy==="automation"?"Waiting…":"Allow"}</button><button type="button" class="kill" data-mpopen="automation">Open Settings</button>`}
       </div>${mpNoteFor("automation")}`
     +`<details class="pr-fixed" style="margin-top:14px"><summary>Permission stuck? Reset a stale macOS entry</summary>
         <div class="help" style="margin-top:6px">If macOS shows a permission enabled but Landline still cannot read it, reset that entry below and grant it again.</div>
@@ -1522,9 +1522,12 @@ async function renderSourcesTab(){
   try{
     const r=await api("/v1/sources");
     const avail=(r.available||[]).filter(x=>x.type!=="whatsapp");
-    $("#macSourcesList").innerHTML=avail.length?avail.map(x=>`<div class="row"><span class="lamp ${x.enabled?(x.ok?"ok":"bad"):""}"></span><span class="lbl">${esc(SRC_LABELS[x.type]||cap(x.type))}</span><span class="det" title="${esc(x.detail||"")}">${esc(x.detail||(x.enabled?"Enabled":"Not enabled"))}</span>${x.enabled
+    $("#macSourcesList").innerHTML=avail.length?avail.map(x=>{
+      const permIssue=x.enabled&&!x.ok&&isPermErr(x.detail||"");
+      return `<div class="row"><span class="lamp ${x.enabled?(x.ok?"ok":"bad"):""}"></span><span class="lbl">${esc(SRC_LABELS[x.type]||cap(x.type))}</span><span class="det${permIssue?" err":""}" title="${esc(x.detail||"")}">${permIssue?"Permission needed":esc(x.detail||(x.enabled?"Enabled":"Not enabled"))}</span>${permIssue?`<button type="button" class="kill primary" data-go="perms">Open Permissions</button>`:""}${x.enabled
       ?`<button type="button" class="kill" data-test-src="${esc(x.type)}" data-tip="Run a live non-destructive read check on this source.">Test read</button>${x.type==="imessage"?`<button type="button" class="kill" data-test-src="imessage" data-test-write data-tip="Send one text to your own address through Messages, then verify it arrives.">Test send</button>`:""}<button type="button" class="kill danger" data-dis-src="${esc(x.type)}" data-tip="Stop reading from this Mac source.">Disable</button>`
-      :`<button type="button" class="kill primary" data-en-src="${esc(x.type)}" data-tip="Enable this local Mac source and verify read access.">Enable</button>`}</div>${srcNoteHTML(x.type,"")}`).join(""):`<div class="empty">No local sources detected</div>`;
+      :`<button type="button" class="kill primary" data-en-src="${esc(x.type)}" data-tip="Enable this local Mac source and verify read access.">Enable</button>`}</div>${srcNoteHTML(x.type,"")}`;
+    }).join(""):`<div class="empty">No local sources detected</div>`;
     document.querySelectorAll("[data-en-src]").forEach(b=>b.onclick=()=>enableLocalSource(b.dataset.enSrc,b));
     document.querySelectorAll("[data-dis-src]").forEach(b=>b.onclick=()=>disableLocalSource(b.dataset.disSrc,b));
   }catch(err){$("#macSourcesList").innerHTML=`<div class="out">${errOut(err)}</div>`}
@@ -2571,7 +2574,11 @@ function renderDash(){
   $("#kill").classList.toggle("on",st.paused);$("#kill").textContent=st.paused?"Resume":"Pause";
   $("#statusPill").dataset.tip=st.paused?"Paused. External access, agent wakes, and outbound sends are off.":"Landline is running locally on this Mac and listening for new messages.";
 
-  $("#sources").innerHTML=st.sources.length?st.sources.map(s=>{
+  const missingPerms=[];
+  if(mp&&!(mp.full_disk_access||{}).granted) missingPerms.push("Full Disk Access");
+  if(mp&&!(mp.contacts||{}).granted) missingPerms.push("Contacts");
+  const permBanner=missingPerms.length?`<div class="notice warn" style="margin:0 0 10px;align-items:center;justify-content:space-between"><div><b>Mac permissions needed:</b> ${esc(missingPerms.join(" and "))}</div><button type="button" class="kill primary" data-go="perms">Open Permissions</button></div>`:"";
+  $("#sources").innerHTML=permBanner+(st.sources.length?st.sources.map(s=>{
     const det=s.detail||s.state||"";
     const acct=s.account&&s.account!=="local"&&!det.includes(s.account)?` <span class="dim" style="margin-left:6px">${esc(s.account)}</span>`:"";
     const permIssue=s.state==="error"&&isPermErr(det);
@@ -2579,7 +2586,7 @@ function renderDash(){
       return `<div class="row"><span class="lamp bad"></span><span class="lbl">${esc(SRC_LABELS[s.type]||cap(s.type))}${acct}</span><span class="det err">Permission needed</span><button type="button" class="kill primary" data-go="perms">Open Permissions</button></div>${srcNoteHTML(s.type,s.account||"")}`;
     }
     return `<div class="row"><span class="lamp ${lampOf(s.state)}"></span><span class="lbl">${esc(SRC_LABELS[s.type]||cap(s.type))}${acct}</span><span class="det">${esc(det)}</span><button type="button" class="kill" data-test-src="${esc(s.type)}" data-test-acct="${esc(s.account||"")}" data-tip="Run a live non-destructive read check on this source.">Test</button></div>${srcNoteHTML(s.type,s.account||"")}`;
-  }).join(""):`<div class="empty">None connected</div>`;
+  }).join(""):`<div class="empty">None connected</div>`);
 
   $("#agents").innerHTML=(st.agents.length?st.agents.map(a=>{
     const role=a.is_inbox?fmtWake(a.wake):(a.inbox_eligible===false?fmtWake(a.wake):"On-demand & handoffs");

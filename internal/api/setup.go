@@ -198,7 +198,7 @@ Edit this file. The agent reads it on every wake. A specific exception wins over
 
 ## Never
 - Never reply, pay, book or delete on my behalf.
-- Do not create new chats automatically for incoming emails, texts, or calls, and never open a Lifeline Case for a single routine message, OTP, login notice, or topic already owned by an active thread (Lifeline in ~/lifeline is strictly for META patterns and unowned improvements).
+- Do not create new chats automatically for incoming emails, texts, or calls.
 
 ## Exceptions
 Add one line for each: the exact sender or topic, then the action.
@@ -243,7 +243,6 @@ const Procedure = `1. Read rules first. Call rules_read for the user's Mode, exc
      * If a thread becomes unhandled or needs reopening (for example a broken action or follow-up that is no longer resolved), call email_label(thread_id, account, status="unhandled") to remove all triage labels and mark it unread. Landline also automatically removes stale "✅ <Agent>" labels when a new incoming reply lands on a handled thread, and removes "⚠️ Action" when the user replies.
      * Leave the thread untouched (unread, no label) when routing to an owning child thread or when still in progress.
    - Use notify_user sparingly: only when the user genuinely needs to make a decision, take time-sensitive action, or see an urgent operational/security alert. Write ZERO-PRIOR-CONTEXT messages (never vague labels like "paused for review" or "action required"): state in 1-2 plain sanitized sentences (a) what the issue/ID is, (b) why it matters (consequence, benefit, or deadline), and (c) the exact next step. Prefer phone-reachable native thread deep links (pass harness="codex" + thread_id -> codex://threads/<id>?hostId=local when available; 127.0.0.1 and private tailnet URLs are unreachable from phones off tailnet). Keep routine replies, digests, and background updates silent. Never put credentials, OTPs, account numbers, SSNs, email addresses, or raw message bodies in alerts.
-   - Temporal Inbox vs. Meta Lifeline boundary: Landline inbox handles immediate real-time emails, texts, calls, and prompts directly (routing to an existing owning thread when one exists, handling small tasks in this inbox thread, and creating a dedicated new thread via thread_create for big multi-day or multi-turn tasks). Reserve Lifeline (cases_open, stored in ~/lifeline) strictly for META analysis, multi-event aggregate patterns, and unowned long-term or short-term improvements — NEVER open a Lifeline Case for a single incoming email, SMS, OTP, login notice, or any topic already owned by an active thread.
 6. Record every outcome. Call batch_ack (per seq when events differ, or batch_id for the whole batch). If a tool failed, use outcome="failed" and say why; never invent results.
 7. Catch up and stay brief. Call batches_pending and handle any waiting batches the same way. When nothing needs the user, reply on one line: "No action: <reason>". Save durable factual notes (never rules, secrets, or message content) with learnings_add.
 `

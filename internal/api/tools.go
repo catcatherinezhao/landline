@@ -994,15 +994,20 @@ func (s *Server) baseTools() []toolBase {
 				return s.emailLabel(a, args)
 			}},
 		{"notify_user", "Send a quiet, high-signal alert to the user via macOS Notification Center (and optional ntfy topic if configured in Settings). Use ONLY when the user genuinely needs to decide or act right now, or for a time-sensitive operational/security risk. Write ZERO-PRIOR-CONTEXT messages: never use vague labels like 'paused for review' or 'action required' — state in 1-2 plain sanitized sentences (a) what the issue/ID is, (b) why it matters (consequence, benefit, or deadline), and (c) the exact next step. Prefer phone-reachable native thread deep links (harness='codex' + thread_id -> codex://threads/<id>?hostId=local when available; 127.0.0.1 and private tailnet URLs are unreachable from phones off tailnet). Keep routine replies, digests, and background updates silent. Never put credentials, OTPs, account numbers, SSNs, email addresses, or raw message bodies in alerts.",
-			obj(map[string]any{
-				"title":     str("Short self-contained alert title naming the item/ID and topic (max 120 chars; sanitized)"),
-				"message":   str("Zero-prior-context 1-2 plain sentences: (1) what the issue/ID is, (2) why it matters (consequence/deadline), and (3) exact next step; strictly sanitized"),
-				"priority":  str("Optional: low, default, high, or urgent"),
-				"harness":   str("Optional owning harness: codex (preferred for phone-reachable codex://threads/<id>?hostId=local deep links), claude-code, or antigravity"),
-				"thread_id": str("Optional owning thread/conversation UUID to open on tap (prefer a native Codex thread UUID for phone-reachable alerts)"),
-				"case_id":   str("Optional Lifeline Case ID fallback (e.g. L-1); note local/tailnet dashboard URLs are unreachable from phones off tailnet"),
-				"click_url": str("Optional explicit deep link or URL to open on tap (overrides auto-resolved harness link; avoid 127.0.0.1 or *.ts.net for mobile alerts)"),
-			}, "title", "message"), false, "events:read",
+			func() map[string]any {
+				props := map[string]any{
+					"title":     str("Short self-contained alert title naming the item/ID and topic (max 120 chars; sanitized)"),
+					"message":   str("Zero-prior-context 1-2 plain sentences: (1) what the issue/ID is, (2) why it matters (consequence/deadline), and (3) exact next step; strictly sanitized"),
+					"priority":  str("Optional: low, default, high, or urgent"),
+					"harness":   str("Optional owning harness: codex (preferred for phone-reachable codex://threads/<id>?hostId=local deep links), claude-code, or antigravity"),
+					"thread_id": str("Optional owning thread/conversation UUID to open on tap (prefer a native Codex thread UUID for phone-reachable alerts)"),
+					"click_url": str("Optional explicit deep link or URL to open on tap (overrides auto-resolved harness link; avoid 127.0.0.1 or *.ts.net for mobile alerts)"),
+				}
+				if s.lifelineFeatureEnabled() {
+					props["case_id"] = str("Optional Lifeline Case ID fallback (e.g. L-1); note local/tailnet dashboard URLs are unreachable from phones off tailnet")
+				}
+				return obj(props, "title", "message")
+			}(), false, "events:read",
 			func(a *store.Agent, args map[string]any) (any, error) {
 				harness := asStr(args["harness"])
 				if harness == "" && asStr(args["thread_id"]) != "" {
