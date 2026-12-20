@@ -202,7 +202,7 @@ func TestDeboardCloudAgentRevokesEveryTokenAndGivesACleanupPrompt(t *testing.T) 
 	if rc.Kind != "muse" || len(rc.ManualLinks) != 0 {
 		t.Errorf("receipt: kind %q, links %v", rc.Kind, rc.ManualLinks)
 	}
-	for _, want := range []string{"~/hooks/definitions/landline.json", "~/hooks/scripts/landline.sh", "~/hooks/state/landline.json", "hook named landline", "landline-inbox", "token", "tailnet"} {
+	for _, want := range []string{"email-wake", "LANDLINE_TOKEN", "landline-inbox", "token", "tailnet"} {
 		if !strings.Contains(rc.CleanupPrompt, want) {
 			t.Errorf("the Muse cleanup prompt does not name %q:\n%s", want, rc.CleanupPrompt)
 		}
@@ -264,7 +264,7 @@ func TestDeboardDotDropsItsSubscriptions(t *testing.T) {
 	if rc.Kind != "dots" || len(rc.ManualLinks) != 0 {
 		t.Errorf("receipt: kind %q, links %v", rc.Kind, rc.ManualLinks)
 	}
-	for _, want := range []string{"MCP connector", "webhook callback", EventBatchReady, "signing secret"} {
+	for _, want := range []string{"MCP connector", "Gmail event automation", "webhook callback", EventBatchReady, "Landline tokens"} {
 		if !strings.Contains(rc.CleanupPrompt, want) {
 			t.Errorf("the Dots cleanup prompt does not name %q:\n%s", want, rc.CleanupPrompt)
 		}

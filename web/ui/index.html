@@ -80,6 +80,8 @@ nav button:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
 nav .n{display:none;margin-right:7px;opacity:.75}
 nav button.done .n{color:var(--green);opacity:1}
 nav button.on.done .n{color:inherit}
+nav .nav-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--red);margin-left:6px;vertical-align:middle;box-shadow:0 0 0 2px color-mix(in srgb,var(--red) 25%,transparent)}
+nav button.on .nav-dot{box-shadow:0 0 0 2px color-mix(in srgb,#fff 35%,transparent)}
 .next{display:none;justify-content:flex-end;margin:-4px 0 18px}
 .next .btn{margin-right:0}
 body.onboarding nav .n{display:inline}
@@ -131,6 +133,7 @@ h2{font:600 12px var(--mono);letter-spacing:.14em;text-transform:uppercase;color
 
 /* buttons & controls */
 .btn{font:600 13px var(--mono);border:1px solid var(--ink);background:var(--ink);color:var(--paper);padding:9px 16px;cursor:pointer;margin-right:8px;display:inline-flex;align-items:center;gap:6px;text-decoration:none}
+.btn.sm{padding:5px 10px;font-size:11.5px;margin-right:0}
 .btn:hover{opacity:.9}
 .btn.ghost{background:transparent;color:var(--ink)}
 .btn.danger{background:var(--red);border-color:var(--red);color:#fff}
@@ -764,7 +767,7 @@ const KIND_TIPS={
   antigravity:"Creates an Antigravity inbox conversation, adds Landline to ~/.gemini/config/mcp_config.json, and wakes it automatically for new events.",
   "claude-desktop":"Adds Landline to your local Claude Desktop MCP configuration.",
   local:"Generates an MCP stdio command for any local desktop agent.",
-  dots:"OpenAI Dots cloud agent using MCP 2.0 event subscriptions with signed webhooks.",
+  dots:"OpenAI Dots cloud agent using Gmail event automations and the Landline MCP connector.",
   grokbot:"Pushes Landline wake notices to Grok Bot's webhook using its Bearer key (stored in macOS Keychain).",
   muse:"Wakes Muse by sending metadata-only emails from your Gmail account to Muse's inbox (no webhook, no polling script).",
   chatgpt:"Connects via ChatGPT Custom MCP Server over your public address.",
@@ -813,10 +816,13 @@ async function markSetupDone(){
 }
 
 function navItems(){
+  const permAlert=!!(mp&&!mpOK());
+  const srcAlert=!!(st&&(st.sources||[]).some(s=>s.state==="error"));
+  const setAlert=!!(st&&((st.write_errors>0)||(st.ingress&&st.ingress.state==="error")));
   if(!setupDone){
     return [
-      {v:"perms",step:"1",label:"Permissions",done:mpOK()},
-      {v:"sources",step:"2",label:"Sources",done:!!(st&&st.sources.length)},
+      {v:"perms",step:"1",label:"Permissions",done:mpOK(),alert:permAlert},
+      {v:"sources",step:"2",label:"Sources",done:!!(st&&st.sources.length),alert:srcAlert},
       {v:"agents",step:"3",label:"Agents",done:!!(st&&st.agents.length)},
       {v:"rules",step:"4",label:"Rules",done:false},
       {v:"voice",step:"5",label:"iPhone",done:voicePairedCount>0},
@@ -827,12 +833,12 @@ function navItems(){
   const items=[
     {v:"dash",label:"Activity"},
     ...(st&&st.lifeline_enabled?[{v:"lifeline",label:"Lifeline"}]:[]),
-    {v:"sources",label:"Sources"},
+    {v:"sources",label:"Sources",alert:srcAlert},
     {v:"agents",label:"Agents"},
     {v:"voice",label:"iPhone"},
     {v:"rules",label:"Rules"},
-    {v:"perms",label:"Permissions"},
-    {v:"settings",label:"Settings"}
+    {v:"perms",label:"Permissions",alert:permAlert},
+    {v:"settings",label:"Settings",alert:setAlert}
   ];
   return items;
 }
@@ -840,13 +846,14 @@ function renderNav(){
   document.body.classList.toggle("onboarding",!setupDone);
   const nav=$("#mainNav"); if(!nav) return;
   const items=navItems();
-  const sig=items.map(i=>`${i.v}:${i.done?1:0}:${view===i.v?1:0}`).join("|");
+  const sig=items.map(i=>`${i.v}:${i.done?1:0}:${i.alert?1:0}:${view===i.v?1:0}`).join("|");
   if(nav.dataset.sig!==sig){
     nav.dataset.sig=sig;
     nav.innerHTML=items.map(i=>{
       const on=view===i.v;
       const stepNum=i.step?`<span class="n">${i.done?"✓":esc(i.step)}</span>`:"";
-      return `<button type="button" role="tab" id="tab-${i.v}" aria-controls="v-${i.v}" aria-selected="${on}" tabindex="${on?0:-1}" data-v="${i.v}" class="${on?"on":""}${i.done?" done":""}">${stepNum}${esc(i.label)}</button>`;
+      const dot=i.alert?`<span class="nav-dot" aria-label="Action needed" title="Action needed"></span>`:"";
+      return `<button type="button" role="tab" id="tab-${i.v}" aria-controls="v-${i.v}" aria-selected="${on}" tabindex="${on?0:-1}" data-v="${i.v}" class="${on?"on":""}${i.done?" done":""}">${stepNum}${esc(i.label)}${dot}</button>`;
     }).join("");
     nav.querySelectorAll("button").forEach(b=>{
       b.onclick=()=>show(b.dataset.v);
@@ -1054,12 +1061,27 @@ const HELP_CLIENT=`To download the JSON file: open ${A("https://console.cloud.go
 const HELP_OAUTH=`<div class="help">Sign in on Google's page without an app password. Requires a Desktop OAuth client JSON file from Google Cloud. ${HELP_CLIENT}</div>`;
 
 // ---------- macOS permissions ----------
-let mp=null, mpShown="", mpNote={k:"",html:""}, mpBusy="", mpShowDrag=false;
+let mp=null, mpShown="", mpNote={k:"",html:""}, mpBusy="", mpShowDrag=false, lastMpKey="";
 const mpNoteFor=k=>mpNote.k===k&&mpNote.html?`<div class="out mp-note">${mpNote.html}</div>`:"";
+const isPermErr=t=>/(full disk|permission|not permitted|macos blocked|contacts.*access|automation.*denied|address book)/i.test(String(t||""));
 async function loadMP(){
   if(mpInFlight) return mp;
   mpInFlight=true;
-  try{const j=await api("/v1/permissions");mp=j&&j.full_disk_access?j:null}catch(e){mp=null}
+  try{
+    const j=await api("/v1/permissions");
+    mp=j&&j.full_disk_access?j:null;
+    const nextKey=mp?`${!!mp.full_disk_access.granted}:${!!(mp.contacts||{}).granted}:${!!(mp.automation||{}).granted}:${!!(mp.start_at_login||{}).on}`:"";
+    if(nextKey&&nextKey!==lastMpKey){
+      const hadPrev=lastMpKey!=="";
+      lastMpKey=nextKey;
+      renderNav();
+      if(view==="perms") drawMP();
+      if(hadPrev){
+        refresh();
+        if(view==="sources") renderSourcesTab();
+      }
+    }
+  }catch(e){mp=null}
   finally{mpInFlight=false}
   return mp;
 }
@@ -1094,7 +1116,7 @@ function renderTelemetry(){
     ${t.env_disabled?`<div class="row"><span class="det">Disabled via environment variable (<code>DO_NOT_TRACK</code> / <code>LANDLINE_TELEMETRY</code>)</span></div>`:""}
     <details class="pr-fixed" style="margin-top:8px">
       <summary>Inspect exact JSON sent</summary>
-      <pre class="mono" style="font-size:11.5px;margin:8px 0 0;padding:10px;background:var(--paper2);border:1px solid var(--rule2);overflow:auto">${esc(JSON.stringify(t.preview||{},null,2))}</pre>
+      <pre class="mono" style="font-size:11.5px;margin:8px 0 0;padding:10px;background:var(--paper);border:1px solid var(--rule2);overflow:auto">${esc(JSON.stringify(t.preview||{},null,2))}</pre>
     </details>`;
   const sw=$("#telSw");
   if(sw) sw.onclick=async()=>{
@@ -1111,15 +1133,13 @@ let updateState=null;
 let updateOnboardChecked=false;
 function updateOK(){
   const u=updateState&&updateState.status;
-  return !!(u&&u.auto_update&&u.last_check&&u.state!=="error");
+  return !!(u&&(u.last_check||!u.auto_update||u.state==="error"));
 }
 function syncFinishSetupBtn(){
   const btn=$("#finishSetup");
   if(!btn) return;
-  const u=updateState&&updateState.status;
-  const ready=updateOK();
-  btn.disabled=!ready;
-  btn.title=ready?"":(u&&!u.auto_update?"Turn on Automatic updates to finish setup":"Wait for the update check to finish");
+  btn.disabled=false;
+  btn.title="";
 }
 async function loadUpdates(silent,autoCheck){
   const box=$("#updateBox"); if(!box) return;
@@ -1425,8 +1445,10 @@ async function runSourceTest(typ,acct,btn,write){
   paintSourceNote(typ,acct);
   try{
     const r=await api("/v1/sources/test","POST",{type:typ,account:acct,write:write?"true":""});
-    sourceNotes[k]=line(r.ok?"ok":"fail",`${SRC_LABELS[typ]||typ}${r.account?" ("+r.account+")":""}: ${r.detail} (${r.latency_ms} ms)`)+(r.fix?line("fix",r.fix):"")
-      +(r.ok?"":healBarHTML({area:"source",target:typ,action:`Testing ${SRC_LABELS[typ]||typ}${acct?" ("+acct+")":""}`,error:r.detail||"Source test failed",fix:r.fix||""}));
+    const permBlock=!r.ok&&isPermErr((r.detail||"")+" "+(r.fix||""));
+    sourceNotes[k]=line(r.ok?"ok":"fail",`${SRC_LABELS[typ]||typ}${r.account?" ("+r.account+")":""}: ${r.detail} (${r.latency_ms} ms)`)
+      +(permBlock?`<div class="fb fix"><span>Grant macOS access in the Permissions tab.</span> <button type="button" class="kill primary" data-go="perms" style="margin-left:8px">Open Permissions</button></div>`:(r.fix?line("fix",r.fix):""))
+      +(r.ok||permBlock?"":healBarHTML({area:"source",target:typ,action:`Testing ${SRC_LABELS[typ]||typ}${acct?" ("+acct+")":""}`,error:r.detail||"Source test failed",fix:r.fix||""}));
     paintSourceNote(typ,acct);
     refresh();
   }catch(err){
@@ -2172,7 +2194,7 @@ function drawPrompts(){
   $("#prToggleMd").onclick=()=>{prShowMd[p.name]=!showMd;drawPrompts()};
   $("#prCopyAgent").onclick=async()=>{
     const ok=await copyText(buildCustomizePrompt());
-    toast(ok?"Customization prompt copied":"Copy failed",ok?"ok":"err");
+    toast(ok?"Customization prompt copied":"Copy failed",ok?"ok":"fail");
   };
   const rs=box.querySelector("[data-pr-reset]"); if(rs) rs.onclick=()=>{if(confirm("Reset these routing rules back to Landline's defaults?")) save("")};
   box.querySelectorAll("[data-pr-tab]").forEach(b=>b.onclick=()=>{
@@ -2323,7 +2345,7 @@ async function startSimulation(){
       simPoll=setInterval(loadSimStatus,700);
     }
   }catch(err){
-    toast(err.message||"Simulation failed","err");
+    toast(err.message||"Simulation failed","fail");
   }
   simBusy=false;
   drawLog();
@@ -2333,7 +2355,7 @@ async function cancelSimulation(){
     simState=await api("/v1/gate/simulate","DELETE");
     if(simPoll){clearInterval(simPoll);simPoll=null}
     toast("Simulation stopped");
-  }catch(err){toast(err.message||"Could not stop simulation","err")}
+  }catch(err){toast(err.message||"Could not stop simulation","fail")}
   drawLog();
 }
 function shortReason(r){
@@ -2552,6 +2574,10 @@ function renderDash(){
   $("#sources").innerHTML=st.sources.length?st.sources.map(s=>{
     const det=s.detail||s.state||"";
     const acct=s.account&&s.account!=="local"&&!det.includes(s.account)?` <span class="dim" style="margin-left:6px">${esc(s.account)}</span>`:"";
+    const permIssue=s.state==="error"&&isPermErr(det);
+    if(permIssue){
+      return `<div class="row"><span class="lamp bad"></span><span class="lbl">${esc(SRC_LABELS[s.type]||cap(s.type))}${acct}</span><span class="det err">Permission needed</span><button type="button" class="kill primary" data-go="perms">Open Permissions</button></div>${srcNoteHTML(s.type,s.account||"")}`;
+    }
     return `<div class="row"><span class="lamp ${lampOf(s.state)}"></span><span class="lbl">${esc(SRC_LABELS[s.type]||cap(s.type))}${acct}</span><span class="det">${esc(det)}</span><button type="button" class="kill" data-test-src="${esc(s.type)}" data-test-acct="${esc(s.account||"")}" data-tip="Run a live non-destructive read check on this source.">Test</button></div>${srcNoteHTML(s.type,s.account||"")}`;
   }).join(""):`<div class="empty">None connected</div>`;
 
@@ -2579,7 +2605,9 @@ function renderDash(){
   if(st.paused) ingErr.unshift(`<div class="notice warn"><div><b>Paused:</b> Outside access, wakes, and sends are off.</div></div>`);
   if(st.write_errors) ingErr.push(`<div class="notice bad"><div><b>Database:</b> ${esc(st.write_errors)} write${st.write_errors==1?"":"s"} failed. Check free disk space.${healBarHTML({area:"storage",target:"sqlite",action:"Writing to Landline SQLite store",error:st.write_errors+" write errors"})}</div></div>`);
   $("#problems").innerHTML=(bad.length||src.length||ingErr.length)
-    ?[...ingErr,...src.map(s=>`<div class="notice bad"><div><b>${esc(SRC_LABELS[s.type]||s.type)} ${esc(s.account)}:</b> ${esc(s.detail)}${healBarHTML({area:"source",target:s.type,action:`Running ${SRC_LABELS[s.type]||s.type} source`,error:s.detail})}</div></div>`),...bad.map(b=>`<div class="notice bad"><div><b>Batch ${esc(b.id)} (${esc(BATCH_STATE_LABELS[b.state]||b.state)}):</b> ${esc(b.error||"Delivered, never acknowledged")}${healBarHTML({area:"agent",target:b.agent,action:`Delivering batch ${b.id} to ${b.agent}`,error:b.error||"Delivered, never acknowledged"})}</div></div>`)].join("")
+    ?[...ingErr,...src.map(s=>isPermErr(s.detail)
+      ?`<div class="notice warn"><div><b>${esc(SRC_LABELS[s.type]||s.type)}:</b> macOS permission is needed before Landline can read this source.</div><button type="button" class="kill primary" data-go="perms">Open Permissions</button></div>`
+      :`<div class="notice bad"><div><b>${esc(SRC_LABELS[s.type]||s.type)} ${esc(s.account)}:</b> ${esc(s.detail)}${healBarHTML({area:"source",target:s.type,action:`Running ${SRC_LABELS[s.type]||s.type} source`,error:s.detail})}</div></div>`),...bad.map(b=>`<div class="notice bad"><div><b>Batch ${esc(b.id)} (${esc(BATCH_STATE_LABELS[b.state]||b.state)}):</b> ${esc(b.error||"Delivered, never acknowledged")}${healBarHTML({area:"agent",target:b.agent,action:`Delivering batch ${b.id} to ${b.agent}`,error:b.error||"Delivered, never acknowledged"})}</div></div>`)].join("")
     :`<div class="notice ok" style="margin:0"><span class="lamp ok" style="margin-top:5px"></span><div>No failed sources or deliveries. Run <code>landline doctor</code> for a full check.</div></div>`;
 }
 
@@ -2702,7 +2730,7 @@ function renderPrimaryInbox(){
   const active=eligible.find(a=>a.id===activeId)||eligible[0];
   const opts=eligible.map(a=>`<option value="${esc(a.id)}" ${a.id===active.id?"selected":""}>${esc(a.name)}${a.recommended_inbox?" (Recommended)":""}</option>`).join("");
   el.innerHTML=`<div class="row" style="gap:10px;align-items:center">
-    <select id="primaryInboxSel" style="min-width:220px;padding:7px 10px;border:1px solid var(--line2);border-radius:8px;background:var(--panel);color:var(--ink);font:inherit">${opts}</select>
+    <select id="primaryInboxSel" style="min-width:220px;padding:7px 10px;border:1px solid var(--rule2);border-radius:8px;background:var(--panel);color:var(--ink);font:inherit">${opts}</select>
     <span class="grow dim">${esc(fmtWake(active.wake))}</span>
   </div>`;
   const sel=$("#primaryInboxSel");
@@ -3679,11 +3707,15 @@ async function refresh(){
 document.addEventListener("visibilitychange",()=>{
   if(document.hidden||!key) return;
   refresh();
-  if(view==="perms") loadMP().then(()=>{drawMP();renderNav()});
+  if(view==="perms"||!mpOK()) loadMP().then(()=>{if(view==="perms") drawMP();renderNav()});
   if(view==="sources"){loadGcloud();if(!gmPoll) renderGmail()}
   if(view==="rules") loadRules(true);
   if(view==="lifeline"&&st&&st.lifeline_enabled&&window.LLCases) window.LLCases.onRefresh();
   if(view==="power"||view==="settings") loadPower();
+});
+window.addEventListener("focus",()=>{
+  if(document.hidden||!key) return;
+  if(view==="perms"||!mpOK()) loadMP().then(()=>{if(view==="perms") drawMP();renderNav()});
 });
 
 (async()=>{
@@ -3697,7 +3729,7 @@ document.addEventListener("visibilitychange",()=>{
   loadDetect();
   if(!setupDone){loadPower();loadUpdates(true)}
   renderNav();
-  $("#finishSetup").onclick=async()=>{if(!updateOK()){show("updates");toast("Enable Automatic updates and verify the update check first","warn");return}await markSetupDone();show("dash")};
+  $("#finishSetup").onclick=async()=>{await markSetupDone();show("dash")};
 
   const first=mp&&!mpOK()?"perms":!st.sources.length?"sources":!st.agents.length?"agents":"rules";
   let saved="";try{saved=sessionStorage.getItem("ll_view")||""}catch(e){}
@@ -3717,11 +3749,11 @@ document.addEventListener("visibilitychange",()=>{
 
   setInterval(()=>{if(!document.hidden) refresh()},2000);
   setInterval(()=>{if(!document.hidden&&view==="lifeline"&&st&&st.lifeline_enabled&&window.LLCases) window.LLCases.onRefresh()},5000);
-  setInterval(async()=>{if(document.hidden||view!=="perms") return;await loadMP();drawMP();renderNav()},2000);
+  setInterval(async()=>{if(document.hidden||(view!=="perms"&&mpOK())) return;await loadMP();if(view==="perms") drawMP();renderNav()},2000);
   setInterval(()=>{if(document.hidden||view!=="sources") return;loadGcloud();if(!gmPoll) renderGmail()},3000);
   setInterval(()=>{if(document.hidden||view!=="rules") return;loadRules(true)},4000);
 })();
-window.LL={api,esc,toast,errOut,line,busyLine,fmtDateTime,fmtDate,fmtTime,isOnboarding:()=>!setupDone,go:show,setVoicePaired:n=>{voicePairedCount=Number(n)||0;if(!setupDone) renderNav()}};
+window.LL={api,esc,toast,errOut,line,busyLine,copyText,fmtDateTime,fmtDate,fmtTime,isOnboarding:()=>!setupDone,go:show,setVoicePaired:n=>{voicePairedCount=Number(n)||0;if(!setupDone) renderNav()}};
 </script>
 <script src="cases.js"></script>
 <script src="voice.js"></script>

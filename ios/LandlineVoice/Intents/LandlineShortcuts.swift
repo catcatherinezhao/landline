@@ -22,5 +22,5 @@ struct LandlineShortcuts: AppShortcutsProvider {
     }
 
     /// The spoken phrases, shown in the Siri guide.
-    static let phrases = ["Talk to Landline", "Tell Landline", "Send to Landline"]
+    static let phrases = ["Talk to Landline", "Type to Landline", "Tell Landline", "Send to Landline", "Quick record in Landline"]
 }

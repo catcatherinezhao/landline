@@ -24,6 +24,7 @@ import (
 	"github.com/delty/landline/internal/antigravity"
 	"github.com/delty/landline/internal/claudecode"
 	"github.com/delty/landline/internal/codex"
+	"github.com/delty/landline/internal/core"
 	"github.com/delty/landline/internal/gmailapi"
 	"github.com/delty/landline/internal/ingress"
 	"github.com/delty/landline/internal/osx"
@@ -72,20 +73,19 @@ const cleanupEnd = "\nTell me in one line for each step what you did."
 
 // MuseCleanupPrompt is the message a user pastes into Muse after its removal.
 func MuseCleanupPrompt() string {
-	return cleanupIntro + `1. Disable the hook named landline, then delete it.
-2. Delete these files: ~/hooks/definitions/landline.json, ~/hooks/scripts/landline.sh and ~/hooks/state/landline.json.
-3. Erase every Landline token from your vault: the access token, the refresh token and the signal token.
-4. Delete the skill named landline-inbox.
-5. Optional: if you joined my Tailscale network only for Landline, disconnect your Tailscale connector and leave the tailnet.
+	return cleanupIntro + `1. Delete any Landline email-wake trigger or automation that watches Landline wake emails.
+2. Erase every Landline token from your vault (LANDLINE_TOKEN, access token, or refresh token).
+3. Delete the skill or saved instructions named landline-inbox, if you have them.
+4. Optional: if you joined my Tailscale network only for Landline, disconnect your Tailscale connector and leave the tailnet.
 ` + cleanupEnd
 }
 
 // DotsCleanupPrompt is the message a user pastes into an OpenAI Dot after its removal.
 func DotsCleanupPrompt() string {
 	return cleanupIntro + `1. Remove the MCP connector for Landline from your settings.
-2. Delete the webhook callback that you made for the Landline event landline.batch_ready. Landline deleted the subscription on its side.
-3. Erase the Landline tokens, the subscription id and the signing secret from your secret store.
-4. Delete the skill or the saved instructions named landline-inbox, if you have them.
+2. Delete the Gmail event automation that matches Landline wake emails (^Landline wake \[dots\]:.*$) and any legacy webhook callback for landline.batch_ready.
+3. Erase any saved Landline tokens or secrets from your secret store.
+4. Delete the skill or saved instructions named landline-inbox, if you have them.
 ` + cleanupEnd
 }
 
@@ -253,10 +253,18 @@ func (s *Server) Deboard(a store.Agent) Receipt {
 	kind := receiptKind(a, len(s.Subscriptions(a.ID)))
 	rc := Receipt{Agent: a.ID, Kind: kind, ManualLinks: []Link{}}
 	rc.AutomatedSteps = s.revokeAgent(a)
+	if strings.TrimSpace(s.S.Get(core.InboxAgentKVKey)) == a.ID {
+		s.S.Set(core.InboxAgentKVKey, "")
+	}
 	add := func(st ...agents.Step) { rc.AutomatedSteps = append(rc.AutomatedSteps, st...) }
 
 	if a.Kind == "claude-code" { // the session that Landline keeps running in the Claude app
 		claudecode.StopRemote(a.ID)
+	}
+	if a.Kind == "antigravity" {
+		if err := antigravity.UninstallBridge(); err == nil {
+			add(agents.Step{Step: "Antigravity bridge", OK: true, Detail: "removed landline-agy-bridge sidecar manifest and config entry"})
+		}
 	}
 	if t := a.Config["thread_id"]; t != "" {
 		switch {
@@ -399,6 +407,14 @@ func (s *Server) Reset(ctx context.Context) ResetResult {
 	}
 	if self, _ := os.Executable(); ClaudeDesktopEntry(ClaudeDesktopConfig()) == self {
 		add(removeClaudeDesktop())
+	}
+	if antigravity.GetBridgeStatus().Registered {
+		err := antigravity.UninstallBridge()
+		detail := "removed landline-agy-bridge sidecar manifest and config entry"
+		if err != nil {
+			detail = err.Error()
+		}
+		add(agents.Step{Step: "Antigravity bridge", OK: err == nil, Detail: detail})
 	}
 
 	// 3. Gmail API mailboxes: stop the watch and delete the subscriptions while the sign-in still exists.

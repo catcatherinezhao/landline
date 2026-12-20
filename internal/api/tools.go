@@ -48,7 +48,11 @@ func (s *Server) tools() []tool {
 	destructive := map[string]bool{"message_send": true, "email_send": true, "contact_create": true}
 	localInbox := map[string]bool{"notify_user": true, "threads_search": true, "thread_read": true, "thread_send": true, "thread_create": true}
 	out := []tool{}
-	for _, b := range append(s.baseTools(), s.casesTools()...) {
+	bases := s.baseTools()
+	if s.lifelineFeatureEnabled() {
+		bases = append(bases, s.casesTools()...)
+	}
+	for _, b := range bases {
 		out = append(out, tool{toolBase: b, AnyScopes: any[b.Name], Destructive: destructive[b.Name], LocalInboxOnly: localInbox[b.Name]})
 	}
 	return out
@@ -251,6 +255,22 @@ func (s *Server) sourcesHealth() []map[string]any {
 	add := func(typ, account, key string) {
 		h := map[string]string{}
 		if s.S.GetJSON(key, &h) {
+			if h["state"] == "error" && (typ == "imessage" || typ == "calls") {
+				dl := strings.ToLower(h["detail"])
+				if strings.Contains(dl, "permission") || strings.Contains(dl, "full disk") || strings.Contains(dl, "not permitted") || strings.Contains(dl, "blocked") {
+					if typ == "imessage" {
+						if _, err := imsg.Check(); err == nil {
+							h["state"], h["detail"], h["at"] = "ok", "ok", store.Now()
+							s.S.SetJSON(key, h)
+						}
+					} else if typ == "calls" {
+						if _, err := calls.Check(); err == nil {
+							h["state"], h["detail"], h["at"] = "ok", "ok", store.Now()
+							s.S.SetJSON(key, h)
+						}
+					}
+				}
+			}
 			out = append(out, map[string]any{"type": typ, "account": account, "state": h["state"], "detail": h["detail"], "at": h["at"]})
 		}
 	}
@@ -1021,7 +1041,7 @@ func (s *Server) baseTools() []toolBase {
 			func(a *store.Agent, args map[string]any) (any, error) {
 				return threads.Read(asStr(args["harness"]), asStr(args["thread_id"]), int(asInt(args["turns"])))
 			}},
-		{"thread_send", "Deliver a concise, metadata-only update to an existing local task thread that owns an incoming event. If the receiving thread is busy or running, do NOT wait for it to become idle — send the message right away (Landline injects or delivers immediately into busy Codex, Claude Code, and Antigravity threads). Never include raw email body, BCC, or attachments: pass verified event/Gmail IDs, sender, subject, timestamp, why that thread owns it, and the exact next step. Pass reply_harness + reply_thread_id (or reply_agent_id) if you want the receiving thread to notify you back when done. Always read the target with thread_read first, and check thread_read again afterward to confirm receipt.",
+		{"thread_send", "Deliver a concise, metadata-only update to an existing local task thread that owns an incoming event or prompt. Fire-and-forget by default: omit reply_* when routing from the Landline inbox (assume the user reads the target thread directly and rarely checks the Landline inbox). If the receiving thread is busy or running, do NOT wait for it to become idle — send the message right away (Landline injects or queues immediately into busy Codex, Claude Code, and Antigravity threads). Never include raw email body, BCC, or attachments: pass verified event/Gmail IDs, sender, subject, timestamp, why that thread owns it, and the exact next step. Pass reply_harness + reply_thread_id (or reply_agent_id) ONLY when a non-inbox working thread explicitly wants a callback. Always read the target with thread_read first, and check thread_read again afterward to confirm receipt.",
 			obj(map[string]any{
 				"harness":         str("codex, claude-code, antigravity-app, or antigravity-cli"),
 				"thread_id":       str("Target thread or conversation id"),
@@ -1042,10 +1062,39 @@ func (s *Server) baseTools() []toolBase {
 				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 				defer cancel()
 				msg := appendCrossAgentGlobalNote(asStr(args["message"]))
-				if strings.TrimSpace(asStr(args["in_reply_to"])) == "" {
-					msg = appendThreadCallbackNote(msg, asStr(args["reply_harness"]), asStr(args["reply_thread_id"]), asStr(args["reply_agent_id"]), asStr(args["title"]))
+				title := asStr(args["title"])
+				inReplyTo := strings.TrimSpace(asStr(args["in_reply_to"]))
+				replyHarness := strings.TrimSpace(asStr(args["reply_harness"]))
+				replyThread := strings.TrimSpace(asStr(args["reply_thread_id"]))
+				replyAgent := strings.TrimSpace(asStr(args["reply_agent_id"]))
+				if inReplyTo == "" && (replyAgent != "" || (replyHarness != "" && replyThread != "")) {
+					fromID, fromName := "landline", "Landline"
+					if a != nil {
+						fromID, fromName = a.ID, firstNonEmpty(a.Name, a.ID)
+					}
+					if replyAgent == "" {
+						replyAgent = fromID
+					}
+					if replyAgent != "" && replyAgent != "landline" {
+						handoffID := core.NewID("hnd")
+						s.S.SetJSON("handoff."+handoffID, handoffRecord{
+							HandoffID:     handoffID,
+							FromAgent:     fromID,
+							FromName:      fromName,
+							ToAgent:       harness,
+							Title:         firstNonEmpty(title, "Thread update from "+fromName),
+							ReplyAgentID:  replyAgent,
+							ReplyHarness:  replyHarness,
+							ReplyThreadID: replyThread,
+							ExpectReply:   true,
+							CreatedAt:     store.Now(),
+						})
+						msg += "\n\nCallback: " + formatThreadCallbackInstruction(replyAgent, handoffID, callbackReplyTitle(title))
+					} else {
+						msg = appendThreadCallbackNote(msg, replyHarness, replyThread, replyAgent, title)
+					}
 				}
-				res, err := s.sendThread(ctx, harness, tid, asStr(args["title"]), msg)
+				res, err := s.sendThread(ctx, harness, tid, title, msg)
 				s.S.Log(map[bool]string{true: "info", false: "warn"}[err == nil], "route", "routed update to local thread",
 					map[string]any{"agent": a.ID, "harness": harness, "thread_id": tid, "ok": err == nil})
 				if err != nil {
@@ -1053,13 +1102,13 @@ func (s *Server) baseTools() []toolBase {
 				}
 				return res, nil
 			}},
-		{"thread_create", "Create a brand-new visible local task thread in Antigravity App, Codex, or Claude Code and start it with your task message. Use thread_create when starting a new dedicated task thread (visible in the app sidebar); use thread_send to message an existing thread. Landline automatically injects the global instructions reminder and, when expect_reply is true (default), a callback instruction + handoff_id so the new thread notifies you back via agent_send(in_reply_to=<handoff_id>) when done.",
+		{"thread_create", "Create a brand-new visible local task thread in Antigravity App, Codex, or Claude Code and start it with your task message. Fire-and-forget by default (expect_reply=false): assume the user reads and continues the new thread directly and rarely opens the Landline inbox, so no callback is injected unless expect_reply=true is explicitly passed by a working thread that needs a result back. Use thread_create when starting a new dedicated task thread (visible in the app sidebar); use thread_send to message an existing thread.",
 			obj(map[string]any{
 				"harness":         str("antigravity-app (recommended for Antigravity Desktop sidebar visibility), codex, claude-code (or claude), or antigravity-cli (headless CLI only)"),
 				"title":           str("Short visible thread title (for example: Tahoe Trip Expense Split)"),
 				"message":         str("Initial task prompt and verified context for the new thread"),
 				"workspace":       str("Optional: local working directory path on the Mac"),
-				"expect_reply":    flag("Optional: whether to inject a callback instruction asking the new thread to notify you back when done (default true)"),
+				"expect_reply":    flag("Optional: whether to inject a callback instruction asking the new thread to notify you back when done (default false — fire and forget)"),
 				"reply_agent_id":  str("Optional: Landline agent id to receive the callback (defaults to caller agent id)"),
 				"reply_harness":   str("Optional: caller local harness to receive the callback directly in a thread"),
 				"reply_thread_id": str("Optional: caller local thread id to receive the callback directly"),
@@ -1277,6 +1326,9 @@ func (s *Server) listEcosystemAgents(caller *store.Agent) map[string]any {
 	}
 	items := []map[string]any{}
 	for _, ag := range s.S.Agents() {
+		if !core.IsInboxEligible(ag) {
+			continue
+		}
 		ch, push := s.wakeChannelOf(ag)
 		aliases := []string{}
 		prod := strings.ToLower(strings.TrimSpace(ag.Config["product"]))
@@ -1320,6 +1372,13 @@ func (s *Server) resolveTargetAgent(raw string) *store.Agent {
 		return nil
 	}
 	all := s.S.Agents()
+	eligible := make([]store.Agent, 0, len(all))
+	for _, ag := range all {
+		if core.IsInboxEligible(ag) {
+			eligible = append(eligible, ag)
+		}
+	}
+	all = eligible
 	for i := range all {
 		if strings.ToLower(all[i].ID) == q {
 			return &all[i]
@@ -1440,7 +1499,8 @@ func (s *Server) threadCreateTool(caller *store.Agent, args map[string]any) (any
 	replyAgent := strings.TrimSpace(firstNonEmpty(asStr(args["reply_agent_id"]), fromID))
 	replyHarness := strings.TrimSpace(asStr(args["reply_harness"]))
 	replyThread := strings.TrimSpace(asStr(args["reply_thread_id"]))
-	expectReply := true
+	// Fire-and-forget by default: the user reads the new task thread directly and rarely checks the Landline inbox.
+	expectReply := false
 	if raw, exists := args["expect_reply"]; exists && raw != nil {
 		expectReply = asBool(raw)
 	}
@@ -1459,7 +1519,7 @@ func (s *Server) threadCreateTool(caller *store.Agent, args map[string]any) (any
 			ExpectReply:   true,
 			CreatedAt:     store.Now(),
 		})
-		fullMsg += "\n\nCallback: " + formatAgentCallbackInstruction(replyAgent, handoffID, callbackReplyTitle(title))
+		fullMsg += "\n\nCallback: " + formatThreadCallbackInstruction(replyAgent, handoffID, callbackReplyTitle(title))
 	} else if expectReply && replyHarness != "" && replyThread != "" {
 		fullMsg = appendThreadCallbackNote(fullMsg, replyHarness, replyThread, "", title)
 	}
@@ -1500,6 +1560,13 @@ func callbackReplyTitle(title string) string {
 func formatAgentCallbackInstruction(replyAgent, handoffID, replyTitle string) string {
 	return fmt.Sprintf(
 		`When done, notify the caller back via the same Landline mechanism: call agent_send(agent_id=%q, in_reply_to=%q, title=%q, message="<your concise result>") before batch_ack.`,
+		replyAgent, handoffID, replyTitle,
+	)
+}
+
+func formatThreadCallbackInstruction(replyAgent, handoffID, replyTitle string) string {
+	return fmt.Sprintf(
+		`When done, notify the caller back via Landline: call agent_send(agent_id=%q, in_reply_to=%q, title=%q, message="<your concise result>").`,
 		replyAgent, handoffID, replyTitle,
 	)
 }
@@ -1594,10 +1661,36 @@ func (s *Server) agentSendHandoff(caller *store.Agent, args map[string]any) (any
 	}
 	handoffID := core.NewID("hnd")
 
-	if hasOrig && orig.ReplyHarness != "" && orig.ReplyThreadID != "" {
+	replyAgent := strings.TrimSpace(firstNonEmpty(asStr(args["reply_agent_id"]), fromID))
+	replyHarness := strings.TrimSpace(asStr(args["reply_harness"]))
+	replyThread := strings.TrimSpace(asStr(args["reply_thread_id"]))
+	expectReply := inReplyTo == "" && !asBool(args["new_thread"])
+	if raw, exists := args["expect_reply"]; exists && raw != nil {
+		expectReply = asBool(raw)
+	}
+
+	// Only route back to orig.ReplyThreadID when this reply is actually targeting the original requester
+	// (never hijack a follow-up from the requester to a different agent or back to the worker).
+	targetMatchesOrig := hasOrig && (strings.EqualFold(targetRef, orig.ReplyAgentID) || strings.EqualFold(targetRef, orig.FromAgent))
+	if targetMatchesOrig && orig.ReplyHarness != "" && orig.ReplyThreadID != "" && fromID != orig.ReplyAgentID {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 		defer cancel()
 		replyBody := fmt.Sprintf("[Landline callback from %s | in_reply_to: %s]\n\n%s", fromName, inReplyTo, message)
+		if expectReply && replyAgent != "" && replyAgent != "landline" {
+			s.S.SetJSON("handoff."+handoffID, handoffRecord{
+				HandoffID:     handoffID,
+				FromAgent:     fromID,
+				FromName:      fromName,
+				ToAgent:       orig.ReplyAgentID,
+				Title:         title,
+				ReplyAgentID:  replyAgent,
+				ReplyHarness:  replyHarness,
+				ReplyThreadID: replyThread,
+				ExpectReply:   true,
+				CreatedAt:     store.Now(),
+			})
+			replyBody += "\n\nCallback: " + formatThreadCallbackInstruction(replyAgent, handoffID, callbackReplyTitle(title))
+		}
 		thRes, err := s.sendThread(ctx, orig.ReplyHarness, orig.ReplyThreadID, title, replyBody)
 		if err == nil {
 			s.S.Log("info", "route", "agent handoff callback delivered to thread", map[string]any{
@@ -1624,7 +1717,8 @@ func (s *Server) agentSendHandoff(caller *store.Agent, args map[string]any) (any
 	if target == nil {
 		return nil, &apiErr{404, "unknown_agent", "no connected Landline agent matches " + targetRef, "call agents_list to see connected agents", false}
 	}
-	if caller != nil && target.ID == caller.ID {
+	isVerifiedCallback := hasOrig && inReplyTo != "" && (strings.EqualFold(target.ID, orig.ReplyAgentID) || strings.EqualFold(target.ID, orig.FromAgent))
+	if caller != nil && target.ID == caller.ID && !isVerifiedCallback {
 		return nil, &apiErr{400, "self_route", "cannot send a handoff to yourself (" + target.ID + ")", "choose another agent from agents_list, or use thread_create / thread_send for a local task thread", false}
 	}
 	if title == "" {
@@ -1633,14 +1727,6 @@ func (s *Server) agentSendHandoff(caller *store.Agent, args map[string]any) (any
 		} else {
 			title = "Agent handoff from " + fromName
 		}
-	}
-	replyAgent := strings.TrimSpace(firstNonEmpty(asStr(args["reply_agent_id"]), fromID))
-	replyHarness := strings.TrimSpace(asStr(args["reply_harness"]))
-	replyThread := strings.TrimSpace(asStr(args["reply_thread_id"]))
-
-	expectReply := inReplyTo == ""
-	if raw, exists := args["expect_reply"]; exists && raw != nil {
-		expectReply = asBool(raw)
 	}
 
 	// Optional new_thread=true: create a brand-new visible local thread in the target harness instead of
@@ -1666,7 +1752,7 @@ func (s *Server) agentSendHandoff(caller *store.Agent, args map[string]any) (any
 		}
 		fullMsg := appendCrossAgentGlobalNote(message)
 		if expectReply && replyAgent != "" && replyAgent != "landline" {
-			fullMsg += "\n\nCallback: " + formatAgentCallbackInstruction(replyAgent, handoffID, callbackReplyTitle(title))
+			fullMsg += "\n\nCallback: " + formatThreadCallbackInstruction(replyAgent, handoffID, callbackReplyTitle(title))
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 		defer cancel()

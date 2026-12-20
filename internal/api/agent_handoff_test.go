@@ -538,7 +538,7 @@ func TestAgentSendCallbackRoundTrip(t *testing.T) {
 		t.Fatalf("expect_reply=false must not include callback: %v", ffRead)
 	}
 
-	// 4. Direct thread_send with reply_harness + reply_thread_id injects callback line.
+	// 4. Direct thread_send with reply_harness + reply_thread_id injects an agent_send callback (safe for non-inbox Codex threads).
 	code, _, _ = e.do("POST", "/v1/tools/thread_send", agyTok, map[string]any{
 		"harness": "codex", "thread_id": "t-target", "title": "Fix bug", "message": "Please inspect foo.go",
 		"reply_harness": "antigravity-app", "reply_thread_id": "conv-999",
@@ -547,7 +547,7 @@ func TestAgentSendCallbackRoundTrip(t *testing.T) {
 		t.Fatalf("thread_send with callback: %d", code)
 	}
 	threadMu.Lock()
-	if len(threadCalls) != 2 || !strings.Contains(threadCalls[1].message, "conv-999") || !strings.Contains(threadCalls[1].message, "thread_send") {
+	if len(threadCalls) != 2 || !strings.Contains(threadCalls[1].message, "agent_send") || !strings.Contains(threadCalls[1].message, "in_reply_to=") {
 		t.Fatalf("thread_send missing callback note: %+v", threadCalls)
 	}
 	threadMu.Unlock()
@@ -562,9 +562,9 @@ func TestAgentSendCallbackRoundTrip(t *testing.T) {
 		return &threads.SendResult{OK: true, Harness: harness, ThreadID: "new-conv-123", Title: title, Channel: "mock-create", Status: "created"}, nil
 	}
 
-	// 5a. Cloud agent (Dot) calls agent_send(agent_id="antigravity", new_thread=true, title="Tahoe Split", message=...)
+	// 5a. Cloud agent (Dot) calls agent_send(agent_id="antigravity", new_thread=true, expect_reply=true, title="Tahoe Split", message=...)
 	code, ntRes, _ := e.do("POST", "/v1/tools/agent_send", dotTok, map[string]any{
-		"agent_id": "antigravity", "new_thread": true, "title": "Tahoe Split", "workspace": "/tmp", "message": "Track shared expenses",
+		"agent_id": "antigravity", "new_thread": true, "expect_reply": true, "title": "Tahoe Split", "workspace": "/tmp", "message": "Track shared expenses",
 	})
 	if code != 200 || ntRes["new_thread"] != true || ntRes["harness"] != "antigravity-app" || ntRes["thread_id"] != "new-conv-123" {
 		t.Fatalf("agent_send new_thread=true failed: %d %v", code, ntRes)
@@ -576,9 +576,22 @@ func TestAgentSendCallbackRoundTrip(t *testing.T) {
 	}
 	threadMu.Unlock()
 
-	// 5b. Cloud agent calls thread_create directly -> returns thread_id + handoff_id, and Antigravity replies back with ONLY in_reply_to!
+	// 5b. Default thread_create is fire-and-forget (expect_reply=false, no Callback injected).
+	code, ffTcRes, _ := e.do("POST", "/v1/tools/thread_create", dotTok, map[string]any{
+		"harness": "antigravity-app", "title": "Fire And Forget Thread", "message": "Run analysis directly for user",
+	})
+	if code != 200 || ffTcRes["expect_reply"] != false {
+		t.Fatalf("default fire-and-forget thread_create failed: %d %v", code, ffTcRes)
+	}
+	threadMu.Lock()
+	if len(createCalls) != 2 || strings.Contains(createCalls[1].message, "Callback:") {
+		t.Fatalf("default thread_create should omit Callback: %+v", createCalls)
+	}
+	threadMu.Unlock()
+
+	// 5c. Explicit expect_reply=true on thread_create -> returns thread_id + handoff_id, and Antigravity replies back with ONLY in_reply_to!
 	code, tcRes, _ := e.do("POST", "/v1/tools/thread_create", dotTok, map[string]any{
-		"harness": "antigravity-app", "title": "Direct New Thread", "message": "Handle this in a dedicated thread",
+		"harness": "antigravity-app", "title": "Direct New Thread", "message": "Handle this in a dedicated thread", "expect_reply": true,
 	})
 	if code != 200 || tcRes["thread_id"] != "new-conv-123" || tcRes["harness"] != "antigravity-app" {
 		t.Fatalf("thread_create failed: %d %v", code, tcRes)

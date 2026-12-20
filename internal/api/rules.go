@@ -52,12 +52,12 @@ func modeBlock(id string) string {
 	return ""
 }
 
-// DefaultInstructions is the rules file of a new install: the Assist mode, which changes nothing for the user.
+// DefaultInstructions is the rules file of a new install: Act automatically within the permissions granted on the Agents tab.
 // The file is the user's. Landline's part is one note for the reader and the headings.
 var DefaultInstructions = func() string {
 	var sb strings.Builder
 	sb.WriteString("<!-- My rules for my inbox agents. One rule for each line that starts with \"- \". A specific exception wins over a general rule. -->\n\n")
-	sb.WriteString(modeBlock("assist") + "\n")
+	sb.WriteString(modeBlock("act") + "\n")
 	sb.WriteString("\n## Exceptions\n<!-- One line for each: the sender or the topic, then what to do. -->\n")
 	return sb.String()
 }()

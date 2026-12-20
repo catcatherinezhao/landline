@@ -102,7 +102,7 @@ struct ShortcutGuideView: View {
                         .shortcutsLinkStyle(scheme == .dark ? .dark : .light)
                         .frame(maxWidth: .infinity)
                 case .appIcon:
-                    steps(["Touch and hold the Landline icon on the Home Screen.", "Tap Listen."])
+                    steps(["Touch and hold the Landline icon on the Home Screen.", "Tap Listen or Type."])
                     quickActionPreview
                 }
             }

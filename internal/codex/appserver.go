@@ -21,6 +21,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -325,16 +326,17 @@ func contains(list []string, v string) bool {
 	return false
 }
 
-// turn sends one message and waits for the end of the turn. It returns what the agent said.
-func (rt *appRT) turn(ctx context.Context, thread, text string) (string, error) {
+// startTurn sends turn/start and returns as soon as Codex accepts the turn.
+func (rt *appRT) startTurn(ctx context.Context, thread, text string) error {
 	for len(rt.notes) > 0 { // notifications from before this turn
 		<-rt.notes
 	}
-	// A low effort for triage; no model, so the runtime keeps its own.
 	params := map[string]any{"threadId": thread, "approvalPolicy": "never", "sandboxPolicy": map[string]any{"type": "dangerFullAccess"}, "input": []map[string]any{{"type": "text", "text": text}}}
-	if err := rt.call(ctx, "turn/start", params, nil); err != nil {
-		return "", err
-	}
+	return rt.call(ctx, "turn/start", params, nil)
+}
+
+// waitTurn waits for a started turn to finish and returns what the agent said.
+func (rt *appRT) waitTurn(ctx context.Context, thread string) (string, error) {
 	said := []string{}
 	for {
 		select {
@@ -374,6 +376,14 @@ func (rt *appRT) turn(ctx context.Context, thread, text string) (string, error) 
 			return strings.Join(said, "\n"), errors.New("the Codex turn did not finish in time")
 		}
 	}
+}
+
+// turn sends one message and waits for the end of the turn. It returns what the agent said.
+func (rt *appRT) turn(ctx context.Context, thread, text string) (string, error) {
+	if err := rt.startTurn(ctx, thread, text); err != nil {
+		return "", err
+	}
+	return rt.waitTurn(ctx, thread)
 }
 
 func short(s string) string {
@@ -452,7 +462,20 @@ func codexGlobalWorkspaceRoots() (active, saved []string) {
 		}
 	}
 	seenActive, seenSaved := map[string]bool{}, map[string]bool{}
-	for k, v := range raw {
+	keys := make([]string, 0, len(raw))
+	for k := range raw {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		pi := strings.HasPrefix(keys[i], "electron-owner-value:")
+		pj := strings.HasPrefix(keys[j], "electron-owner-value:")
+		if pi != pj {
+			return pi
+		}
+		return keys[i] < keys[j]
+	})
+	for _, k := range keys {
+		v := raw[k]
 		switch {
 		case k == "active-workspace-roots" || strings.HasPrefix(k, "electron-owner-value:active-workspace-roots:"):
 			addRoots(&active, seenActive, v)
@@ -531,7 +554,8 @@ func resolveVisibleAppCWD(requested string) (cwd string, matchedActive bool) {
 }
 
 // CreateThreadInApp creates a new visible Codex thread in the ChatGPT desktop app, sets its title,
-// and delivers the initial task message.
+// starts its initial turn asynchronously so callers never time out or duplicate threads, and cleanly
+// unsubscribes/releases the thread the instant the turn completes so Codex Desktop can take over seamlessly.
 func CreateThreadInApp(ctx context.Context, title, workspace, message string) (threadID, response string, err error) {
 	bin := AppRuntime()
 	if bin == "" {
@@ -546,35 +570,55 @@ func CreateThreadInApp(ctx context.Context, title, workspace, message string) (t
 			prompt = "Task working directory: " + cleanReq + "\n\n" + prompt
 		}
 	}
-	a := Adapter{Timeout: 3 * time.Minute}
-	rt, err := a.startRT(ctx, bin, "")
+	// Run the child runtime under a generous 30-minute detached context so multi-step Codex tasks
+	// finish cleanly instead of being killed mid-turn by a short MCP tool timeout.
+	bgCtx, bgCancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	setupCtx, setupCancel := context.WithTimeout(ctx, 30*time.Second)
+	defer setupCancel()
+
+	a := Adapter{Timeout: 30 * time.Minute}
+	rt, err := a.startRT(bgCtx, bin, "")
 	if err != nil {
+		bgCancel()
 		return "", "", err
 	}
 	thread := ""
+	handedOff := false
 	defer func() {
+		if handedOff {
+			return
+		}
 		if thread != "" {
 			rt.release(thread)
 		} else {
 			rt.stop()
 		}
+		bgCancel()
 	}()
 	var started struct{ Thread struct{ ID string } }
-	if err := rt.call(ctx, "thread/start", map[string]any{"cwd": cwd, "approvalPolicy": "never", "sandbox": "danger-full-access"}, &started); err != nil {
+	if err := rt.call(setupCtx, "thread/start", map[string]any{"cwd": cwd, "approvalPolicy": "never", "sandbox": "danger-full-access"}, &started); err != nil {
 		return "", "", err
 	}
 	if thread = started.Thread.ID; thread == "" {
 		return "", "", errors.New("Codex created a thread but returned no id")
 	}
 	if t := strings.TrimSpace(title); t != "" {
-		rt.call(ctx, "thread/name/set", map[string]any{"threadId": thread, "name": t}, nil)
+		rt.call(setupCtx, "thread/name/set", map[string]any{"threadId": thread, "name": t}, nil)
 	}
 	if !matchedActive {
 		// Pin when cwd is not in the user's active sidebar roots so the thread is still immediately visible.
-		a.pin(ctx, rt, thread)
+		a.pin(setupCtx, rt, thread)
 	}
-	said, err := rt.turn(ctx, thread, prompt)
-	return thread, said, err
+	if err := rt.startTurn(setupCtx, thread, prompt); err != nil {
+		return thread, "", err
+	}
+	handedOff = true
+	go func() {
+		defer bgCancel()
+		defer rt.release(thread)
+		_, _ = rt.waitTurn(bgCtx, thread)
+	}()
+	return thread, "Codex thread created and running in background; it will unlock automatically in Codex Desktop as soon as the turn completes.", nil
 }
 
 // pin moves the thread into the section named "Pinned", which the app shows as pinned threads.
@@ -711,43 +755,73 @@ func (a Adapter) deliverInApp(bin, token, thread, notice string) error {
 
 // SendToThread delivers a routed message to any existing Codex thread immediately.
 // If the thread is busy or open in the ChatGPT app (active writer), it injects via
-// thread/queue/add right away without waiting for the running turn to finish.
+// thread/queue/add right away without stealing the lock. For idle threads, it starts
+// the turn asynchronously (up to 30m) and cleanly releases the thread on completion.
 func SendToThread(ctx context.Context, threadID, message string) (channel, status, response string, err error) {
 	bin := AppRuntime()
 	if bin == "" {
 		return "", "", "", errors.New("ChatGPT app Codex runtime not found")
 	}
-	a := Adapter{Timeout: 3 * time.Minute}
-	rt, err := a.startRT(ctx, bin, "")
+	bgCtx, bgCancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	setupCtx, setupCancel := context.WithTimeout(ctx, 30*time.Second)
+	defer setupCancel()
+
+	a := Adapter{Timeout: 30 * time.Minute}
+	rt, err := a.startRT(bgCtx, bin, "")
 	if err != nil {
+		bgCancel()
 		return "", "", "", err
 	}
-	defer rt.release(threadID)
-	if err := rt.call(ctx, "thread/resume", map[string]any{"threadId": threadID, "approvalPolicy": "never", "sandbox": "danger-full-access"}, nil); err != nil {
-		if activeWriter(err) {
+	handedOff := false
+	resumed := false
+	defer func() {
+		if handedOff {
+			return
+		}
+		if resumed {
+			rt.release(threadID)
+		} else {
+			rt.stop()
+		}
+		bgCancel()
+	}()
+	resumeErr := rt.call(setupCtx, "thread/resume", map[string]any{"threadId": threadID, "approvalPolicy": "never", "sandbox": "danger-full-access"}, nil)
+	if resumeErr != nil && strings.Contains(strings.ToLower(resumeErr.Error()), "archived") {
+		if rt.call(setupCtx, "thread/unarchive", map[string]any{"threadId": threadID}, nil) == nil {
+			resumeErr = rt.call(setupCtx, "thread/resume", map[string]any{"threadId": threadID, "approvalPolicy": "never", "sandbox": "danger-full-access"}, nil)
+		}
+	}
+	if resumeErr != nil {
+		if activeWriter(resumeErr) {
 			id := make([]byte, 16)
 			rand.Read(id)
 			var q struct {
 				QueuedSubmission struct{ ID string } `json:"queuedSubmission"`
 			}
-			qerr := rt.call(ctx, "thread/queue/add", map[string]any{
+			qerr := rt.call(setupCtx, "thread/queue/add", map[string]any{
 				"threadId":            threadID,
 				"clientUserMessageId": hex.EncodeToString(id),
 				"input":               []map[string]any{{"type": "text", "text": message}},
 			}, &q)
 			if qerr == nil && q.QueuedSubmission.ID != "" {
-				return "codex-app-queue", "delivered", "queued submission " + q.QueuedSubmission.ID, nil
+				return "codex-app-queue", "queued", "queued submission " + q.QueuedSubmission.ID, nil
 			}
 			if qerr != nil {
 				return "", "", "", fmt.Errorf("codex thread/queue/add failed: %w", qerr)
 			}
 			return "", "", "", errors.New("codex thread/queue/add returned no submission id")
 		}
+		return "", "", "", resumeErr
+	}
+	resumed = true
+	if err := rt.startTurn(setupCtx, threadID, message); err != nil {
 		return "", "", "", err
 	}
-	said, err := rt.turn(ctx, threadID, message)
-	if err != nil {
-		return "", "", "", err
-	}
-	return "codex-app-turn", "delivered", said, nil
+	handedOff = true
+	go func() {
+		defer bgCancel()
+		defer rt.release(threadID)
+		_, _ = rt.waitTurn(bgCtx, threadID)
+	}()
+	return "codex-app-turn", "started", "started Codex turn in background; it will unlock automatically in Codex Desktop as soon as it completes.", nil
 }

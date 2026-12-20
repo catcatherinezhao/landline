@@ -89,9 +89,11 @@ Read https://raw.githubusercontent.com/darkshadoww/landline/main/SETUP.md and he
 3. Open **Landline** from Applications and follow the guided tabs:
    1. **Permissions:** Drag `Landline.app` into **System Settings → Privacy & Security → Full Disk Access**, grant **Contacts**, and enable **Start at login**.
    2. **Sources:** Verify iMessage, Calls, and Contacts are green. Connect **Gmail API** (recommended) or **IMAP**, and optionally link **WhatsApp**.
-   3. **Agents:** Click any Mac agent (**Claude Code**, **Codex**, **Antigravity**) for 1-click instant wake setup. For cloud agents (**OpenAI Dots**, **Grok Bot**, **Muse**, **ChatGPT**, **Claude.ai**), turn on **Public address** (Tailscale Funnel recommended) and paste the setup prompt.
-   4. **iPhone:** Pair the **Landline Voice** TestFlight app in one QR scan (see [iPhone Voice Companion App](#iphone-voice-companion-app) below).
-   5. **Rules & Keep awake:** Pick your mode (**Notify only**, **Assist**, or **Act automatically**), turn on the **Noise filter** (Auto-archive is on by default for Gmail API), and optionally keep your Mac awake with a battery safety floor (5%–80%).
+   3. **Agents:** Connect any local or cloud AI apps you use (**Antigravity**, **Claude Code**, **Codex**, **Claude Desktop**, **OpenAI Dots**, **Grok Bot**, **Muse**, **ChatGPT**, **Claude.ai**) and choose **one Primary Inbox** to receive automatic incoming wakes.
+   4. **Rules:** Pick your mode (**Notify only**, **Assist**, or **Act automatically**) and turn on the **Noise filter** (Auto-archive is on by default for Gmail API).
+   5. **iPhone:** Install **Landline Voice** via [TestFlight](https://testflight.apple.com/join/DXfap1Ku) and pair it in one QR scan (plus optional Deepgram Nova-3 API key).
+   6. **Keep awake & Updates:** Optionally keep your Mac awake with a battery safety floor (5%–80%) and confirm **Automatic updates** is enabled.
+   - **Web chats without a native connector (Discord, Teams, Slack, Instagram, Messenger):** This repo bundles the [`thread-watcher`](./skills/thread-watcher/SKILL.md) skill so your agents can watch active browser tabs with judgment and publish new replies into Landline (`landline events publish`).
 
 <details>
 <summary><strong>Prefer the CLI or building from source? (Developers)</strong></summary>

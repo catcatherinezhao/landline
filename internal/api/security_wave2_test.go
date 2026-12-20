@@ -620,7 +620,7 @@ func TestSM05JSONBooleansAndNewEndpoints(t *testing.T) {
 	os.WriteFile(p, []byte("   \n\t\n"), 0o600)
 	e.s.ensureInstructions()
 	b, _ := os.ReadFile(p)
-	if !strings.Contains(string(b), "## Mode: Assist") {
+	if !strings.Contains(string(b), "## Mode: Act automatically") {
 		t.Fatalf("ensureInstructions did not restore empty file: %q", string(b))
 	}
 	// Verify JSON encoding of rules modes uses new labels.

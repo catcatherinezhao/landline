@@ -25,9 +25,12 @@ The app accepts `https://` addresses. `http://127.0.0.1` and `http://localhost` 
 
 ## Entry points
 
-- `landline://listen` opens the app with the microphone on.
+- `landline://listen` opens the app with the microphone on (plus an inline typing field that cancels voice if you start typing).
+- `landline://type` opens the app directly into the focused typing composer (no microphone).
 - `landline://pair?url=<url>&code=<6 digits>` pairs the app.
 - `landline://home` opens the app with no action. The Live Activity uses it.
 - `Listen` opens the app with the microphone on: Home Screen long press, Siri, the small Home Screen widget, the Lock Screen widget, and the `Listen` control (Action Button, Lock Screen corner, Control Center).
-- `Quick Record` (iOS 18 and later) records in the background, also on a locked iPhone: the `Quick Record` control and the Siri phrase "Quick record in Landline". A Live Activity shows the timer and the transcript with `Cancel` and `Route`. A second press routes the recording.
+- `Type` opens directly into the focused text composer: Home Screen long press, Siri ("Type to Landline"), Home Screen/Lock Screen widget, and `Type` control.
+- `Quick Record` (iOS 18 and later) records in the background, also on a locked iPhone: the `Quick Record` control, interactive widget, and the Siri phrase "Quick record in Landline". A Live Activity shows the timer and the transcript with `Cancel` and `Route`. A second press routes the recording.
+- **iOS Share Sheet (`LandlineVoiceShare`):** Share photos, audio, videos, links, text, or files from any app into Landline.
 - Settings, then Shortcuts, has a guide for each entry point.

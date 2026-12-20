@@ -12,6 +12,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -171,10 +172,22 @@ func GetBridgeStatus() BridgeStatus {
 	return st
 }
 
-// RepairLegacyBridge upgrades an earlier config.json-only sidecar entry (missing sidecar.json) in place.
+// RepairLegacyBridge upgrades an earlier config.json-only sidecar entry (missing sidecar.json)
+// or refreshes a stale sidecar.json whose command points to a missing binary.
 func RepairLegacyBridge(selfBin string) error {
-	if selfBin == "" || pathExists(agySidecarManifestPath()) {
+	if selfBin == "" {
 		return nil
+	}
+	if mp := agySidecarManifestPath(); pathExists(mp) {
+		if mb, err := os.ReadFile(mp); err == nil {
+			var mf map[string]any
+			if json.Unmarshal(mb, &mf) == nil {
+				if cmdPath, _ := mf["command"].(string); cmdPath != "" && pathExists(cmdPath) {
+					return nil
+				}
+			}
+		}
+		return InstallBridge(selfBin)
 	}
 	b, err := os.ReadFile(agyConfigPath())
 	if err != nil {
@@ -383,27 +396,49 @@ func resolveProjectIDForWorkspace(workspace string) string {
 		return fallback
 	}
 	defer db.Close()
-	wantURI := "file://" + ws
-	rows, err := db.Query(`SELECT project_id, workspace_uris FROM conversation_summaries WHERE project_id != '' AND project_id != 'default-cli-project' AND project_id != 'outside-of-project' AND workspace_uris != '' ORDER BY last_modified_time DESC LIMIT 200`)
+	rows, err := db.Query(`SELECT DISTINCT project_id, workspace_uris FROM conversation_summaries WHERE project_id != '' AND project_id != 'default-cli-project' AND project_id != 'outside-of-project' AND workspace_uris != '' ORDER BY last_modified_time DESC`)
 	if err != nil {
 		return fallback
 	}
 	defer rows.Close()
+	bestPID := ""
+	bestLen := -1
+	normURIPath := func(raw string) string {
+		s := strings.TrimSpace(raw)
+		if strings.HasPrefix(s, "file://") {
+			if u, perr := url.Parse(s); perr == nil && u.Path != "" {
+				s = u.Path
+			} else {
+				s = strings.TrimPrefix(s, "file://")
+			}
+		}
+		return strings.TrimRight(filepath.Clean(s), "/")
+	}
 	for rows.Next() {
 		var pid, rawURIs string
 		if rows.Scan(&pid, &rawURIs) != nil || pid == "" {
 			continue
 		}
 		var uris []string
-		if json.Unmarshal([]byte(rawURIs), &uris) == nil {
-			for _, u := range uris {
-				if strings.TrimRight(strings.TrimSpace(u), "/") == wantURI {
-					return pid
-				}
-			}
-		} else if strings.Contains(rawURIs, wantURI) {
-			return pid
+		if json.Unmarshal([]byte(rawURIs), &uris) != nil {
+			uris = []string{rawURIs}
 		}
+		for _, u := range uris {
+			p := normURIPath(u)
+			if p == "" || p == "." {
+				continue
+			}
+			if ws == p {
+				return pid
+			}
+			if strings.HasPrefix(ws, p+string(os.PathSeparator)) && len(p) > bestLen {
+				bestPID = pid
+				bestLen = len(p)
+			}
+		}
+	}
+	if bestPID != "" {
+		return bestPID
 	}
 	return fallback
 }
@@ -703,6 +738,14 @@ func ServeBridge() error {
 			}
 			args = append(args, prompt)
 			cmd := exec.CommandContext(ctx, agentapiBin, args...)
+			if wsDir := strings.TrimSpace(req.Workspace); wsDir != "" {
+				if strings.HasPrefix(wsDir, "~/") {
+					wsDir = filepath.Join(userHome(), wsDir[2:])
+				}
+				if st, serr := os.Stat(wsDir); serr == nil && st.IsDir() {
+					cmd.Dir = wsDir
+				}
+			}
 			cmd.Stdin = nil
 			env := make([]string, 0, len(os.Environ())+1)
 			for _, kv := range os.Environ() {
@@ -762,8 +805,16 @@ func ServeBridge() error {
 			if prompt != "" && agentapiBin != "" {
 				scmd := exec.CommandContext(ctx, agentapiBin, "send-message", "--as-user", cid, prompt)
 				scmd.Stdin = nil
+				var serrBuf bytes.Buffer
+				scmd.Stderr = &serrBuf
 				if serr := scmd.Run(); serr != nil {
-					fmt.Fprintf(os.Stderr, "[landline-agy-bridge] fallback send-message --as-user failed: %v\n", serr)
+					msg := strings.TrimSpace(serrBuf.String())
+					if msg == "" {
+						msg = serr.Error()
+					}
+					fmt.Fprintf(os.Stderr, "[landline-agy-bridge] fallback send-message --as-user failed: %s\n", msg)
+					writeJSON(w, 502, map[string]any{"ok": false, "conversationId": cid, "error": "created conversation but failed to deliver prompt: " + msg})
+					return
 				}
 			}
 		}

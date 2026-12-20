@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/delty/landline/internal/osx"
@@ -364,7 +365,16 @@ func fetchManifest(ctx context.Context, rawURL, version, prevETag string) (*Mani
 	if prevETag != "" {
 		req.Header.Set("If-None-Match", prevETag)
 	}
-	resp, err := (&http.Client{Timeout: 15 * time.Second}).Do(req)
+	client := &http.Client{
+		Timeout: 15 * time.Second,
+		CheckRedirect: func(r *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return fmt.Errorf("too many redirects")
+			}
+			return validateDownloadURL(r.URL.String())
+		},
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, "", false, fmt.Errorf("could not reach update server: %w", err)
 	}
@@ -542,7 +552,16 @@ func downloadAndHash(ctx context.Context, rawURL, dstPath, version string) (stri
 		return "", err
 	}
 	req.Header.Set("User-Agent", "Landline/"+version)
-	resp, err := (&http.Client{Timeout: 2 * time.Minute}).Do(req)
+	client := &http.Client{
+		Timeout: 2 * time.Minute,
+		CheckRedirect: func(r *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return fmt.Errorf("too many redirects")
+			}
+			return validateDownloadURL(r.URL.String())
+		},
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("download failed: %w", err)
 	}
@@ -649,14 +668,20 @@ func atomicSwapBundle(stagedApp, target string) error {
 func scheduleRelaunch(targetApp string) {
 	uid := strconv.Itoa(os.Getuid())
 	label := osx.Label
+	// Refresh the LaunchAgent plist if installed so AssociatedBundleIdentifiers stays up to date.
+	if osx.AgentInstalled() {
+		bin := filepath.Join(targetApp, "Contents", "MacOS", "landline")
+		_ = osx.WriteAgentFile(bin, store.Home(), filepath.Join(store.Home(), "daemon.log"))
+	}
 	script := fmt.Sprintf(
-		`sleep 1; if launchctl print "gui/%s/%s" >/dev/null 2>&1; then launchctl kickstart -k "gui/%s/%s" >/dev/null 2>&1 || true; fi; osascript -e 'tell application "Landline" to quit' >/dev/null 2>&1 || true; sleep 0.6; open -a %q >/dev/null 2>&1 || true`,
-		uid, label, uid, label, targetApp,
+		`sleep 1; osascript -e 'tell application "Landline" to quit' >/dev/null 2>&1 || true; if launchctl print "gui/%s/%s" >/dev/null 2>&1; then launchctl bootout "gui/%s/%s" >/dev/null 2>&1 || true; pkill -TERM -f '/Landline\.app/Contents/MacOS/landline serve' >/dev/null 2>&1 || true; sleep 0.8; launchctl bootstrap "gui/%s" "$HOME/Library/LaunchAgents/%s.plist" >/dev/null 2>&1 || launchctl kickstart -k "gui/%s/%s" >/dev/null 2>&1 || true; else pkill -TERM -f '/Landline\.app/Contents/MacOS/landline serve' >/dev/null 2>&1 || true; fi; sleep 0.6; open -a %q >/dev/null 2>&1 || true`,
+		uid, label, uid, label, uid, label, uid, label, targetApp,
 	)
 	cmd := exec.Command("/bin/sh", "-c", script)
 	cmd.Stdin = nil
 	cmd.Stdout = nil
 	cmd.Stderr = nil
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	_ = cmd.Start()
 }
 
@@ -684,10 +709,11 @@ func (m *Manager) RunLoop(stop <-chan struct{}) {
 			return
 		}
 		if m.S != nil {
-			m.S.Set("update.attempted_release", sig)
 			m.S.Log("info", "update", "auto-installing verified update", map[string]any{"version": st.Latest.Version, "commit": shortSHA(st.Latest.Commit)})
 		}
-		_, _ = m.Install(ctx, "")
+		if _, err := m.Install(ctx, ""); err == nil && m.S != nil {
+			m.S.Set("update.attempted_release", sig)
+		}
 	}
 
 	timer := time.NewTimer(startupDelay)

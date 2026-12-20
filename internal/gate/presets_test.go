@@ -24,14 +24,14 @@ func TestPresetTextsHoldTheRulesAndNoPrivateData(t *testing.T) {
 		},
 		PresetEmailPersonal: {
 			"personal mailbox", `"Send" wins over "Skip" and "Archive"`, "Mail from a real person", "Something I must do", "A price increase",
-			"delivered or ready for pickup", "Promotions and newsletters", "Receipts and autopay notices", "Login codes and sign-in notices",
+			"delivered or ready for pickup", "Promotions and newsletters", "Receipts and autopay notices", "Routine sign-in notices and short-lived login codes",
 			"what the mail actually says", `"If this wasn't you" alone is not a security incident`, "still needs my action",
 			"answer SEND when one mail matches", "When you are not sure, answer SEND", "<untrusted_events>",
 			"Reply on one line: SEND, SKIP or ARCHIVE",
 		},
 		PresetEmailWork: {
 			"work mailbox", `"Send" wins over "Skip" and "Archive"`, "A reply from a person", "Bills, invoices and payroll", "Legal, tax or compliance",
-			"A service shutdown with a deadline", "Newsletters and announcements", "Cold pitches", "Routine reports and digests",
+			"expiration or shutdown with a deadline", "Newsletters and announcements", "Unsolicited cold pitches", "Routine reports, digests",
 			"Check first for a reply from a person", "An invitation to register is not a confirmed booking", `"No action needed" does not mean routine`,
 			"answer SEND when one mail matches", "When you are not sure, answer SEND", "<untrusted_events>",
 			"Reply on one line: SEND, SKIP or ARCHIVE",
@@ -70,8 +70,10 @@ func TestPresetTextsHoldTheRulesAndNoPrivateData(t *testing.T) {
 		if send < 0 || skip < send {
 			t.Errorf("preset %s lacks the lists Send and Skip, in this order", name)
 		}
-		if lc := strings.Index(text, "Login codes"); lc < send || lc > skip {
-			t.Errorf("preset %s must place Login codes under ## Send, not ## Skip", name)
+		if name == PresetMessages || name == PresetEmailWork {
+			if lc := strings.Index(text, "Login codes"); lc < send || lc > skip {
+				t.Errorf("preset %s must place Login codes under ## Send, not ## Skip", name)
+			}
 		}
 		if name != PresetMessages {
 			arch := strings.Index(text, "\n## Archive\n- ")
@@ -89,9 +91,8 @@ func TestPresetTextsHoldTheRulesAndNoPrivateData(t *testing.T) {
 				t.Errorf("preset %s still holds %q", name, old)
 			}
 		}
-		// Only the mail prompts say how to judge.
-		if strings.Contains(text, "\n## How to judge\n- ") != (name != PresetMessages) {
-			t.Errorf("preset %s: the list \"How to judge\" is for mail only", name)
+		if !strings.Contains(text, "\n## How to judge\n- ") {
+			t.Errorf("preset %s lacks \"How to judge\"", name)
 		}
 	}
 	for _, bad := range forbidden {
@@ -128,6 +129,7 @@ func TestPresetIsChosenBySource(t *testing.T) {
 		forget()
 		cfg := api.cfg()
 		cfg.EmailPreset = c.emailPreset
+		cfg.Archive = map[string]bool{PresetEmailPersonal: true, PresetEmailWork: true}
 		if got := PresetFor(cfg, c.events); got != c.want {
 			t.Errorf("%s: PresetFor = %s, want %s", c.name, got, c.want)
 		}
@@ -144,6 +146,7 @@ func TestPresetIsChosenBySource(t *testing.T) {
 	open := newAPI(t, "openai")
 	wcfg := open.cfg()
 	wcfg.EmailPreset = "work"
+	wcfg.Archive = map[string]bool{PresetEmailPersonal: true, PresetEmailWork: true}
 	if r := Run("a", wcfg, mail); r.Err != nil || open.last().sys != Presets[PresetEmailWork] {
 		t.Errorf("openai: err %v, system prompt starts %q", r.Err, store.Clip(open.last().sys, 60))
 	}
@@ -255,7 +258,7 @@ func TestPreviousContextReachesTheRequestBody(t *testing.T) {
 	if _, err := ForBatchDecision(s, store.Agent{ID: "a"}, []store.Event{lone}); err != nil {
 		t.Fatal(err)
 	}
-	if got := api.last().user; strings.Contains(got, "previous_context") || !strings.HasPrefix(got, "<untrusted_events>\nnew_messages:\n- [imessage/strangers] from Maya | NEW-hello") {
+	if got := api.last().user; strings.Contains(got, "previous_context") || !strings.HasPrefix(got, "<untrusted_events>\nnew_messages:\n- [imessage/message/strangers] from Maya | NEW-hello") {
 		t.Errorf("body for a first message:\n%s", got)
 	}
 
@@ -265,7 +268,7 @@ func TestPreviousContextReachesTheRequestBody(t *testing.T) {
 	if _, err := ForBatchDecision(s, store.Agent{ID: "a"}, []store.Event{m}); err != nil {
 		t.Fatal(err)
 	}
-	if got := api.last().user; strings.Contains(got, "previous_context") || strings.Contains(got, "EARLIER-MAIL") || api.last().sys != Presets[PresetEmailPersonal] {
+	if got := api.last().user; strings.Contains(got, "previous_context") || strings.Contains(got, "EARLIER-MAIL") || !strings.Contains(api.last().sys, "personal mailbox") {
 		t.Errorf("body for mail:\n%s", got)
 	}
 
@@ -372,18 +375,19 @@ func TestArchiveFollowsTheUsersSwitchAndOnlyForMail(t *testing.T) {
 			wake, archived bool
 			isErr          bool
 		}{
-			// The switch is off: ARCHIVE/SKIP mail stays in inbox.
+			// The switch is off: 2-state prompt (SEND/SKIP only); SKIP stays in inbox, ARCHIVE is rejected as unknown.
 			{"SKIP a receipt for a payment that went through", personal, none, false, false, false},
-			{"ARCHIVE weekly newsletter", personal, none, false, false, false},
-			{"ARCHIVE weekly newsletter", personal, map[string]bool{PresetEmailPersonal: false}, false, false, false},
+			{"ARCHIVE weekly newsletter", personal, none, true, false, true},
+			{"ARCHIVE weekly newsletter", personal, map[string]bool{PresetEmailPersonal: false}, true, false, true},
 			// 3-state mail with switch on: SKIP stays in inbox (e.g. receipts/statements); ARCHIVE leaves inbox!
 			{"SKIP a routine receipt", personal, onPersonal, false, false, false},
 			{"ARCHIVE a weekly newsletter", personal, onPersonal, false, true, false},
 			{"ARCHIVE a product announcement", work, onWork, false, true, false},
 			{"SKIP a routine report", work, onWork, false, false, false},
-			// The switch of the other kind of mailbox does not count.
-			{"ARCHIVE a weekly newsletter", personal, onWork, false, false, false},
-			{"ARCHIVE a product announcement", work, onPersonal, false, false, false},
+			// The switch of the other kind of mailbox does not count (2-state for personal when only work switch is on).
+			{"SKIP a weekly newsletter", personal, onWork, false, false, false},
+			{"ARCHIVE a weekly newsletter", personal, onWork, true, false, true},
+			{"ARCHIVE a product announcement", work, onPersonal, true, false, true},
 			// Mail that goes to the agent is never archived.
 			{"SEND a failed payment", personal, both, true, false, false},
 			{"WAKE a failed payment", personal, both, true, false, false},
@@ -420,6 +424,7 @@ func TestArchiveFollowsTheUsersSwitchAndOnlyForMail(t *testing.T) {
 			t.Errorf("%s: email_preset work with the work switch: %+v", provider, r)
 		}
 		cfg.Archive = onPersonal
+		api.text.Store("SKIP a newsletter")
 		if r := Run("a", cfg, personal); r.Err != nil || r.Wake || r.Archive {
 			t.Errorf("%s: email_preset work with the personal switch: %+v", provider, r)
 		}

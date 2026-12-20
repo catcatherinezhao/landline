@@ -403,10 +403,14 @@ func WriteAgentFile(binary, home, logPath string) error {
 			env += "<key>" + k + "</key><string>" + esc(v) + "</string>"
 		}
 	}
+	assoc := ""
+	if strings.Contains(binary, ".app/Contents/MacOS/") {
+		assoc = "\n<key>AssociatedBundleIdentifiers</key><string>" + esc(AppBundleID) + "</string>"
+	}
 	plist := `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>Label</key><string>` + esc(Label) + `</string>
+<key>Label</key><string>` + esc(Label) + `</string>` + assoc + `
 <key>ProgramArguments</key><array><string>` + esc(binary) + `</string><string>serve</string></array>
 <key>EnvironmentVariables</key><dict><key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>` + env + `</dict>
 <key>RunAtLoad</key><true/><key>KeepAlive</key><true/><key>ThrottleInterval</key><integer>10</integer>

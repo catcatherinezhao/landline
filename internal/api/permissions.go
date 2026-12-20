@@ -20,10 +20,10 @@ const ScopeEmailNotify = "email:notify"
 
 // nativeGmail lists the products that have their own Gmail connector. Landline's email tools are off for
 // them until the user turns them on.
-// The two inbox threads that Landline runs itself (codex, claude-code) are not in the list: Landline starts
-// them with its own tools only, so they have no other mail tool and read mail through Landline.
+// The local inbox agents that Landline runs itself (codex, claude-code, antigravity) are not in the list:
+// they read mail through Landline by default.
 var nativeGmail = map[string]bool{"chatgpt": true, "claude": true, "gemini": true, "gemini-cli": true,
-	"antigravity": true, "claude-desktop": true}
+	"claude-desktop": true}
 
 // defaultScopes is the one place that says what a newly connected agent may do. A product with its own
 // Gmail connector gets the read scopes with email:notify in place of email:read. Every other product

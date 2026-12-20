@@ -88,6 +88,7 @@ jobs:
           LANDLINE_NOTARY_PROFILE: landline-notary
           LANDLINE_BUILD_COMMIT: ${{ github.sha }}
           IOS_TESTFLIGHT_URL: ${{ vars.IOS_TESTFLIGHT_URL }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           zsh app/build.sh --notarize
@@ -96,6 +97,10 @@ jobs:
           ZIP_SHA=$(shasum -a 256 "dist/Landline-$VERSION.zip" | awk '{print $1}')
           IOS_VER=$(sed -n 's/^[[:space:]]*MARKETING_VERSION:[[:space:]]*"\([^"]*\)".*/\1/p' ios/project.yml | head -n 1)
           IOS_BUILD=$(sed -n 's/^[[:space:]]*CURRENT_PROJECT_VERSION:[[:space:]]*"\([^"]*\)".*/\1/p' ios/project.yml | head -n 1)
+          IOS_RUN=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ios-release.yml/runs?status=success&per_page=1" --jq '.workflow_runs[0].run_number // empty' 2>/dev/null || true)
+          if [ -n "$IOS_RUN" ]; then
+            IOS_BUILD=$((IOS_RUN + 10))
+          fi
           TAG="v${VERSION}"
           REPO="${GITHUB_REPOSITORY}"
           PUBLISHED_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
@@ -113,7 +118,7 @@ jobs:
                   "version": "${IOS_VER}" or "0.1.0",
                   "build": "${IOS_BUILD}" or "1",
                   "commit": "${GITHUB_SHA}"[:12],
-                  "testflight_url": os.environ.get("IOS_TESTFLIGHT_URL", "").strip(),
+                  "testflight_url": os.environ.get("IOS_TESTFLIGHT_URL", "").strip() or "https://testflight.apple.com/join/DXfap1Ku",
                   "release_url": "https://github.com/${REPO}/releases/tag/${TAG}",
               },
           }, indent=2))

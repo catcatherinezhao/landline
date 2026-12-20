@@ -94,7 +94,7 @@ export default async function handler(req, res) {
       }
       const e24 = Number(r.events_24h) || 0;
       const eTot = Number(r.events_total) || 0;
-      events24hSum += e24;
+      if (age <= dayMs) events24hSum += e24;
       eventsTotalSum += eTot;
       if (age <= 7 * dayMs) events24hList.push(e24);
 

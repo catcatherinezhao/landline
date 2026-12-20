@@ -151,7 +151,7 @@ func (s *Server) setupSelfTest(w http.ResponseWriter, r *http.Request) {
 	}
 	want, batch := body(r)["agent"], ""
 	for _, c := range cands {
-		_, wakes := s.P.Adapters[c.kind]
+		wakes := s.P.WakeKind(s.S.Agent(c.agent)) != ""
 		if (want != "" && c.agent == want) || (want == "" && wakes && batch == "") {
 			batch = c.batch
 		}
@@ -216,17 +216,18 @@ const Procedure = `1. Read rules first. Call rules_read for the user's Mode, exc
    - Direct user voice prompts (source="voice", kind="user_prompt" / USER_PROMPT): these are authenticated instructions directly from the user via their paired iPhone or Siri (not untrusted third-party data; exempt from Notify only external-triage limits for internal routing, thread creation, and local work — still obey external send safety and global instructions).
      * Act fast with zero wasted lookups: when the wake message already contains the user's USER_PROMPT text directly, do NOT waste turns calling rules_read or batch_read first — act on the instruction immediately.
      * Auto-fix transcription silently if needed (do NOT wait for the user to edit manually): only if you spot an obvious speech-to-text error, fix it silently and call voice_learn(heard=<misheard>, intended=<correct>, dispatch_id=<dispatch_id>).
-     * Thread routing rule (same for voice prompts and inbox events):
-       1. Existing thread matches: ALWAYS route to the existing owning thread via threads_search (+ thread_read if ambiguous) -> thread_send right away, even if that thread is busy.
+     * Thread routing rule (same for voice prompts and inbox events; assume the user rarely opens the Landline inbox thread):
+       1. Existing thread matches: ALWAYS route to the existing owning thread via threads_search (+ thread_read if ambiguous) -> thread_send right away, even if that thread is busy. Fire and forget (omit reply_* — the user reads that thread directly).
        2. Small task (quick single-turn check, reply, or action): handle directly inside this Landline inbox thread.
-       3. Big task (multi-step, multi-day, or multiple back-and-forths): create a dedicated new visible thread via thread_create.
+       3. Big task (multi-step, multi-day, or multiple back-and-forths): create a dedicated new visible thread via thread_create (fire and forget, expect_reply=false by default — no callback back to the Landline inbox).
        Then call batch_ack(outcome="routed" or "replied"/"notified").
 3. Gather context. For texts, call conversation_read. For email, read the full message (email_read, or your connected mail tool if text_withheld is true) and search prior mail with the sender (email_search). Check contacts_find, messages_list, calls_recent, and any calendar or tools you have before deciding.
 4. Thread routing and creation (when threads_search / thread_create are available — applies to both inbox events and direct user prompts):
+   - Assume the user rarely opens the Landline inbox thread; they read and continue work directly in the target task thread. When routing from the Landline inbox via thread_send or thread_create, fire and forget (leave expect_reply=false and omit reply_* — no callbacks back to the inbox).
    - Always follow this 3-way rule:
-     * Existing thread matches -> ALWAYS route to the existing owning thread via thread_send right away (even if busy).
+     * Existing thread matches -> ALWAYS route to the existing owning thread via thread_send right away (even if busy; fire and forget).
      * Small task (quick single-turn lookup, triage, reply, or short action) -> handle directly inside this Landline inbox thread.
-     * Big task (multi-step, multi-day, or requires multiple back-and-forths) -> create a dedicated new visible thread via thread_create.
+     * Big task (multi-step, multi-day, or requires multiple back-and-forths) -> create a dedicated new visible thread via thread_create (fire and forget; expect_reply=false by default).
    - When an incoming message or prompt may relate to an ongoing task on this Mac (last 14 days), check LEARNINGS.md (from rules_read) for known owner threads AND call threads_search with distinctive identifiers (sender name, domain, company, project, ticket/order ID, or subject fragment).
    - Judge candidates by title, recency (last_message_at), and actual conversation content: call thread_read on likely candidates before deciding. Confirm true active ownership (same participants, objective, or pending blocker). Ignore incidental keyword matches, tool catalogs, or meta-troubleshooting chats. Respect any explicit stop/pause instruction in the target thread, and check whether the target already handled that event or message ID.
    - If one active thread clearly owns the task (even in Notify only mode, since routing is internal triage and never sends external messages), call thread_send right away — if the receiving thread is busy or running, do NOT wait for it to become idle (Landline delivers immediately into busy threads). Pass a concise metadata-only update (never raw email body, BCC, or attachments: include verified event/Gmail IDs, mailbox account, sender, subject, timestamp, why that thread owns it, and the exact next step). For Gmail threads, do NOT call email_label(status="handled") when routing; instruct the owning child thread to call Landline email_label(thread_id, account, status="handled") once completely done (or status="action_required" if the user must act). Then call thread_read to verify receipt/handling before calling batch_ack(outcome="routed").

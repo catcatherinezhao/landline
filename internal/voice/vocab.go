@@ -431,15 +431,28 @@ func (m *Manager) Reset(scope string) VocabState {
 	return st
 }
 
-// ApplyCorrections runs deterministic word-boundary replacements from the learned dictionary (<1 ms).
+// ApplyCorrections runs deterministic word-boundary replacements from the learned dictionary (<1 ms)
+// and increments the TotalDispatches counter.
 func (m *Manager) ApplyCorrections(raw string) (string, []AppliedCorrection) {
+	return m.applyCorrections(raw, true)
+}
+
+// ApplyCorrectionsOnly applies learned replacements without incrementing TotalDispatches
+// (for retroactively updating an already-recorded dispatch via voice_learn).
+func (m *Manager) ApplyCorrectionsOnly(raw string) (string, []AppliedCorrection) {
+	return m.applyCorrections(raw, false)
+}
+
+func (m *Manager) applyCorrections(raw string, countDispatch bool) (string, []AppliedCorrection) {
 	if strings.TrimSpace(raw) == "" {
 		return raw, nil
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	st := m.loadVocabLocked()
-	st.Stats.TotalDispatches++
+	if countDispatch {
+		st.Stats.TotalDispatches++
+	}
 
 	// Sort longest heard phrase first so multi-word rules take precedence over single-word ones.
 	indices := make([]int, len(st.Corrections))

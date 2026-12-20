@@ -203,6 +203,11 @@ func (s *Server) voiceShare(w http.ResponseWriter, r *http.Request, c *caller) {
 		effectiveMode = "inbox"
 	}
 
+	defaultHarness := strings.TrimSpace(cfg.DefaultHarness)
+	if defaultHarness == "" {
+		defaultHarness = "antigravity-app"
+	}
+
 	var target voice.DispatchTarget
 	switch {
 	case explicitHarness != "" && explicitThread != "":
@@ -216,12 +221,14 @@ func (s *Server) voiceShare(w http.ResponseWriter, r *http.Request, c *caller) {
 			title = firstNonEmpty(ag.Name, ag.ID)
 		}
 		target = voice.DispatchTarget{Kind: "agent", AgentID: explicitAgent, Title: title, Reason: "Selected agent"}
+	case effectiveMode == "new_thread":
+		target = voice.DispatchTarget{Kind: "new_thread", Harness: defaultHarness, Title: voice.ShortTitle(promptBody), Reason: "New thread mode"}
 	default:
 		inboxAg := s.resolveVoiceInboxAgent(cfg.DefaultAgent)
 		if inboxAg != nil {
 			target = voice.DispatchTarget{Kind: "agent", AgentID: inboxAg.ID, Title: firstNonEmpty(inboxAg.Name, inboxAg.ID), Reason: "Landline inbox"}
 		} else {
-			target = voice.DispatchTarget{Kind: "new_thread", Harness: cfg.DefaultHarness, Title: voice.ShortTitle(promptBody), Reason: "No inbox agent connected"}
+			target = voice.DispatchTarget{Kind: "new_thread", Harness: defaultHarness, Title: voice.ShortTitle(promptBody), Reason: "No inbox agent connected"}
 		}
 	}
 

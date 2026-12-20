@@ -81,7 +81,7 @@ API keys are stored securely in macOS Keychain (`voice:key:<provider>`) from the
   - *"Tell Landline"* / *"Send to Landline"* (`SendToLandlineIntent` — works locked without opening the app; Siri asks what to send and delivers to your Landline inbox).
   - *"Talk to Landline"* (`ListenIntent` — opens Landline with the Deepgram Nova-3 hot mic).
   - *Note on Side Button direct replacement:* Apple's `com.apple.developer.side-button-access.allow` entitlement is region-locked by Apple to Japan only (Mobile Software Competition Act) and is not enabled by default so personal/US builds sign cleanly in Xcode.
-- **Home Screen app icon long-press:** Long-press the Landline icon -> **Listen**.
+- **Home Screen app icon long-press:** Long-press the Landline icon -> **Listen** or **Type**.
 - **iOS Share Sheet (`LandlineVoiceShare`):** Tap **Share** in Photos, Voice Memos, Safari, Chrome, Files, Notes, Mail, X, YouTube, or any other iOS app and select **Landline** to send photos, audio (automatically transcribed via your configured STT provider), videos, web links, text, PDFs, or files (with an optional instruction and target picker) straight to `POST /v1/voice/share`. Files are stored locally on your Mac under `~/Library/Application Support/Landline/shared/<YYYY-MM-DD>/` (`0600`) and routed directly into your Landline inbox or selected thread.
 - **Tap-to-latch or press-and-hold mic:** Pre-warmed audio session starts capture immediately; supports both quick 3-second commands and long multi-minute instructions (up to 10+ minutes over WebSocket streaming, with automatic 32 MB multipart upload fallback and offline queue retry if signal drops).
 
@@ -99,7 +99,7 @@ Landline Voice pairs with your Mac over **Landline's existing public HTTPS addre
 
 ### Security boundaries
 
-- Admin pairing endpoints (`/v1/voice/pair/start`, `/v1/voice/devices/*`) and saving STT API keys are strictly loopback-only (`404`/`403` over public URLs).
+- Admin pairing endpoints (`/v1/voice/pair/start`, `/v1/voice/devices/*`) are strictly loopback-only (`404` over public URLs). Saving STT API keys is allowed from localhost admin or a paired iPhone (`llv_...` token) and stored exclusively in macOS Keychain (never returned in plaintext).
 - Pairing codes are single-use, expire in 10 minutes, and are rate-limited.
 - Device tokens (`llv_...`) can only access `/v1/voice/*` endpoints and cannot read your messages, emails, or admin settings.
 
@@ -112,7 +112,7 @@ Landline Voice pairs with your Mac over **Landline's existing public HTTPS addre
 | `POST /v1/voice/pair/start` | Mac admin (loopback only) | Create a 10-minute single-use 6-digit pairing code + QR PNG |
 | `POST /v1/voice/pair/complete` | Unauthenticated (rate-limited) | Exchange 6-digit code for a dedicated `llv_` iPhone Bearer token |
 | `GET /v1/voice/status` | Admin or iPhone Bearer | Connection URL, config, resolved `inbox_agent`, STT providers, stats, paired devices, recent dispatches |
-| `GET` / `PUT /v1/voice/config` | Admin or iPhone Bearer (keys: admin only) | Update STT provider, `routing_mode` (`inbox` / `direct`), `default_agent`, `default_harness`, `auto_learn`, or save Keychain STT keys |
+| `GET` / `PUT /v1/voice/config` | Admin or iPhone Bearer | Update STT provider, `routing_mode` (`inbox` / `direct`), `default_agent`, `default_harness`, `auto_learn`, or save Keychain STT keys |
 | `GET /v1/voice/targets` | Admin or iPhone Bearer | Resolved `inbox_agent`, detected harnesses, up to 30 active threads across local apps, and connected agents |
 | `GET /v1/voice/stream` | Admin or iPhone Bearer (WebSocket) | Stream 16 kHz mono PCM16 frames through Deepgram Nova-3 with live partial/final captions and instant `commit` dispatch |
 | `POST /v1/voice/dispatch` | Admin or iPhone Bearer | Upload short/long audio (multipart up to 32 MB) or JSON text (Siri) and dispatch fire-and-forget |

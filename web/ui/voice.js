@@ -53,7 +53,8 @@
       render();
     } catch (e) {
       if (!silent) {
-        root.innerHTML = `<div class="card"><h2>iPhone</h2><div class="out">${window.LL.errOut(e)}</div></div>`;
+        const isOnb = !!(window.LL && window.LL.isOnboarding && window.LL.isOnboarding());
+        root.innerHTML = `<div class="card"><h2>iPhone</h2><div class="out">${window.LL.errOut(e)}</div></div>${isOnb ? `<div class="next"><button type="button" class="btn" data-go="power">Next: Keep awake</button></div>` : ""}`;
       }
     }
   }
@@ -75,17 +76,19 @@
     const isOnboarding = !!(window.LL && window.LL.isOnboarding && window.LL.isOnboarding());
     if (window.LL && window.LL.setVoicePaired) window.LL.setVoicePaired(devices.length);
 
+    const tfUrl = (st.ios_update && st.ios_update.testflight_url) || "https://testflight.apple.com/join/DXfap1Ku";
     const onboardIntro = (isOnboarding || !devices.length)
       ? `<div class="card" style="margin-bottom:14px">
           <div class="card-head">
             <h2>Install the iPhone app <span class="rec" style="margin-left:6px">Recommended</span></h2>
+            <a class="btn sm" target="_blank" rel="noopener" href="${esc(tfUrl)}">Install via TestFlight</a>
           </div>
           <div style="font-size:13.5px;line-height:1.55">
-            <div style="margin-bottom:8px">Speak instructions to your Mac agents from anywhere — even while your iPhone is locked.</div>
+            <div style="margin-bottom:8px">Speak, type, or share photos, links, and files to your Mac agents from anywhere — even while your iPhone is locked.</div>
             <div style="display:grid;gap:6px">
-              <div><strong>Instant voice capture:</strong> Trigger <strong>Quick Record</strong> from the Action Button, Lock Screen, Control Center, Home Screen widget, or Siri without unlocking.</div>
-              <div><strong>Routes to every agent &amp; thread:</strong> Prompts go to your main Landline inbox agent, which routes them into existing project threads across Antigravity, Claude Code, and Codex or starts a new thread for big tasks.</div>
-              <div><strong>Self-learning transcription:</strong> Automatically learns your names, repos, and domain terms so accuracy improves on every prompt. No VPN or Tailnet app required on iPhone.</div>
+              <div><strong>Instant voice or type capture:</strong> Trigger <strong>Quick Record</strong> or <strong>Quick Type</strong> from the Action Button, Lock Screen, Control Center, Home Screen widget, or Siri.</div>
+              <div><strong>iOS Share Sheet:</strong> Share links, screenshots, photos, audio, or files from any iOS app straight into Landline.</div>
+              <div><strong>Self-learning transcription:</strong> Uses Deepgram Nova-3 (recommended) or Apple on-device speech and learns your names and terms automatically. No VPN or Tailnet app required on iPhone.</div>
             </div>
           </div>
         </div>`
@@ -140,7 +143,7 @@
       : `<span class="tag ready">LAN only</span> <code class="mono" style="font-size:12px">${esc(st.server_url || "")}</code>`;
 
     const pairBlock = pairInfo
-      ? `<div style="display:flex;gap:18px;align-items:center;flex-wrap:wrap;margin-top:14px;padding:14px;border:1px solid var(--rule2);background:var(--paper2)">
+      ? `<div style="display:flex;gap:18px;align-items:center;flex-wrap:wrap;margin-top:14px;padding:14px;border:1px solid var(--rule2);background:var(--paper)">
           ${pairInfo.qr_png ? `<img src="${esc(pairInfo.qr_png)}" alt="Pairing QR code" style="width:148px;height:148px;border:1px solid var(--rule2);background:#fff;padding:6px">` : ""}
           <div style="flex:1;min-width:220px">
             <div style="font:600 11px var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--dim)">Pairing code</div>
@@ -261,7 +264,8 @@
           <details class="pr-fixed" style="margin-top:10px">
             <summary>Install or update iOS app</summary>
             <div style="margin-top:8px;font-size:13px;line-height:1.5">
-              ${st.ios_update && st.ios_update.testflight_url ? `<div style="margin-bottom:8px"><a class="btn sm" target="_blank" rel="noopener" href="${esc(st.ios_update.testflight_url)}">Install via TestFlight</a> <span class="dim" style="margin-left:6px">Auto-updates on iPhone</span></div>` : ""}
+              <div style="margin-bottom:8px"><a class="btn sm" target="_blank" rel="noopener" href="${esc(tfUrl)}">Install via TestFlight</a> <span class="dim" style="margin-left:6px">Auto-updates on iPhone</span></div>
+              <div>Or build from source:</div>
               <div>1. Open <code class="mono">ios/LandlineVoice.xcodeproj</code> in Xcode (run <code class="mono">cd ios &amp;&amp; xcodegen generate</code> if needed).</div>
               <div>2. Pick your Apple Developer Team under Signing &amp; Capabilities for both targets.</div>
               <div>3. Select your iPhone, press <strong>Cmd+R</strong>, then tap <strong>Pair iPhone</strong> above.</div>
@@ -397,10 +401,8 @@
     const btnCopy = document.getElementById("vCopyLink");
     if (btnCopy && pairInfo) {
       btnCopy.onclick = async () => {
-        try {
-          await navigator.clipboard.writeText(pairInfo.deep_link);
-          toast("Copied pair link");
-        } catch (_) {}
+        const ok = window.LL && window.LL.copyText ? await window.LL.copyText(pairInfo.deep_link) : false;
+        toast(ok ? "Copied pair link" : "Copy failed", ok ? "ok" : "fail");
       };
     }
 

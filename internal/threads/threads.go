@@ -309,7 +309,7 @@ func Search(opts SearchOpts) SearchResult {
 	}
 	terms := splitTerms(opts.Query)
 	cutoff := time.Now().Add(-time.Duration(opts.Days) * 24 * time.Hour)
-	want := strings.ToLower(strings.TrimSpace(opts.Harness))
+	want := normalizeHarness(opts.Harness)
 	harnesses := DetectedHarnesses()
 
 	all := []Candidate{}
@@ -470,8 +470,11 @@ func searchCodex(terms []queryTerm, cutoff time.Time, exclude map[string]bool) (
 		return nil, nil
 	}
 	defer db.Close()
-	rows, err := db.Query(`SELECT id, COALESCE(title,''), COALESCE(NULLIF(preview,''), first_user_message, ''), COALESCE(cwd,''), COALESCE(updated_at,0), COALESCE(rollout_path,'')
-		FROM threads WHERE archived=0 AND attached_thread_parent_id IS NULL AND updated_at>=? ORDER BY updated_at DESC LIMIT 120`, cutoff.Unix())
+	rows, err := db.Query(`SELECT id, COALESCE(NULLIF(name,''), title, ''), COALESCE(NULLIF(preview,''), first_user_message, ''), COALESCE(cwd,''), COALESCE(NULLIF(recency_at,0), updated_at, 0), COALESCE(rollout_path,'')
+		FROM threads WHERE archived=0 AND attached_thread_parent_id IS NULL
+		AND source IN ('cli', 'vscode', '{"custom":"atlas"}', '{"custom":"chatgpt"}')
+		AND COALESCE(NULLIF(recency_at,0), updated_at, 0)>=?
+		ORDER BY COALESCE(NULLIF(recency_at,0), updated_at, 0) DESC LIMIT 120`, cutoff.Unix())
 	if err != nil {
 		return nil, nil
 	}
@@ -548,7 +551,7 @@ func readCodex(id string, maxTurns int) (*ThreadContext, error) {
 	defer db.Close()
 	var title, cwd, rollout string
 	var upd int64
-	if err := db.QueryRow(`SELECT COALESCE(title,''), COALESCE(cwd,''), COALESCE(rollout_path,''), COALESCE(updated_at,0) FROM threads WHERE id=?`, id).Scan(&title, &cwd, &rollout, &upd); err != nil {
+	if err := db.QueryRow(`SELECT COALESCE(NULLIF(name,''), title, ''), COALESCE(cwd,''), COALESCE(rollout_path,''), COALESCE(NULLIF(recency_at,0), updated_at, 0) FROM threads WHERE id=?`, id).Scan(&title, &cwd, &rollout, &upd); err != nil {
 		return nil, fmt.Errorf("Codex thread %q not found", id)
 	}
 	turns, warn := parseCodexRollout(rollout, 64<<10, 2<<20)
@@ -592,8 +595,8 @@ func sendCodex(ctx context.Context, threadID, message string) (*SendResult, erro
 	if bin == "" {
 		return nil, fmt.Errorf("Codex CLI not found on this Mac")
 	}
-	// 2. Try `codex queue` (delivers right away to open/busy Codex threads without waiting).
-	qcmd := osx.Command(ctx, bin, "queue", "--thread", threadID, "--message", message)
+	// 2. Try `codex queue --resume` (delivers right away to open/busy Codex threads and resumes idle ones).
+	qcmd := osx.Command(ctx, bin, "queue", "--resume", "--thread", threadID, "--message", message)
 	qcmd.Stdin = nil
 	var qout bytes.Buffer
 	qcmd.Stdout, qcmd.Stderr = &qout, &qout
@@ -603,7 +606,7 @@ func sendCodex(ctx context.Context, threadID, message string) (*SendResult, erro
 			Harness:  "codex",
 			ThreadID: threadID,
 			Channel:  "codex-queue",
-			Status:   "delivered",
+			Status:   "queued",
 			Response: store.Clip(strings.TrimSpace(qout.String()), 500),
 			SentAt:   store.Now(),
 		}, nil
@@ -1428,6 +1431,28 @@ func sendAgyApp(ctx context.Context, threadID, title, message string) (*SendResu
 
 // ---- Unified Read & Send ----
 
+func normalizeHarness(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "":
+		return ""
+	case "codex":
+		return "codex"
+	case "claude-code", "claude":
+		return "claude-code"
+	case "antigravity-app", "antigravity", "agy-app":
+		return "antigravity-app"
+	case "antigravity-cli":
+		return "antigravity-cli"
+	case "agy":
+		if _, _, _, ok := antigravity.ResolveBridge(); ok {
+			return "antigravity-app"
+		}
+		return "antigravity-cli"
+	default:
+		return strings.ToLower(strings.TrimSpace(raw))
+	}
+}
+
 // Read returns the last N user/assistant turns of one thread in the named harness.
 func Read(harness, threadID string, turns int) (*ThreadContext, error) {
 	if turns <= 0 {
@@ -1436,14 +1461,14 @@ func Read(harness, threadID string, turns int) (*ThreadContext, error) {
 	if turns > 12 {
 		turns = 12
 	}
-	switch strings.ToLower(strings.TrimSpace(harness)) {
+	switch normalizeHarness(harness) {
 	case "codex":
 		return readCodex(threadID, turns)
-	case "claude-code", "claude":
+	case "claude-code":
 		return readClaude(threadID, turns)
 	case "antigravity-app":
 		return readAgy("antigravity-app", filepath.Join(homeDir(), ".gemini", "antigravity"), threadID, turns)
-	case "antigravity-cli", "agy":
+	case "antigravity-cli":
 		return readAgy("antigravity-cli", filepath.Join(homeDir(), ".gemini", "antigravity-cli"), threadID, turns)
 	default:
 		return nil, fmt.Errorf("unknown harness %q (supported: codex, claude-code, antigravity-app, antigravity-cli)", harness)
@@ -1457,14 +1482,14 @@ func Send(ctx context.Context, harness, threadID, title, message string) (*SendR
 	if threadID == "" || message == "" {
 		return nil, fmt.Errorf("thread_id and message are required")
 	}
-	switch strings.ToLower(strings.TrimSpace(harness)) {
+	switch normalizeHarness(harness) {
 	case "codex":
 		return sendCodex(ctx, threadID, message)
-	case "claude-code", "claude":
+	case "claude-code":
 		return sendClaude(ctx, threadID, message)
-	case "antigravity-cli", "agy":
+	case "antigravity-cli":
 		return sendAgyCLI(ctx, threadID, message)
-	case "antigravity-app", "antigravity":
+	case "antigravity-app":
 		return sendAgyApp(ctx, threadID, title, message)
 	default:
 		return nil, fmt.Errorf("unknown harness %q (supported: codex, claude-code, antigravity-app, antigravity-cli)", harness)
@@ -1479,19 +1504,14 @@ func Create(ctx context.Context, harness, title, workspace, message string) (*Se
 	if message == "" {
 		return nil, fmt.Errorf("message is required")
 	}
-	switch strings.ToLower(strings.TrimSpace(harness)) {
-	case "antigravity-app", "antigravity", "agy-app":
+	switch normalizeHarness(harness) {
+	case "antigravity-app":
 		return createAgyApp(ctx, title, workspace, message)
-	case "agy":
-		if _, _, canCreate, ok := antigravity.ResolveBridge(); ok && canCreate {
-			return createAgyApp(ctx, title, workspace, message)
-		}
-		return createAgyCLI(ctx, title, workspace, message)
 	case "antigravity-cli":
 		return createAgyCLI(ctx, title, workspace, message)
 	case "codex":
 		return createCodex(ctx, title, workspace, message)
-	case "claude-code", "claude":
+	case "claude-code":
 		return createClaude(ctx, title, workspace, message)
 	default:
 		return nil, fmt.Errorf("unknown harness %q (supported: codex, claude-code, antigravity-app, antigravity-cli)", harness)
@@ -1578,7 +1598,22 @@ func createCodex(ctx context.Context, title, workspace, message string) (*SendRe
 	}
 	if codex.AppRuntime() != "" {
 		id, resp, err := codex.CreateThreadInApp(ctx, title, reqWS, message)
-		if err == nil && id != "" {
+		if err != nil {
+			if id != "" {
+				return &SendResult{
+					OK:       true,
+					Harness:  "codex",
+					ThreadID: id,
+					Title:    title,
+					Channel:  "codex-app-runtime",
+					Status:   "created_in_progress",
+					Response: store.Clip("thread created; initial turn still running or ended with: "+err.Error(), 500),
+					SentAt:   store.Now(),
+				}, nil
+			}
+			return nil, fmt.Errorf("codex app thread create failed: %w", err)
+		}
+		if id != "" {
 			return &SendResult{
 				OK:       true,
 				Harness:  "codex",
@@ -1590,6 +1625,7 @@ func createCodex(ctx context.Context, title, workspace, message string) (*SendRe
 				SentAt:   store.Now(),
 			}, nil
 		}
+		return nil, fmt.Errorf("codex app thread create returned no thread id")
 	}
 	cwd := validWorkspaceDir(reqWS)
 	bin := osx.CodexPath()

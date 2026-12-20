@@ -610,7 +610,20 @@ func (s *Server) agentPrompt(w http.ResponseWriter, r *http.Request) {
 			fail(w, 409, "a Dot cannot reach an address inside your Tailscale network", "landline ingress tailscale     (a public address)")
 			return
 		}
-		writeJSON(w, 200, map[string]any{"kind": kind, "prompt": DotsPrompt(base)})
+		var accounts []string
+		s.S.GetJSON("gmail.accounts", &accounts)
+		fromEmail := ""
+		if len(accounts) > 0 {
+			fromEmail = accounts[0]
+		}
+		toEmail := fromEmail
+		inbox := false
+		if ag := s.S.Agent("dots"); ag != nil {
+			fromEmail = firstNonEmpty(ag.Config["email_from"], fromEmail)
+			toEmail = firstNonEmpty(ag.Config["email_to"], fromEmail)
+			inbox = ag.Config["email_inbox"] == "1"
+		}
+		writeJSON(w, 200, map[string]any{"kind": kind, "prompt": DotsSetupPrompt(base, fromEmail, toEmail, s.S.Agent("chatgpt") != nil, inbox)})
 		return
 	}
 	writeJSON(w, 200, map[string]any{"kind": kind, "prompt": GrokBotPrompt(base, private)})

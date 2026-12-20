@@ -435,8 +435,8 @@ func TestAgentPromptEndpoint(t *testing.T) {
 		if code != 200 || !strings.Contains(p, "https://landline.example.com/mcp") || strings.Contains(p, "ll_") || strings.Contains(p, "whsec_") {
 			t.Fatalf("%s prompt: %d %q", kind, code, p)
 		}
-		if kind == "dots" && (!strings.Contains(p, "events/subscribe") || !strings.Contains(p, EventBatchReady)) {
-			t.Fatalf("the dots prompt does not ask for the subscription: %q", p)
+		if kind == "dots" && (!strings.Contains(p, "Gmail event automation") || !strings.Contains(p, "Landline wake")) {
+			t.Fatalf("the dots prompt does not describe the Gmail wake automation: %q", p)
 		}
 		if kind == "grokbot" && (!strings.Contains(p, "Webhook Trigger") || strings.Contains(p, "Tailscale")) {
 			t.Fatalf("the grokbot prompt: %q", p)
@@ -476,8 +476,8 @@ func TestGrokBotDeliveryRetryAndPause(t *testing.T) {
 		code, body, _ := e.do("POST", "/v1/agents", "admin-secret", map[string]string{"kind": "grokbot", "id": id, "url": url, "secret": sec})
 		return code, body
 	}
-	if code, body := add(r.URL+"/trigger", "not-a-standard-secret"); code != 400 || body["fix"] == "" {
-		t.Fatalf("a secret without whsec_ was accepted: %d %v", code, body)
+	if code, body := add(r.URL+"/trigger", ""); code != 400 || body["fix"] == "" {
+		t.Fatalf("an empty secret was accepted: %d %v", code, body)
 	}
 	if code, body := add("http://example.com/trigger", secret); code != 400 || body["fix"] == "" {
 		t.Fatalf("a plain http address was accepted: %d %v", code, body)

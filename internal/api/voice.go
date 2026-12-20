@@ -398,7 +398,7 @@ func (s *Server) voiceConfig(w http.ResponseWriter, r *http.Request, c *caller) 
 		req.Provider = req.STTProvider
 	}
 	if strings.TrimSpace(req.APIKey) != "" && strings.TrimSpace(req.KeyProvider) != "" {
-		isVoiceDevice := c.agent != nil && c.agent.Kind == "voice"
+		isVoiceDevice := c.agent != nil && (c.agent.Kind == "ios-voice" || c.agent.Kind == "voice" || c.agent.Config["product"] == "ios-voice")
 		if !c.admin && !isVoiceDevice {
 			fail(w, 403, "API keys can only be saved from the Mac Landline dashboard or paired iPhone app", "")
 			return
@@ -1074,7 +1074,10 @@ func (s *Server) voiceLearnTool(a *store.Agent, args map[string]any) (any, error
 	routedHarness := strings.TrimSpace(asStr(args["routed_harness"]))
 	routedThreadID := strings.TrimSpace(asStr(args["routed_thread_id"]))
 	routedTitle := strings.TrimSpace(asStr(args["routed_title"]))
-	if heard == "" && intended == "" && term == "" && routedTitle == "" && routedThreadID == "" {
+	if (heard == "") != (intended == "") {
+		return nil, &apiErr{400, "invalid_request", "both heard and intended are required together", "example: voice_learn(heard=\"cube control\", intended=\"kubectl\", dispatch_id=\"vdp_...\")", false}
+	}
+	if heard == "" && intended == "" && term == "" && routedHarness == "" && routedTitle == "" && routedThreadID == "" {
 		return nil, &apiErr{400, "invalid_request", "provide heard+intended, term, or routed_* metadata", "example: voice_learn(heard=\"cube control\", intended=\"kubectl\", dispatch_id=\"vdp_...\")", false}
 	}
 	src := "agent"
@@ -1097,7 +1100,7 @@ func (s *Server) voiceLearnTool(a *store.Agent, args map[string]any) (any, error
 		if d, ok := mgr.GetDispatch(dispatchID); ok {
 			changed := false
 			if heard != "" && intended != "" {
-				fixed, applied := mgr.ApplyCorrections(d.Transcript)
+				fixed, applied := mgr.ApplyCorrectionsOnly(d.Transcript)
 				if fixed != d.Transcript {
 					d.Transcript = fixed
 					d.AppliedCorrections = append(d.AppliedCorrections, applied...)

@@ -26,7 +26,7 @@ Run setup like a **DAG**, never as a slow serial Q&A:
   ```bash
   LL_TOKEN="$(security find-generic-password -s landline -a admin -w 2>/dev/null || true)"
   ```
-- **Never edit SQLite directly:** Use `http://127.0.0.1:47600/v1/*` or `/Applications/Landline.app/Contents/MacOS/landline` for all structured settings. Edit only `~/.landline/*.md` directly on disk.
+- **Never edit SQLite directly:** Use `http://127.0.0.1:47600/v1/*` or `/Applications/Landline.app/Contents/MacOS/landline` for all structured settings. Edit only `~/Library/Application Support/Landline/*.md` directly on disk.
 - **Keep private content out of chat:** Do not read or paste private message bodies unless the user explicitly asks.
 - **Debug deeply & contribute fixes back:** If you run into setup failures, bugs, or broken behavior while installing or using Landline, debug deeply to root cause instead of silently working around it. When the root cause is a general Landline infrastructure issue (not specific to the user's private machine or accounts), open a clean Pull Request against `https://github.com/darkshadoww/landline` with zero personal data (`scripts/check-no-personal-data.sh`).
 
@@ -39,15 +39,16 @@ Run setup like a **DAG**, never as a slow serial Q&A:
 | `/Applications/Landline.app` | Signed, notarized macOS app bundle | Install from latest GitHub Release `Landline.dmg` |
 | `/Applications/Landline.app/Contents/MacOS/landline` | Bundled CLI binary (`status`, `doctor`, `open`, `agents`, `logs`, `sends`) | Run directly or symlink to `~/.local/bin/landline` |
 | `~/Library/LaunchAgents/com.landline.serve.plist` | Background daemon (`http://127.0.0.1:47600`) | Managed by `POST /v1/permissions/start-at-login` |
-| `~/.landline/INSTRUCTIONS.md` | Agent autonomy Mode (`Notify only`, `Assist`, `Act automatically`) + `## Exceptions` | Edit directly or `POST /v1/rules` |
-| `~/.landline/LEARNINGS.md` | Durable factual notes agents read every wake (16 KB cap) | Edit directly or `POST /v1/rules` |
-| `~/.landline/GATE-email-personal.md` | Personal mail noise-filter & auto-archive rules (`## Send`, `## Skip`, `## Archive`, `## How to judge`) | Edit directly or `POST /v1/gate/prompt` |
-| `~/.landline/GATE-email-work.md` | Work mail noise-filter & auto-archive rules | Edit directly or `POST /v1/gate/prompt` |
-| `~/.landline/GATE-messages.md` | iMessage, WhatsApp, and Calls noise-filter rules (`## Send`, `## Skip`, `## How to judge`) | Edit directly or `POST /v1/gate/prompt` |
-| `~/.landline/gate-audit.jsonl` | Recent noise-filter decisions (metadata + scores only) | Read-only audit log |
-| `~/.landline/landline.db` | Local SQLite store (events, agents, batches, config) | Managed via `http://127.0.0.1:47600/v1/*` only |
+| `~/Library/Application Support/Landline/INSTRUCTIONS.md` | Agent autonomy Mode (`Notify only`, `Assist`, `Act automatically`) + `## Exceptions` | Edit directly or `POST /v1/rules` |
+| `~/Library/Application Support/Landline/LEARNINGS.md` | Durable factual notes agents read every wake (16 KB cap) | Edit directly or `POST /v1/rules` |
+| `~/Library/Application Support/Landline/GATE-EMAIL-PERSONAL.md` | Personal mail noise-filter & auto-archive rules (`## Send`, `## Skip`, `## Archive`, `## How to judge`) | Edit directly or `POST /v1/gate/prompt` |
+| `~/Library/Application Support/Landline/GATE-EMAIL-WORK.md` | Work mail noise-filter & auto-archive rules | Edit directly or `POST /v1/gate/prompt` |
+| `~/Library/Application Support/Landline/GATE-MESSAGES.md` | iMessage, WhatsApp, and Calls noise-filter rules (`## Send`, `## Skip`, `## How to judge`) | Edit directly or `POST /v1/gate/prompt` |
+| `~/Library/Application Support/Landline/gate-audit.jsonl` | Recent noise-filter decisions (metadata + scores only) | Read-only audit log |
+| `~/Library/Application Support/Landline/landline.db` | Local SQLite store (events, agents, batches, config) | Managed via `http://127.0.0.1:47600/v1/*` only |
 | macOS Keychain (`service="landline"`, `account="admin"`) | Local admin API bearer token (localhost only) | Read into `$LL_TOKEN` in shell memory |
 | `~/.agents/skills/landline-inbox/SKILL.md`, `~/.claude/skills/landline-inbox/SKILL.md`, `~/.gemini/config/skills/landline-inbox/SKILL.md` | Auto-managed thin skill files for local agents | Managed by Landline (do not duplicate user rules here) |
+| `skills/thread-watcher/SKILL.md` (in this repo) | Optional browser-tab watcher for live web chats without a native connector (Discord, Teams, Slack, Instagram, Messenger) | Install into `~/.agents/skills/thread-watcher/` if watching web chats |
 
 ---
 
@@ -236,7 +237,7 @@ Inspect `/v1/permissions`, `/v1/status`, `/v1/gmail`, `/v1/gate`, and `/v1/ingre
    api_post /v1/permissions/reveal '{}'
 
    # Contacts permission prompt (only if contacts.granted == false)
-   api_post /v1/permissions/request '{"service":"contacts"}'
+   api_post /v1/permissions/request '{"permission":"contacts"}'
 
    # Landline dashboard (auto-authenticated via CLI) for Gmail API OAuth / WhatsApp QR
    "/Applications/Landline.app/Contents/MacOS/landline" open
@@ -257,11 +258,12 @@ Inspect `/v1/permissions`, `/v1/status`, `/v1/gmail`, `/v1/gate`, and `/v1/ingre
      - `Gmail`: In the open Landline window -> **Sources** -> click **Set up Gmail API** and sign in (or give IMAP email + app password).
    - **Recommended (for the full Landline experience):**
      - `Decision-model routing & email auto-archive`: Paste or point to a **Jev** or **Gemini Decisions** API key (if not already auto-enabled from `~/.env`) so Landline screens noise before waking your main agent and auto-archives junk mail without deleting anything.
-     - `iPhone Voice companion app`: Install the Landline iPhone app (via TestFlight or Xcode from the **iPhone** tab) and scan the QR code — lets you speak prompts from anywhere even while locked (Action Button / Lock Screen Quick Record / Siri) and auto-routes them into your main inbox agent or active project threads with self-learning transcription.
+     - `iPhone Voice companion app`: Install the Landline iPhone app via [TestFlight](https://testflight.apple.com/join/DXfap1Ku) (or Xcode from the **iPhone** tab) and scan the QR code — lets you speak, type, or share photos/links/files from anywhere even while locked (Action Button / Lock Screen Quick Record & Quick Type / Siri / Share Sheet) and auto-routes them into your main inbox agent or active project threads with self-learning transcription.
    - **Optional (answer in the same reply if wanted):**
      - `WhatsApp`: Click **Link WhatsApp** in Sources and scan the QR code.
      - `Closed-lid wake`: Say yes if you want Landline awake with the lid closed (triggers one macOS admin prompt via `POST /v1/power/authorize-closed-lid`).
-     - `Additional / cloud agents (Dots / Grok Bot / Muse)`: Only if you want a separate cloud agent (keep one main inbox agent by default to avoid duplicate triage).
+     - `Additional / cloud agents (Dots / Grok Bot / Muse)`: Connect as many as you want — only your single Primary Inbox receives automatic incoming wakes, while other connected agents stay on-demand and handoff-capable (`agent_send`).
+     - `Web chats without a native connector (Discord / Teams / Slack / Messenger)`: Copy `skills/thread-watcher/` into your agent's skills folder so agents can watch active browser tabs with judgment and publish new replies into Landline (`landline events publish`).
      - `Autonomy Mode`: Defaults to **`Act automatically`** (`act`); say if you prefer `Assist` or `Notify only`.
 
 Tell the user: **"Do whichever items you want in any order, then reply `done` (plus any optional preferences)."**
@@ -308,16 +310,16 @@ Use this section whenever the user wants to adjust rules, filters, permissions, 
 
 ### A. Customize Inbox Rules & Noise Filter (Interactive Loop)
 
-1. **Inspect first:** Read existing files under `~/.landline/` (`INSTRUCTIONS.md`, `LEARNINGS.md`, `GATE-email-personal.md`, `GATE-email-work.md`, `GATE-messages.md`) and the last ~60 lines of `~/.landline/gate-audit.jsonl` to spot false positives (noise sent to agents) or false negatives (important items skipped).
+1. **Inspect first:** Read existing files under `~/Library/Application Support/Landline/` (`INSTRUCTIONS.md`, `LEARNINGS.md`, `GATE-EMAIL-PERSONAL.md`, `GATE-EMAIL-WORK.md`, `GATE-MESSAGES.md`) and the last ~60 lines of `~/Library/Application Support/Landline/gate-audit.jsonl` to spot false positives (noise sent to agents) or false negatives (important items skipped).
 2. **Batch targeted questions into one short message:**
    - VIP people, domains, companies, or active topics that must always wake (`## Send`).
    - Routine categories to keep quiet vs auto-archive (`## Skip` vs `## Archive`: receipts, statements, shipping, calendar reminders, CI alerts, newsletters, cold pitches).
    - Autonomy Mode (`Notify only`, `Assist`, or `Act automatically`) and hard boundaries for `INSTRUCTIONS.md`.
 3. **Edit directly & preserve required headings:**
    - `INSTRUCTIONS.md`: `## Mode: Act automatically` (default; or `Assist` / `Notify only`) and `## Exceptions`.
-   - `GATE-email-personal.md` / `GATE-email-work.md`: exact headings `## Send`, `## Skip`, `## Archive`, `## How to judge` with `- ` bullets.
-   - `GATE-messages.md`: exact headings `## Send`, `## Skip`, `## How to judge` with `- ` bullets.
-   - Remember: when Auto-archive is Off for a mailbox, Landline folds `## Archive` into `## Skip`. Auto-archive removes only the `INBOX` label (never deletes). Real non-image/non-ICS attachments always wake the agent.
+   - `GATE-EMAIL-PERSONAL.md` / `GATE-EMAIL-WORK.md`: exact headings `## Send`, `## Skip`, `## Archive`, `## How to judge` with `- ` bullets.
+   - `GATE-MESSAGES.md`: exact headings `## Send`, `## Skip`, `## How to judge` with `- ` bullets.
+   - Remember: when Auto-archive is Off for a mailbox, Landline folds `## Archive` into `## Skip`. Auto-archive removes only the `INBOX` label (never deletes). Mail with attachments is evaluated normally by the gate rules.
 4. **Dry-run verify before relying on new rules:**
    ```bash
    api_post /v1/gate/simulate '{"per_source":50}'
@@ -333,7 +335,7 @@ Use this section whenever the user wants to adjust rules, filters, permissions, 
 - **Toggle Auto-archive per mailbox:** `POST /v1/gate` with `{"caps_only":"true","archive_personal":"true"|"false","archive_work":"true"|"false"}`
 - **Change Noise-filter spend cap or threshold:** `POST /v1/gate` with `{"caps_only":"true","daily_usd":"5","monthly_usd":"50","wake_at":"0.3"}`
 - **Pause / resume Noise filter:** `POST /v1/gate` with `{"enabled":"false"}`
-- **Mute or filter specific group chats:** `GET /v1/chats`, then `POST /v1/chats` with `{"id":"<chat-id>","mode":"all"|"mention_or_reply"|"off"}`
+- **Mute or filter specific group chats:** `GET /v1/chats`, then `POST /v1/chats` with `{"id":"<chat-id>","mode":"all"|"mention_or_reply"|"muted"}`
 - **Adjust Keep Mac awake / battery floor:** `POST /v1/power` with `{"enabled":true,"closed_lid":false,"min_battery_percent":20,"fallback_battery_minutes":60}`
 - **Authorize closed-lid wake:** `POST /v1/power/authorize-closed-lid` with `{}`
 - **Adjust notifications (macOS / ntfy):** `POST /v1/notify` with `{"macos":"true","ntfy_url":"https://ntfy.sh/<topic>"}` (test: `POST /v1/notify/test`)

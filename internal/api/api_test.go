@@ -284,7 +284,7 @@ func TestOutsideGuard(t *testing.T) {
 }
 
 func TestMetadataFetchCannotReachPrivateAddresses(t *testing.T) {
-	for ip, want := range map[string]bool{"127.0.0.1": false, "10.0.0.5": false, "192.168.1.1": false, "172.16.0.1": false, "100.110.128.54": false,
+	for ip, want := range map[string]bool{"127.0.0.1": false, "10.0.0.5": false, "192.168.1.1": false, "172.16.0.1": false, "100.64.0.54": false,
 		"100.64.0.1": false, "169.254.169.254": false, "0.0.0.0": false, "::1": false, "fe80::1": false, "fd00::1": false, "224.0.0.1": false,
 		"8.8.8.8": true, "1.1.1.1": true, "2606:4700:4700::1111": true} {
 		if publicIP(net.ParseIP(ip)) != want {
@@ -630,7 +630,7 @@ func TestProxySecretAndPeerAddressDecideWhatIsRemote(t *testing.T) {
 		t.Errorf("a launch code worked through the proxy: %d", c)
 	}
 	// A peer that is not this Mac is remote, with or without the header, with or without a secret.
-	for _, peer := range []string{"192.168.1.20:51000", "100.110.128.54:51000", "[2001:db8::1]:51000", "203.0.113.9:443"} {
+	for _, peer := range []string{"192.168.1.20:51000", "100.64.0.54:51000", "[2001:db8::1]:51000", "203.0.113.9:443"} {
 		if code := e.direct(peer, "/v1/status", "admin-secret"); code != 404 {
 			t.Errorf("peer %s without the header reached /v1/status: %d", peer, code)
 		}
@@ -1412,8 +1412,9 @@ func TestDashboardAgentKindsAndSetupFlag(t *testing.T) {
 
 // ---- the lean tool set, aliases, default scopes and permission toggles ----
 
-var canonicalTools = []string{"batch_ack", "batch_read", "batches_pending", "calls_recent", "contact_create", "contacts_find", "conversation_read",
-	"email_read", "email_search", "email_send", "events_since", "learnings_add", "message_send", "messages_list", "rules_read", "send_status", "whoami"}
+var canonicalTools = []string{"agent_send", "agents_list", "batch_ack", "batch_read", "batches_pending", "calls_recent", "contact_create", "contacts_find", "conversation_read",
+	"email_label", "email_read", "email_search", "email_send", "events_since", "learnings_add", "message_send", "messages_list", "notify_user", "rules_read", "send_status",
+	"thread_create", "thread_read", "thread_send", "threads_search", "voice_learn", "whoami"}
 
 var oldToolNames = []string{"search", "conversations_recent", "messages_search", "contacts_search", "contact_get", "event_ack", "send_revoke", "send_reconcile", "read_batch", "ack"}
 
@@ -1546,12 +1547,12 @@ func TestToolsListIsTheCanonicalSetAndOldNamesAreHidden(t *testing.T) {
 	n := 0
 	for scopes, want := range map[string][]string{
 		"":                          {"rules_read", "whoami"},
-		"events:read contacts:read": {"batch_ack", "batch_read", "batches_pending", "contacts_find", "events_since", "learnings_add", "rules_read", "whoami"},
-		defaultScopes("chatgpt"):    {"batch_ack", "batch_read", "batches_pending", "calls_recent", "contacts_find", "conversation_read", "events_since", "learnings_add", "messages_list", "rules_read", "whoami"},
-		defaultScopes("muse"): {"batch_ack", "batch_read", "batches_pending", "calls_recent", "contacts_find", "conversation_read", "email_read", "email_search", "events_since",
-			"learnings_add", "messages_list", "rules_read", "whoami"},
-		"events:read whatsapp:read whatsapp:send": {"batch_ack", "batch_read", "batches_pending", "conversation_read", "events_since", "learnings_add", "message_send", "messages_list", "rules_read", "send_status", "whoami"},
-		"events:read email:send":                  {"batch_ack", "batch_read", "batches_pending", "email_send", "events_since", "learnings_add", "rules_read", "send_status", "whoami"},
+		"events:read contacts:read": {"agent_send", "agents_list", "batch_ack", "batch_read", "batches_pending", "contacts_find", "email_label", "events_since", "learnings_add", "notify_user", "rules_read", "thread_create", "thread_read", "thread_send", "threads_search", "voice_learn", "whoami"},
+		defaultScopes("chatgpt"):    {"agent_send", "agents_list", "batch_ack", "batch_read", "batches_pending", "calls_recent", "contacts_find", "conversation_read", "email_label", "events_since", "learnings_add", "messages_list", "notify_user", "rules_read", "thread_create", "thread_read", "thread_send", "threads_search", "voice_learn", "whoami"},
+		defaultScopes("muse"): {"agent_send", "agents_list", "batch_ack", "batch_read", "batches_pending", "calls_recent", "contacts_find", "conversation_read", "email_label", "email_read", "email_search", "events_since",
+			"learnings_add", "messages_list", "notify_user", "rules_read", "thread_create", "thread_read", "thread_send", "threads_search", "voice_learn", "whoami"},
+		"events:read whatsapp:read whatsapp:send": {"agent_send", "agents_list", "batch_ack", "batch_read", "batches_pending", "conversation_read", "email_label", "events_since", "learnings_add", "message_send", "messages_list", "notify_user", "rules_read", "send_status", "thread_create", "thread_read", "thread_send", "threads_search", "voice_learn", "whoami"},
+		"events:read email:send":                  {"agent_send", "agents_list", "batch_ack", "batch_read", "batches_pending", "email_label", "email_send", "events_since", "learnings_add", "notify_user", "rules_read", "send_status", "thread_create", "thread_read", "thread_send", "threads_search", "voice_learn", "whoami"},
 	} {
 		n++
 		if got := e.listed(e.agent(fmt.Sprintf("a%d", n), scopes)); !reflect.DeepEqual(got, want) {
@@ -2076,7 +2077,7 @@ func (e *env) approve(name, scope, ip string) (string, *store.Agent) {
 func TestDefaultScopesByProduct(t *testing.T) {
 	native := "events:read messages:read whatsapp:read contacts:read calls:read email:notify"
 	for product, want := range map[string]string{
-		"chatgpt": native, "claude": native, "claude-code": core.ReadScopes, "codex": core.ReadScopes, "gemini": native, "gemini-cli": native, "antigravity": native, "claude-desktop": native,
+		"chatgpt": native, "claude": native, "claude-code": core.ReadScopes, "codex": core.ReadScopes, "gemini": native, "gemini-cli": native, "antigravity": core.ReadScopes, "claude-desktop": native,
 		"muse": core.ReadScopes, "openclaw": core.ReadScopes, "hermes": core.ReadScopes, "webhook": core.ReadScopes, "local": core.ReadScopes,
 		"grok": core.ReadScopes, "agent": core.ReadScopes, "": core.ReadScopes, "something-new": core.ReadScopes,
 	} {
@@ -2117,7 +2118,7 @@ func TestDefaultScopesByProduct(t *testing.T) {
 			t.Errorf("ConnectLocal(%s): %v, scopes %q, want %q", c.kind, err, a.Scopes, c.want)
 		}
 	}
-	for _, c := range []struct{ id, product, want string }{{"gemini-cli", "", native}, {"antigravity", "", native}, {"claude-desktop", "", native}, {"openclaw", "", core.ReadScopes},
+	for _, c := range []struct{ id, product, want string }{{"gemini-cli", "", native}, {"antigravity", "", core.ReadScopes}, {"claude-desktop", "", native}, {"openclaw", "", core.ReadScopes},
 		{"hermes", "", core.ReadScopes}, {"my-tool", "", core.ReadScopes}, {"work", "gemini-cli", native}} {
 		code, out, _ := e.do("POST", "/v1/agents", "admin-secret", map[string]string{"kind": "local", "id": c.id, "name": c.id, "product": c.product})
 		if a := e.s.S.Agent(c.id); code != 200 || a == nil || a.Scopes != c.want {
@@ -2222,16 +2223,28 @@ func TestEmailNoticesReachAgentsThatMayNotReadMail(t *testing.T) {
 		ev["at"] == nil || ev["at"] == "" || meta["uid"] != "42" || meta["attachments"] != "1" || ev["source"] != "email" {
 		t.Errorf("the notice lacks sender, subject, time, bucket or meta: %v", ev)
 	}
+	// Single Primary Inbox model: only codex (first eligible inbox agent) gets the automatic wake batch.
+	if n := len(e.s.S.BatchesInState("open")); n != 1 {
+		t.Errorf("%d open batches, want 1 (only Primary Inbox wakes automatically)", n)
+	}
+	// Switching Primary Inbox to muse delivers full email text to muse on the next email.
+	e.s.S.Set(core.InboxAgentKVKey, "muse")
+	mail2 := map[string]any{"source": "email", "kind": "message", "actor": "pat@example.com", "actor_name": "Pat", "conversation": "thread-2",
+		"subject": "Lunch on Friday", "text": "BODY-CANARY see you at noon", "meta": map[string]string{"uid": "43"}, "idempotency_key": "m2"}
+	if code, out, _ := e.do("POST", "/v1/events", "admin-secret", mail2); code != 200 {
+		t.Fatalf("publish mail2: %d %v", code, out)
+	}
 	got = batchEvents("muse", muse)
 	if len(got) != 1 || got[0]["text"] != "BODY-CANARY see you at noon" || got[0]["text_withheld"] != nil {
 		t.Errorf("muse must get the text: %v", got)
 	}
-	if n := len(e.s.S.BatchesInState("open")); n != 2 {
-		t.Errorf("%d open batches, want 2: an agent with no email scope gets no email", n)
-	}
-	// The email tools are not offered to codex, and no other tool gives it the text.
-	if list := strings.Join(e.listed(codex), " "); strings.Contains(list, "email") {
-		t.Errorf("codex is offered email tools: %s", list)
+	// The email content tools (email_read, email_search) are not offered to codex (notify-only), and no other tool gives it the text.
+	for _, blocked := range []string{"email_read", "email_search", "email_send"} {
+		for _, name := range e.listed(codex) {
+			if name == blocked {
+				t.Errorf("codex is offered %s", blocked)
+			}
+		}
 	}
 	for _, name := range []string{"email_search", "email_read"} {
 		if code, body := e.tool(codex, name, map[string]any{"query": "lunch", "id": "42"}); code != 403 || body["code"] != "scope_missing" {
@@ -2246,7 +2259,7 @@ func TestEmailNoticesReachAgentsThatMayNotReadMail(t *testing.T) {
 			_, body = e.tool(codex, name, args)
 		}
 		raw, _ := json.Marshal(body)
-		if evs := eventsOf(body, "events"); len(evs) != 1 || evs[0]["text_withheld"] != true || strings.Contains(string(raw), "BODY-CANARY") || evs[0]["subject"] != "Lunch on Thursday" {
+		if evs := eventsOf(body, "events"); len(evs) != 2 || evs[0]["text_withheld"] != true || strings.Contains(string(raw), "BODY-CANARY") || evs[0]["subject"] != "Lunch on Thursday" {
 			t.Errorf("%s for codex: %s", name, raw)
 		}
 	}
@@ -2257,7 +2270,7 @@ func TestEmailNoticesReachAgentsThatMayNotReadMail(t *testing.T) {
 			}
 		}
 	}
-	if _, body := e.tool(muse, "events_since", map[string]any{"query": "BODY-CANARY"}); len(eventsOf(body, "events")) != 1 || eventsOf(body, "events")[0]["text_withheld"] != nil {
+	if _, body := e.tool(muse, "events_since", map[string]any{"query": "BODY-CANARY"}); len(eventsOf(body, "events")) != 2 || eventsOf(body, "events")[0]["text_withheld"] != nil {
 		t.Errorf("muse must find the email by its text: %v", body)
 	}
 	if _, body, _ := e.do("GET", "/v1/events?cursor=0", blind, nil); len(eventsOf(body, "events")) != 0 {
@@ -2266,8 +2279,9 @@ func TestEmailNoticesReachAgentsThatMayNotReadMail(t *testing.T) {
 	if _, body, _ := e.do("GET", "/v1/events?cursor=0", "admin-secret", nil); eventsOf(body, "events")[0]["text"] != "BODY-CANARY see you at noon" {
 		t.Errorf("the admin must see the text: %v", body)
 	}
-	// Mail that a source saves without the HTTP API reaches the agent too.
-	if _, err := e.s.P.Publish(&store.Event{Source: "email", Kind: "message", Actor: "lee@example.com", Conversation: "thread-2", Subject: "Second mail", Text: "BODY-CANARY-2"}); err != nil {
+	// Mail that a source saves without the HTTP API reaches the Primary Inbox agent too.
+	e.s.S.Set(core.InboxAgentKVKey, "codex")
+	if _, err := e.s.P.Publish(&store.Event{Source: "email", Kind: "message", Actor: "lee@example.com", Conversation: "thread-3", Subject: "Second mail", Text: "BODY-CANARY-2"}); err != nil {
 		t.Fatal(err)
 	}
 	held := func() bool {

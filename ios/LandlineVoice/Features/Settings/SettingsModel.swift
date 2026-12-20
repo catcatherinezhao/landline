@@ -55,9 +55,10 @@ final class SettingsModel {
 
     var updateAvailable: Bool {
         guard let info = iosUpdate else { return false }
-        if let latest = info.latestVersion, !latest.isEmpty,
-           latest.compare(appVersion, options: .numeric) == .orderedDescending {
-            return true
+        if let latest = info.latestVersion, !latest.isEmpty {
+            let cmp = latest.compare(appVersion, options: .numeric)
+            if cmp == .orderedDescending { return true }
+            if cmp == .orderedAscending { return false }
         }
         if let latestBuild = info.latestBuild.flatMap(Int.init),
            let curBuild = Int(appBuild),
@@ -111,7 +112,7 @@ final class SettingsModel {
     func refreshControl() async {
         if #available(iOS 18.0, *) {
             let controls = (try? await ControlCenter.shared.currentControls()) ?? []
-            controlInstalled = controls.contains { $0.kind == "landline.listen" || $0.kind == "landline.quickrecord" }
+            controlInstalled = controls.contains { $0.kind == "landline.listen" || $0.kind == "landline.quickrecord" || $0.kind == "landline.type" }
         }
     }
 

@@ -8,10 +8,10 @@ import (
 // The rules file is the user's: plain lists under headings. A mode change touches only the lines under the
 // "Mode:" heading, whatever else a person or an agent wrote in the file.
 func TestModeBlockInARulesFile(t *testing.T) {
-	if ModeOf(DefaultInstructions) != "assist" || strings.Contains(DefaultInstructions, "landline:mode") {
+	if ModeOf(DefaultInstructions) != "act" || strings.Contains(DefaultInstructions, "landline:mode") {
 		t.Fatalf("default:\n%s", DefaultInstructions)
 	}
-	for _, want := range []string{"<!-- My rules for my inbox agents.", "## Mode: Assist\n- ", "## Exceptions\n"} {
+	for _, want := range []string{"<!-- My rules for my inbox agents.", "## Mode: Act automatically\n- ", "## Exceptions\n"} {
 		if !strings.Contains(DefaultInstructions, want) {
 			t.Errorf("the default lacks %q", want)
 		}
@@ -21,13 +21,13 @@ func TestModeBlockInARulesFile(t *testing.T) {
 		len(RuleSections) != 0 || len(RuleCatalog) != 0 {
 		t.Errorf("the default holds more than the mode and the exceptions (%d sections, %d catalog rules):\n%s", len(RuleSections), len(RuleCatalog), DefaultInstructions)
 	}
-	act := WithMode(DefaultInstructions, "act")
-	if ModeOf(act) != "act" || strings.Contains(act, "Mode: Assist") || strings.Contains(act, "I do the last step") ||
-		!strings.Contains(act, "\n\n## Exceptions\n<!-- One line for each") || !strings.HasPrefix(act, "<!-- My rules for my inbox agents.") || strings.Count(act, "## Mode:") != 1 {
-		t.Fatalf("after act:\n%s", act)
+	assist := WithMode(DefaultInstructions, "assist")
+	if ModeOf(assist) != "assist" || strings.Contains(assist, "Mode: Act automatically") || !strings.Contains(assist, "I do the last step") ||
+		!strings.Contains(assist, "\n\n## Exceptions\n<!-- One line for each") || !strings.HasPrefix(assist, "<!-- My rules for my inbox agents.") || strings.Count(assist, "## Mode:") != 1 {
+		t.Fatalf("after assist:\n%s", assist)
 	}
-	if back := WithMode(act, "assist"); back != DefaultInstructions {
-		t.Fatalf("assist, act, assist is not the same text:\n%s", back)
+	if back := WithMode(assist, "act"); back != DefaultInstructions {
+		t.Fatalf("act, assist, act is not the same text:\n%s", back)
 	}
 	// A file that a person wrote by hand: another heading level, free text, their own lines.
 	own := "My notes at the top.\n\n### mode: ACT (my version)\n- my own line\n\n## Tell me\n- Mail from my landlord\n\nFree text.\n"

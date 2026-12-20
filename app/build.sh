@@ -76,9 +76,11 @@ fi
 step "sign with: $IDENTITY"
 security find-identity -v -p codesigning | grep -qF "$IDENTITY" || { print "signing identity not found in the Keychain. Use --adhoc, or set LANDLINE_SIGN_IDENTITY"; exit 1; }
 sign(){ codesign --force --options runtime --timestamp --entitlements app/entitlements.plist --sign "$IDENTITY" "$@"; }
-# The same identifier for the CLI inside and outside the app: one Full Disk Access grant covers both.
+# Sign the bundled daemon with the app's own bundle identifier (com.landline.app) so macOS TCC
+# grants (Full Disk Access, Contacts, Automation) given to Landline.app apply to the daemon and
+# survive every automatic update. Standalone bin/landline keeps com.landline.cli.
 sign --identifier com.landline.cli bin/landline
-sign --identifier com.landline.cli "$OUT/Contents/MacOS/landline"
+sign --identifier com.landline.app "$OUT/Contents/MacOS/landline"
 sign --identifier com.landline.app "$OUT"
 
 step "verify signatures"

@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"strings"
@@ -237,7 +238,7 @@ func (m *Manager) Ping(ctx context.Context) error {
 		m.S.Set("telemetry.last_ping", now)
 	}
 	var pr pingResponse
-	if err := json.NewDecoder(resp.Body).Decode(&pr); err == nil && pr.Latest != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&pr); err == nil && pr.Latest != nil {
 		remote := shortSHA(pr.Latest.Commit)
 		if remote != "" && m.Commit != "" && m.Commit != "dev" && !strings.EqualFold(remote, m.Commit) {
 			if m.OnNewRelease != nil {
@@ -283,7 +284,7 @@ func eventCounts(s *store.Store) (total int, last24h int) {
 		return 0, 0
 	}
 	_ = s.DB.QueryRow("SELECT COUNT(*) FROM events").Scan(&total)
-	cutoff := time.Now().UTC().Add(-24 * time.Hour).Format(time.RFC3339Nano)
+	cutoff := store.Stamp(time.Now().UTC().Add(-24 * time.Hour))
 	_ = s.DB.QueryRow("SELECT COUNT(*) FROM events WHERE at >= ?", cutoff).Scan(&last24h)
 	return total, last24h
 }

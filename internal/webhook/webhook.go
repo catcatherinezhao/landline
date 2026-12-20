@@ -75,7 +75,11 @@ func (a Adapter) Deliver(agent store.Agent, batch store.Batch, events []store.Ev
 	}
 	counts := map[string]int{}
 	for _, e := range events {
-		counts[e.Source+"/"+e.Bucket]++
+		label := e.Source + "/" + e.Bucket
+		if e.Source == "agent" && e.Kind != "" {
+			label = "agent/" + e.Kind
+		}
+		counts[label]++
 	}
 	notice := codex.Notice(batch, events)
 	var body []byte

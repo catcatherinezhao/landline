@@ -566,16 +566,16 @@ func agentsAdd(args []string) {
 		}
 	case "grokbot":
 		aid := firstNonEmpty(*id, kind)
-		usage := "landline agents add grokbot --webhook-url <the URL of the Webhook Trigger> --secret-file <file with its whsec_ signing secret>"
+		usage := "landline agents add grokbot --webhook-url <the URL of the Webhook Trigger> --secret-file <file with its Bearer key or whsec_ signing secret>"
 		target := strings.TrimSpace(firstNonEmpty(*webhookURL, *url))
 		if _, err := webhook.CheckURL(target); err != nil {
 			bad("grokbot needs the URL of the bot's Webhook Trigger: %v", err)
 			fix("%s", usage)
 			os.Exit(2)
 		}
-		secret := readSecretFile(*secretFile, "Signing secret of the Webhook Trigger (hidden)")
-		if !strings.HasPrefix(secret, "whsec_") {
-			bad("grokbot needs the signing secret of the Webhook Trigger, from a file or typed at the prompt. It starts with whsec_ and is never a flag value")
+		secret := strings.TrimSpace(readSecretFile(*secretFile, "Webhook Bearer key or whsec_ signing secret (hidden)"))
+		if secret == "" {
+			bad("grokbot needs the Webhook Trigger Bearer key or whsec_ signing secret, from a file or typed at the prompt (never as a flag value)")
 			fix("%s", usage)
 			os.Exit(2)
 		}
@@ -961,7 +961,11 @@ func gateCmd(args []string) {
 
 func skillCmd(args []string) {
 	needDaemon()
-	req, _ := http.NewRequest("GET", "http://"+addr()+"/skill.md", nil)
+	url := "http://" + addr() + "/skill.md"
+	if len(args) == 2 && args[0] == "--install" {
+		url += "?rules=0"
+	}
+	req, _ := http.NewRequest("GET", url, nil)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		die(err)
@@ -973,9 +977,14 @@ func skillCmd(args []string) {
 	}
 	if len(args) == 2 && args[0] == "--install" {
 		home, _ := os.UserHomeDir()
-		dir := map[string]string{"codex": filepath.Join(home, ".agents", "skills"), "claude": filepath.Join(home, ".claude", "skills"), "gemini": filepath.Join(home, ".gemini", "config", "skills")}[args[1]]
+		dir := map[string]string{
+			"codex":       filepath.Join(home, ".agents", "skills"),
+			"claude":      filepath.Join(home, ".claude", "skills"),
+			"gemini":      filepath.Join(home, ".gemini", "skills"),
+			"antigravity": filepath.Join(home, ".gemini", "config", "skills"),
+		}[args[1]]
 		if dir == "" {
-			die(fmt.Errorf("use --install codex, claude or gemini"))
+			die(fmt.Errorf("use --install codex, claude, gemini, or antigravity"))
 		}
 		dir = filepath.Join(dir, "landline-inbox")
 		os.MkdirAll(dir, 0o755)
@@ -1333,9 +1342,9 @@ func copyIfInteractive(v string) {
 	}
 }
 
-// skillText fetches the skill file from the daemon, with the public address when one is set.
+// skillText fetches the static skill file (without snapshotting live INSTRUCTIONS.md) from the daemon.
 func skillText() string {
-	resp, err := (&http.Client{Timeout: 10 * time.Second}).Get("http://" + addr() + "/skill.md")
+	resp, err := (&http.Client{Timeout: 10 * time.Second}).Get("http://" + addr() + "/skill.md?rules=0")
 	if err != nil {
 		return ""
 	}
