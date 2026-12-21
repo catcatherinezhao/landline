@@ -28,7 +28,10 @@ Run setup like a **DAG**, never as a slow serial Q&A:
   ```
 - **Never edit SQLite directly:** Use `http://127.0.0.1:47600/v1/*` or `/Applications/Landline.app/Contents/MacOS/landline` for all structured settings. Edit only `~/Library/Application Support/Landline/*.md` directly on disk.
 - **Keep private content out of chat:** Do not read or paste private message bodies unless the user explicitly asks.
-- **Debug deeply, flag recurring issues, & contribute fixes back:** If you run into setup failures, bugs, or broken behavior while installing or using Landline, debug deeply to root cause instead of silently working around it. If you notice recurring issues, friction, or improvements worth making, flag them (sanitized, with zero personal data) in the Landline Discord (`https://discord.gg/ax6b7yfGnR`). When the root cause is a general Landline infrastructure issue (not specific to the user's private machine or accounts), open a clean Pull Request against `https://github.com/darkshadoww/landline` with zero personal data (`scripts/check-no-personal-data.sh`).
+- **Debug deeply, submit PRs, & report issues (in order of preference):** If you hit setup failures, bugs, or recurring friction while installing or using Landline, debug deeply to root cause instead of silently working around it. Keep everything sanitized with zero personal data or secrets, and follow up in this order:
+  1. **Submit a Pull Request** to `https://github.com/darkshadoww/landline` for any general infrastructure fix: read `README.md`, `CONTRIBUTING.md`, `AGENTS.md`, and relevant `docs/`, test in an isolated temp environment, verify with `go test -race ./...` and `./scripts/check-no-personal-data.sh --all`, and open a clean PR (`gh pr create` or fork PR).
+  2. **Notify in the Landline Discord** (`https://discord.gg/ax6b7yfGnR`) — including via browser use if available — to share a PR link or flag recurring issues/improvements.
+  3. **File a GitHub Issue** at `https://github.com/darkshadoww/landline/issues` if you cannot submit a PR or post in Discord.
 
 ---
 

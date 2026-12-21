@@ -18,6 +18,10 @@ import (
 // Override with LANDLINE_REPO_URL when running against a fork or internal mirror.
 const DefaultRepoURL = "https://github.com/darkshadoww/landline"
 
+// DefaultDiscordURL is the community Discord invite for reporting issues or notifying maintainers.
+// Override with LANDLINE_DISCORD_URL when running a private deployment.
+const DefaultDiscordURL = "https://discord.gg/ax6b7yfGnR"
+
 type codingAgent struct {
 	ID    string `json:"id"`
 	Label string `json:"label"`
@@ -35,6 +39,13 @@ func healRepoURL() string {
 		return u
 	}
 	return DefaultRepoURL
+}
+
+func healDiscordURL() string {
+	if u := strings.TrimSpace(os.Getenv("LANDLINE_DISCORD_URL")); u != "" {
+		return u
+	}
+	return DefaultDiscordURL
 }
 
 func findCodingBin(names []string, extra []string) string {
@@ -146,8 +157,9 @@ func (s *Server) buildHealPrompt(req healRequest) string {
 	var sb strings.Builder
 	exe, _ := os.Executable()
 	repoURL := healRepoURL()
+	discordURL := healDiscordURL()
 
-	sb.WriteString("A Landline setup or connection step failed on this Mac. You may have no prior context on Landline — investigate why it failed, fix the root cause in the Landline repository, verify the fix locally, and prepare a clean Pull Request.\n\n")
+	sb.WriteString("A Landline setup or connection step failed on this Mac. You may have no prior context on Landline — investigate why it failed, fix the root cause in the Landline repository (" + repoURL + "), verify the fix locally, and share the fix or report it.\n\n")
 
 	sb.WriteString("## Failure summary\n")
 	if req.Action != "" {
@@ -178,6 +190,7 @@ func (s *Server) buildHealPrompt(req healRequest) string {
 	fmt.Fprintf(&sb, "- Data directory: %s\n", store.Home())
 	fmt.Fprintf(&sb, "- Local dashboard/API: http://%s\n", s.Addr)
 	fmt.Fprintf(&sb, "- Repository URL: %s\n", repoURL)
+	fmt.Fprintf(&sb, "- Community Discord: %s\n", discordURL)
 
 	// Installed tools and apps detected on this Mac.
 	detectedLines := []string{}
@@ -231,20 +244,20 @@ func (s *Server) buildHealPrompt(req healRequest) string {
 	sb.WriteString(areaInvestigationHints(req.Area, req.Target) + "\n")
 	sb.WriteString("- Verify your hypothesis with real observations before editing code. Do not guess.\n")
 
-	sb.WriteString("\n## Step 2: Check out the repository and explore the codebase\n")
+	sb.WriteString("\n## Step 2: Check out the repository and read the docs\n")
 	fmt.Fprintf(&sb, "- Locate an existing local checkout of Landline if one is already on this machine, or clone %s into a clean working directory.\n", repoURL)
-	sb.WriteString("- Make sure you are on an up-to-date default branch, then create a focused branch (for example: `git checkout -b fix/<short-description>`).\n")
-	sb.WriteString("- Read the repository's README, docs, and agent/developer guidelines to understand the architecture, conventions, and testing rules, then locate the relevant code for this failure.\n")
+	sb.WriteString("- Make sure you are on an up-to-date `main` branch, then create a focused branch (for example: `git checkout -b fix/<short-description>`).\n")
+	sb.WriteString("- Before editing code, read `README.md`, `CONTRIBUTING.md`, `AGENTS.md`, and the relevant design docs under `docs/` (such as `docs/ARCHITECTURE.md` and `docs/SPEC.md`) to understand Landline's architecture, conventions, and isolated testing rules.\n")
 
 	sb.WriteString("\n## Step 3: Implement a clean fix and verify it\n")
-	sb.WriteString("- Fix the root cause cleanly and backwards-compatibly. If an external tool or prerequisite is missing or changed, also ensure the user-facing error explains the exact fix.\n")
-	sb.WriteString("- Test your change safely in an isolated temporary environment (never modify or delete the user's live data directory, real Keychain items, or unrelated background services).\n")
-	sb.WriteString("- Confirm the exact failing scenario now works end-to-end and run the repository's relevant verification checks.\n")
+	sb.WriteString("- Fix the root cause cleanly and backwards-compatibly without hardcoding anything specific to this Mac or user. If an external tool or prerequisite is missing or changed, ensure the user-facing error explains the exact fix.\n")
+	sb.WriteString("- Test your change safely in an isolated temporary environment (`LANDLINE_HOME`, `LANDLINE_KEYCHAIN`, `LANDLINE_ADDR`, `LANDLINE_AGENT_HOME` set to temp paths — never modify or delete the user's live data directory, real Keychain items, or unrelated background services).\n")
+	sb.WriteString("- Confirm the exact failing scenario works end-to-end, run `go test -race ./...`, and verify zero personal data or secrets with `./scripts/check-no-personal-data.sh --all`.\n")
 
-	sb.WriteString("\n## Step 4: Prepare a Pull Request\n")
-	sb.WriteString("- Review `git diff` to ensure the change is minimal, clean, and contains zero secrets, tokens, Keychain values, or personal message data.\n")
-	sb.WriteString("- Commit with a clear message, push your branch, and open a Pull Request (for example with `gh pr create`), or leave the committed branch with a ready-to-paste PR summary if remote push is not available.\n")
-	sb.WriteString("- In the PR description, include: (1) root cause found, (2) what changed and why, and (3) how you verified the fix.\n")
+	sb.WriteString("\n## Step 4: Share the fix or notify the maintainer (in order of preference)\n")
+	fmt.Fprintf(&sb, "1. **Submit a Pull Request to %s (preferred):** Review `git diff` to ensure it is minimal, generic, and contains zero secrets, tokens, or personal data. Commit with a clear message, push your branch (or fork), and open a PR (for example with `gh pr create`) summarizing: (a) root cause found, (b) what changed and why, and (c) how you verified it.\n", repoURL)
+	fmt.Fprintf(&sb, "2. **Notify in the Landline Discord (%s):** Share a brief sanitized summary (or link to your PR) in Discord (`#bug-reports` or `#setup-help`) — using browser automation if available and logged in — so the maintainer sees it right away. Never post secrets, tokens, or personal message data.\n", discordURL)
+	fmt.Fprintf(&sb, "3. **File a GitHub Issue (%s/issues):** If you cannot open a PR or post in Discord, file a clean sanitized issue with the failure summary, environment metadata, and root-cause notes.\n", repoURL)
 
 	return sb.String()
 }

@@ -1924,7 +1924,7 @@ function landlineHomeDir(){
 }
 function buildCustomizePrompt(){
   const home=landlineHomeDir();
-  return `Read https://raw.githubusercontent.com/darkshadoww/landline/main/SETUP.md (Section 7: Customizing & Tuning Landline) and help me customize and audit my Landline rules, noise filter, auto-archive lists, and settings in ${home}.`;
+  return `Read https://raw.githubusercontent.com/darkshadoww/landline/main/SETUP.md (Section 7: Customizing & Tuning Landline) and help me customize and audit my Landline rules, noise filter, auto-archive lists, and settings in ${home}. If you hit any general Landline bug or recurring friction, read README.md, CONTRIBUTING.md, AGENTS.md, and docs/ in https://github.com/darkshadoww/landline and follow up in order of preference (always sanitized, zero personal data): (1) submit a clean Pull Request with tests, (2) post a note in the Landline Discord (https://discord.gg/ax6b7yfGnR, e.g. via browser use), or (3) file an issue at https://github.com/darkshadoww/landline/issues.`;
 }
 $("#copyCustomizePrompt").onclick=async()=>{
   const ok=await copyText(buildCustomizePrompt());
